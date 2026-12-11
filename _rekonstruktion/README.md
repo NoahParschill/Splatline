@@ -19,12 +19,13 @@ Skripte: `replay.py` (Nachspielen) und `parse.py` (Verlauf lesen).
 `node --test "test/node/*.test.mjs"` → **110 von 110 Tests bestanden**. Das ist derselbe Stand wie
 im Original am 10.12.
 
-## Was (noch) fehlt
+## Neu erzeugte Binärdateien
 
-Binärdateien standen nicht im Verlauf:
+Binärdateien standen nicht im Verlauf. Sie wurden mit denselben Werkzeugen neu erzeugt:
 
-- `assets/models/*.glb`: die Blender-Modelle (Waffen, Hangar-Schiffe, Props, Cove, Starship).
-  Die Blender-Skripte dazu sind vollständig da (`tools/blender/*.py`). Ohne GLBs zeichnet das Spiel
-  laut Projektnotizen automatisch den alten prozeduralen Look, es läuft also trotzdem.
-- `assets/maps/<id>.jpg`: Vorschaubilder der Maps auf dem Startbildschirm.
-- `screenshots/`: nur Bilder für den Chat, für das Spiel unwichtig.
+- `assets/models/*.glb`: mit Blender 5.3.1 (derselben Version wie im Original) aus `tools/blender/*.py`.
+  Beim Raumschiff stimmen die Dreiecks- und Punktzahlen exakt mit dem letzten Original-Export überein.
+- `assets/maps/<id>.jpg`: Vorschaubilder für den Startbildschirm, headless gerendert mit den
+  Original-Kamerapositionen und derselben Bildauswahl wie im Original (640x360, JPEG-Qualität 80).
+
+Nicht wiederhergestellt: der Ordner `screenshots/`. Das waren nur Bilder für den Chat, das Spiel braucht sie nicht.
