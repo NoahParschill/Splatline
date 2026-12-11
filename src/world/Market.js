@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { Occluders } from './Occluders.js';
 import { boxAt, worldUV, canvasTexture, lcg } from './ViewKit.js';
 import { bakedMaterial } from './BakedLight.js';
+import { hasModel } from './ModelLib.js';
 import { Kit, darken, at, cyl, colored, panel, face, tri, turn, boxAO, buildBuckets, skyDome, weather } from './MapKit.js';
 
 const HX = 30, HZ = 20;
@@ -69,9 +70,16 @@ function cable(K, a, b, sag) {
   for (let i = 0; i <= 16; i++) { const t = i / 16; pts.push(new THREE.Vector3(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t - sag * 4 * t * (1 - t), a[2] + (b[2] - a[2]) * t)); }
   K.geo('paint', colored(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 0.025, 4), 0x0e0e10));
 }
+// Blender models (tools/blender/market.py -> assets/models/market.glb): role -> [bucket, colour, uv tile]
+const CAT = { gold: ['gold', 0xf2c14e], red: ['paint', RED], black: ['paint', 0x151515], pink: ['paint', 0xe84a6a], cream: ['paint', 0xf8e8a8], trim: ['gold', 0xd8a840] };
+const CART = { wood: ['wood', 0xc8935a, 1], red: ['paint', 0xc23b2a], dark: ['paint', 0x1a1a1a], metal: ['metal', 0xb8bcc2], cloth: ['paint', 0xe84030],
+  cloth2: ['paint', 0x1a3a6a], bowl: ['paint', 0xf2f2f2] };
+const SCOOTER = { body: ['paint', 0x2a8ad8], dark: ['paint', 0x1a1a1a], tire: ['paint', 0x151515], metal: ['metal', 0x8a8e94], box: ['paint', 0xd83a2a], glow: ['glow', 0xffe0a0] };
+
 function stool(K, x, z, col) {
   K.solid([x - 0.2, 0.4, z - 0.2], [x + 0.2, 0.48, z + 0.2], 'low');          // the seat (shots pass between the legs)
   if (!K.view) return;
+  if (K.model('market_stool', x, 0, z, { plastic: ['paint', col] }, x * 3 + z)) return;
   K.geo('paint', colored(at(new THREE.CylinderGeometry(0.2, 0.24, 0.05, 12), x, 0.45, z), col));
   for (const [dx, dz] of [[-0.15, -0.15], [0.15, -0.15], [-0.15, 0.15], [0.15, 0.15]]) K.geo('paint', colored(at(cyl(0.025, 0.45, 5), x + dx, 0.22, z + dz), col));
 }
@@ -83,9 +91,11 @@ function table(K, x, z) {
     return;
   }
   const top = [0xe8e2d0, 0xd84b3a, 0x3a7fd8][Math.abs(Math.round(x * 7 + z * 3)) % 3];
-  K.geo('paint', colored(at(cyl(0.48, 0.04, 18), x, 0.74, z), top));
-  K.geo('paint', colored(at(cyl(0.04, 0.72, 6), x, 0.36, z), 0x8a8a8a));
-  K.geo('paint', colored(at(cyl(0.25, 0.03, 12), x, 0.015, z), 0x8a8a8a));
+  if (!K.model('market_table', x, 0, z, { top: ['paint', top], metal: ['metal', 0x8a8a8a] })) {
+    K.geo('paint', colored(at(cyl(0.48, 0.04, 18), x, 0.74, z), top));
+    K.geo('paint', colored(at(cyl(0.04, 0.72, 6), x, 0.36, z), 0x8a8a8a));
+    K.geo('paint', colored(at(cyl(0.25, 0.03, 12), x, 0.015, z), 0x8a8a8a));
+  }
   [[-0.68, 0], [0.68, 0], [0, -0.68], [0, 0.68]].forEach(([dx, dz], i) => stool(K, x + dx, z + dz, [0xd84b3a, 0x3a7fd8, 0xf2c230, 0x3ab06a][i]));
   for (const [dx, dz, c] of [[-0.15, 0.1, 0xf2f2f2], [0.18, -0.1, 0xe8a030]]) K.geo('paint', colored(at(new THREE.CylinderGeometry(0.1, 0.07, 0.08, 12), x + dx, 0.8, z + dz), c));
 }
@@ -169,6 +179,7 @@ function teahouse(K) {
   K.solid([-10.2, 3.0, 15.0], [10.2, 3.4, 18.4], 'roof');
   for (const x of [-8.4, -3.6, 3.6, 8.4]) K.box([x - 0.22, 0, 15.0], [x + 0.22, 3.0, 15.44], 'paint', RED, { kind: 'tall', seg: 0 });
   for (const x of [-9.5, 9.5]) K.solid([x - 0.5, 0, 17.6], [x + 0.5, 0.9, 18.4], 'low');
+  for (const x of [-10.2, 10.2]) K.solid([x - 0.3, 0, 14.95], [x + 0.3, 0.25, 15.5], 'low');   // end plinths
   if (!K.view) return;
   K.box([-10.5, 0, 18.4], [10.5, 13.6, 21], 'wall', 0x5a4038, { solid: false, uv: 3 });
   K.box([-10.4, 3.0, 14.9], [10.4, 3.4, 18.4], 'paint', 0x2a1a18, { solid: false });
@@ -209,8 +220,19 @@ function hall(K) {
   const counters = [];
   for (const [z0, z1] of [[1.1, 1.9], [-1.9, -1.1]]) for (const [x0, x1] of [[-6.8, -1.3], [1.3, 6.8]]) counters.push([x0, z0, x1, z1]);
   for (const [x0, z0, x1, z1] of counters) K.box([x0, 0, z0], [x1, 1.05, z1], 'wood', 0x8a5a3a);
+  const items = counters.map(([x0, z0, x1, z1]) => {     // what stands on each counter (the big things are solid)
+    const rnd = lcg(Math.round(x0 * 10 + z0 * 100)), out = [];
+    for (let x = x0 + 0.4; x < x1 - 0.3; x += 0.55) {
+      const kind = Math.floor(rnd() * 4), z = (z0 + z1) / 2 + (rnd() - 0.5) * 0.3;
+      out.push([kind, x, z]);
+      if (kind === 0) K.disc(x, z, 0.22, 0.43, 'low', 1.05);
+      else if (kind === 1) K.disc(x, z, 0.2, 0.37, 'low', 1.05);
+    }
+    return out;
+  });
   if (!K.view) return;
   K.box([-9.5, 3.6, -5.0], [9.5, 3.72, 5.0], 'metal', 0x8a8e94, { solid: false, uv: 2 });
+  for (const z of [-5.0, -3.5, -1.8, 1.7, 3.4, 4.9]) K.box([-9.5, 3.72, z], [9.5, z > -2 && z < 2 ? 3.87 : 4.0, z + 0.1], 'metal', 0x3a3a40, { solid: false });   // girders
   for (const s of [-1, 1]) {
     K.geo('metal', colored(worldUV(face([-9.6, 3.72, 0], [9.6, 3.72, 0], [9.6, 4.15, 5.1 * s], [-9.6, 4.15, 5.1 * s], [0, 1, 0]), 2), 0x9a9ea4));
     K.box([-9.6, 4.15, 5.05 * s - 0.08], [9.6, 4.25, 5.05 * s + 0.08], 'paint', RED, { solid: false });
@@ -222,11 +244,9 @@ function hall(K) {
     K.geo('glow', colored(boxAt([-7.2, 3.42, z - 0.06], [7.2, 3.5, z + 0.06]), 0xeaf4ff));
     for (const x of [-5, 0, 5]) lamp(K, x, 3.2, z, 0xdfeaff, 1.5, 7, true);
   }
-  for (const [x0, z0, x1, z1] of counters) {
+  counters.forEach(([x0, z0, x1, z1], ci) => {
     K.box([x0 - 0.05, 1.05, z0 - 0.05], [x1 + 0.05, 1.12, z1 + 0.05], 'metal', 0xc8ccd2, { solid: false });
-    const rnd = lcg(Math.round(x0 * 10 + z0 * 100));
-    for (let x = x0 + 0.4; x < x1 - 0.3; x += 0.55) {
-      const kind = Math.floor(rnd() * 4), z = (z0 + z1) / 2 + (rnd() - 0.5) * 0.3;
+    for (const [kind, x, z] of items[ci]) {
       if (kind === 0) for (let i = 0; i < 3; i++) K.geo('wood', colored(at(cyl(0.22, 0.12, 14), x, 1.18 + i * 0.12, z), 0xd8b87a));
       else if (kind === 1) K.geo('metal', colored(at(new THREE.CylinderGeometry(0.2, 0.17, 0.3, 14), x, 1.27, z), 0xb8bcc2));
       else if (kind === 2) for (let i = 0; i < 3; i++) K.geo('paint', colored(at(cyl(0.035, 0.24, 6), x - 0.1 + i * 0.1, 1.24, z), [0x3ab06a, 0xd84b3a, 0xf2c230][i]));
@@ -239,7 +259,7 @@ function hall(K) {
     }
     const menu = z0 > 0 ? -1 : 1;
     neon(K, hUV([H.noodles, H.dumplings, H.grill, H.bubble][Math.abs(Math.round(x0 + z0 * 3)) % 4]), (x0 + x1) / 2, 2.85, (menu > 0 ? z1 : z0) + 0.6 * menu, 2.4, 0.56, 0, menu, NEON[Math.abs(Math.round(x0 * 3 + z0)) % NEON.length], { refl: 0, light: 0.8, range: 5 });
-  }
+  });
   K.geo('paving', colored(worldUV(new THREE.PlaneGeometry(19, 10).rotateX(-Math.PI / 2).translate(0, 0.004, 0), 2), 0x9a948a));
 }
 
@@ -274,15 +294,18 @@ function stall(K, x0, x1, z0, sign, col) {
 }
 
 function cart(K, x, z) {
-  K.box([x - 1.05, 0, z - 0.5], [x + 1.05, 1.15, z + 0.5], 'paint', 0xc23b2a);
+  K.solid([x - 1.05, 0, z - 0.5], [x + 1.05, 1.15, z + 0.5]);
+  if (K.view && !hasModel('market_cart')) K.box([x - 1.05, 0, z - 0.5], [x + 1.05, 1.15, z + 0.5], 'paint', 0xc23b2a, { solid: false });
   K.round(x - 0.5, z, 0.26, 1.67);                                            // the noodle pot
   if (!K.view) { stool(K, x - 0.6, z - 1.1, 0); stool(K, x + 0.3, z - 1.15, 0); return; }
-  K.box([x - 1.1, 1.15, z - 0.55], [x + 1.1, 1.22, z + 0.55], 'wood', 0xc8935a, { solid: false });
-  for (const dx of [-0.7, 0.7]) K.geo('paint', colored(at(cyl(0.32, 0.07, 18).rotateX(Math.PI / 2), x + dx, 0.32, z - 0.54), 0x1a1a1a));
-  K.geo('metal', colored(at(cyl(0.035, 2.1, 6), x + 0.9, 2.2, z), 0x8a8e94));
-  K.geo('paint', colored(at(new THREE.ConeGeometry(1.7, 0.6, 16, 1, true), x + 0.9, 3.3, z), 0xe84030));
-  K.geo('paint', colored(at(new THREE.ConeGeometry(1.7, 0.6, 16, 1, true).rotateX(Math.PI), x + 0.9, 3.3, z), 0x8a2018));
-  K.geo('metal', colored(at(new THREE.CylinderGeometry(0.34, 0.3, 0.45, 16), x - 0.5, 1.45, z), 0xb8bcc2));
+  if (!K.model('market_cart', x, 0, z, CART)) {
+    K.box([x - 1.1, 1.15, z - 0.55], [x + 1.1, 1.22, z + 0.55], 'wood', 0xc8935a, { solid: false });
+    for (const dx of [-0.7, 0.7]) K.geo('paint', colored(at(cyl(0.32, 0.07, 18).rotateX(Math.PI / 2), x + dx, 0.32, z - 0.54), 0x1a1a1a));
+    K.geo('metal', colored(at(cyl(0.035, 2.1, 6), x + 0.9, 2.2, z), 0x8a8e94));
+    K.geo('paint', colored(at(new THREE.ConeGeometry(1.7, 0.6, 16, 1, true), x + 0.9, 3.3, z), 0xe84030));
+    K.geo('paint', colored(at(new THREE.ConeGeometry(1.7, 0.6, 16, 1, true).rotateX(Math.PI), x + 0.9, 3.3, z), 0x8a2018));
+    K.geo('metal', colored(at(new THREE.CylinderGeometry(0.34, 0.3, 0.45, 16), x - 0.5, 1.45, z), 0xb8bcc2));
+  }
   paperLantern(K, x + 0.9, 2.65, z - 0.9, 0xffc04a);
   lamp(K, x, 2.4, z - 0.8, 0xffb060, 1.6, 6, true);
   neon(K, hUV(H.noodles), x, 0.75, z - 0.52, 1.7, 0.42, 0, -1, 0xff8a2b, { board: false, refl: 1.6, light: 0.6, range: 3.5 });
@@ -306,8 +329,10 @@ function mart(K) {
 function vending(K) {
   for (let i = 0; i < 3; i++) {
     const z0 = 10.4 + i * 0.92;
-    K.box([-29.6, 0, z0], [-28.85, 2.0, z0 + 0.88], 'paint', [0xd8322a, 0xe8e8e8, 0x2a5ad8][i], { kind: 'tall', seg: 0 });
+    const col = [0xd8322a, 0xe8e8e8, 0x2a5ad8][i];
+    K.solid([-29.6, 0, z0], [-28.85, 2.0, z0 + 0.88], 'tall');
     if (!K.view) continue;
+    if (!K.model('market_vending', -29.6, 0, z0, { body: ['paint', col], dark: ['paint', 0x151515], glow: ['glow', 0xd8ecff], metal: ['metal', 0x9a9ea4] })) K.box([-29.6, 0, z0], [-28.85, 2.0, z0 + 0.88], 'paint', col, { solid: false, seg: 0 });
     K.geo('vend', at(panel(0.72, 1.3, [i / 3, 0, (i + 1) / 3, 1]).rotateY(Math.PI / 2), -28.83, 1.25, z0 + 0.44));
     K.box([-28.88, 0.2, z0 + 0.15], [-28.8, 0.45, z0 + 0.73], 'paint', 0x151515, { solid: false });
   }
@@ -322,6 +347,7 @@ function alley(K) {
   K.box([-22.6, 0, 13.2], [-21.6, 0.9, 14.2], 'wood', 0x9a6c42);
   K.solid([-13.7, 0, 14.6], [-13.0, 0.5, 15.2], 'low');                     // cardboard boxes
   K.solid([-13.6, 0.5, 14.7], [-13.1, 0.85, 15.1], 'low');
+  K.solid([-16.6, 0, 14.6], [-16.1, 0.4, 15.0], 'low');
   if (!K.view) return;
   K.geo('paint', colored(worldUV(face([-15.95, 1.3, 15.5], [-13.85, 1.3, 15.5], [-13.85, 1.62, 14.35], [-15.95, 1.62, 14.35], [0, 1, -0.3]), 2), 0x24552e));
   for (const x of [-15.6, -14.2]) K.geo('paint', colored(at(cyl(0.1, 0.05, 10).rotateZ(Math.PI / 2), x, 0.1, 14.38), 0x151515));
@@ -362,8 +388,16 @@ function cat(K) {
   // stacked discs inside the round body and head on the red plinth
   K.solid([13.3, 0, 9.9], [15.5, 0.5, 12.1], 'low');
   for (const [r, y0, y1] of [[0.62, 0.5, 0.85], [0.86, 0.85, 2.1], [0.68, 2.1, 2.5], [0.7, 2.5, 3.1], [0.42, 3.1, 3.45]]) K.disc(14.4, 11, r, y1 - y0, 'can', y0);
+  K.solid([13.8, 1.0, 9.89], [15.0, 1.7, 10.07], 'low');          // the gold coin it holds
   if (!K.view) return;
   const G = 0xf2c14e;
+  if (!K.model('market_cat', 14.4, 0, 11, CAT)) catFallback(K, G);
+  K.paws.push([14.4 + 0.75 * K.s, 2.45, 11 * K.s, K.s]);
+  lamp(K, 14.4, 2.2, 9.0, 0xffd890, 2.2, 5.5);
+  lamp(K, 14.4, 4.6, 11.4, 0xffe8b0, 1.2, 4);
+}
+
+function catFallback(K, G) {
   K.box([13.3, 0, 9.9], [15.5, 0.5, 12.1], 'paint', RED, { solid: false });
   K.geo('gold', colored(at(new THREE.SphereGeometry(1.0, 24, 16).scale(1, 1.15, 0.9), 14.4, 1.5, 11), G));
   K.geo('gold', colored(at(new THREE.SphereGeometry(0.82, 24, 16).scale(1.05, 0.92, 0.95), 14.4, 2.75, 11), G));
@@ -377,9 +411,6 @@ function cat(K) {
   K.geo('paint', colored(at(new THREE.SphereGeometry(0.12, 10, 8), 14.4, 2.0, 10.4), 0xf2d870));
   K.geo('paint', colored(boxAt([13.8, 1.0, 10.05], [15.0, 1.7, 10.25]), 0xf8e8a8));
   K.geo('gold', colored(at(new THREE.SphereGeometry(0.28, 14, 10), 13.7, 1.25, 10.25), G));
-  K.paws.push([14.4 + 0.75 * K.s, 2.45, 11 * K.s, K.s]);
-  lamp(K, 14.4, 2.2, 9.0, 0xffd890, 2.2, 5.5);
-  lamp(K, 14.4, 4.6, 11.4, 0xffe8b0, 1.2, 4);
 }
 
 function scooter(K) {
@@ -389,6 +420,7 @@ function scooter(K) {
   K.solid([11.0, 0.7, 14.35], [11.5, 1.05, 14.85], 'low');
   K.solid([12.6, 0.7, 14.5], [12.75, 1.1, 14.7], 'low');
   if (!K.view) return;
+  if (K.model('market_scooter', 0, 0, 0, SCOOTER)) return;
   for (const x of [11.45, 12.65]) K.geo('paint', colored(at(cyl(0.25, 0.1, 14).rotateX(Math.PI / 2), x, 0.25, 14.6), 0x151515));
   K.box([11.5, 0.35, 14.4], [12.6, 0.7, 14.8], 'paint', 0x2a8ad8, { solid: false });
   K.box([11.8, 0.7, 14.42], [12.5, 0.9, 14.78], 'paint', 0x1a1a1a, { solid: false });
