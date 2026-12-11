@@ -29,6 +29,18 @@ const WRECK = {
 const BOAT = { boatPaint: ['paint', 0x2f6f80], boatHull: ['planks', 0xc0a080, 2], timber: ['wood', 0x5a3a22, 1.5] };
 const CANNON = { timber: ['wood', 0x5a3a22, 1], wheel: ['wood', 0x4a2a1a, 1], metal: ['metal', 0x2a2a2e], dark: ['paint', 0x0a0806], iron: ['metal', 0x1a1a1a] };
 const BARREL = { staves: ['wood', 0x7a5232, 1.0], hoops: ['metal', 0x3a3a3a], lid: ['wood', 0x6a4528, 1] };
+const PIER = {
+  planks: ['planks', 0x8a6a48, 1.5], planksDark: ['planks', 0x76583a, 1.5], timber: ['wood', 0x5a3a22, 1.5], algae: ['planks', 0x5a7a4a, 1],
+  rope: ['paint', 0x9a8060], metal: ['metal', 0x2a2a2a], bucket: ['wood', 0x7a5232, 1], win: ['fire', 0xffc060],
+};
+const CAMP = {
+  stone: ['rock', 0x6a6058], stoneDark: ['rock', 0x56504a], ash: ['mud', 0x3a3632], char: ['wood', 0x2a1e14, 1], ember: ['fire', 0xff6a20],
+  timber: ['wood', 0x4a3020, 1], fish: ['paint', 0xb88a4a], fishDark: ['paint', 0x7a5a2a],
+};
+const HAMMOCK = {
+  sail: ['sail', 0xd8c8a0], sailStripe: ['sail', 0xa04030], rope: ['paint', 0x9a8060], bone: ['paint', 0xf0ead8], dark: ['paint', 0x1a1008],
+  hat: ['cloth', 0x1a1a1a], bottle: ['paint', 0x3a7a4a],
+};
 const PALM = {
   bark: ['bark', 0x7a6a4a], barkDark: ['bark', 0x685838], coconut: ['paint', 0x6a4a1a],
   frondA: ['frond', 0x4a8a3a], frondB: ['frond', 0x5a9a3a], frondDry: ['frond', 0x9a8a4a], frondStem: ['frond', 0x5a7a2a],
@@ -39,20 +51,23 @@ function lamp(K, x, y, z, color, power, range) {
   K.lamps.push({ pos: new THREE.Vector3(x * K.s, y, z * K.s), color, power, range, wrap: 0.5, los: false });
 }
 
+// a boulder: a jittered dodecahedron (centre 0.38h, half height 0.62h, radius 1.08r) with stacked
+// elliptic octagons inside it, as in Forest.js
 function rock(K, x, z, r, h, seed, col = ROCK) {
-  K.disc(x, z, r * 0.78, h * 0.5, 'can');
-  K.disc(x, z, r * 0.5, h * 0.25, 'can', h * 0.5);
-  if (!K.view) return;
-  const g = new THREE.IcosahedronGeometry(1, 2);
-  const p = g.attributes.position, rnd = lcg(seed);
-  const b = [rnd() * 6, rnd() * 6, rnd() * 6];
-  for (let i = 0; i < p.count; i++) {
-    const vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
-    const k = 1 + 0.08 * Math.sin(vx * 3 + b[0]) + 0.06 * Math.sin(vz * 4 + b[1]) + 0.05 * Math.sin(vy * 5 + b[2]);
-    p.setXYZ(i, vx * k * r, Math.max(-0.1, vy) * k * h, vz * k * r);
+  // the corners are pushed in or out by up to j (relative), at most ~0.35 m on big rocks
+  const j = Math.min(0.3, 0.32 / (r * 1.08)), qmin = 0.97 - j / 2, a0 = r * 1.08 * (qmin + 0.04);
+  for (const [f0, f1] of [[0, 0.3], [0.3, 0.62], [0.62, 0.84], [0.84, Math.min(0.96, 0.37 + 0.62 * qmin)]]) {
+    const ym = h * (f0 + f1) / 2, e = Math.sqrt(Math.max(0, 1 - ((ym - 0.38 * h) / (0.62 * h)) ** 2));
+    for (const [a, b] of [[0.92, 0.38], [0.38, 0.92], [0.7, 0.7]]) K.solid([x - a * a0 * e, f0 * h, z - b * a0 * e], [x + a * a0 * e, f1 * h, z + b * a0 * e], 'can');
   }
+  if (!K.view) return;
+  const rnd = lcg(seed);
+  const g = new THREE.DodecahedronGeometry(1, 1);   // already non-indexed: flat faces
+  const p = g.attributes.position, key = (v) => `${v.x.toFixed(3)},${v.y.toFixed(3)},${v.z.toFixed(3)}`, off = new Map(), v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const k = key(v); if (!off.has(k)) off.set(k, qmin + rnd() * j); const q = off.get(k); p.setXYZ(i, v.x * q, v.y * q, v.z * q); }
+  g.scale(r * 1.08, h * 0.62, r * 1.08).translate(x, h * 0.38, z);
   g.computeVertexNormals();
-  K.geo('rock', colored(g.translate(x, 0, z), (c, px, py) => c.setHex(darken(col, 0.05 + 0.12 * Math.sin(px * 2 + py * 3)))));
+  K.geo('rock', colored(g, (c, px, py, pz, ny) => c.setHex(ny > 0.6 && py > h * 0.55 ? 0x7a8a4a : py < 0.25 ? 0x6a5a4a : darken(col, 0.04 + 0.1 * Math.sin(px * 2 + py * 3)))));
 }
 
 // a rugged rock face standing on the plane z = z0 (facing -z), pushed only toward the field
@@ -94,8 +109,9 @@ function grid(o, u, v, want, cell = 0.6) {
 
 // ------------------------------------------------------------------ pieces
 function cliff(K) {
-  K.solid([-26, 0, 20], [-6, 7, 24], 'tall');
-  K.solid([6, 0, 20], [26, 7, 24], 'tall');
+  // the rock face bulges up to 0.43 m out of z = 20: the box stands 0.15 m in front of that plane
+  K.solid([-26, 0, 19.85], [-6, 7, 24], 'tall');
+  K.solid([6, 0, 19.85], [26, 7, 24], 'tall');
   K.solid([-6, 0, 23], [6, 7, 24], 'tall');
   K.solid([-6, 3.6, 19.4], [6, 7, 23], 'roof');                 // cave roof
   chest(K, -5.8, 22.0, -4.4, 22.9);
@@ -110,6 +126,7 @@ function cliff(K) {
   K.geo('rock', colored(worldUV(grid([-6, 0, 23], [12, 0, 0], [0, 3.6, 0], [0, 0, -1]), 3), 0x5a4c3e));
   K.geo('rock', colored(worldUV(grid([-6, 3.6, 19.4], [12, 0, 0], [0, 0, 3.6], [0, -1, 0]), 3), 0x5a4c3e));
   cliffFace(K, -6, 6, 19.4, 3.4, 3, 3.6);
+  for (const s of [-1, 1]) K.geo('rock', colored(worldUV(face([s * 6, 3.6, 19.4], [s * 6, 3.6, 20], [s * 6, 7, 20], [s * 6, 7, 19.4], [-s, 0, 0]), 3), 0x5a4c3e));   // the arch's flanks
   for (const s of [-1, 1]) K.geo('rock', colored(worldUV(face([s * 26, 0, 20], [s * 26, 0, 24], [s * 26, 7, 24], [s * 26, 7, 20], [s, 0, 0]), 3), 0x7a6a5a));
   // treasure: coins heaped between the chests, lanterns in the cave
   const rnd = lcg(5);
@@ -150,6 +167,27 @@ function wreckHalf(K) {
   }
   K.disc(4.2, 0, 0.26, 2.3, 'can', 2.9);                        // broken mast stump on the deck
   if (K.team === 1) K.solid([4.6, 2.9, -1.75], [7.6, 4.2, 1.75], 'tall');   // the stern castle
+  // ribs left standing beyond the break, each as tall as in the model: boxes in height bands along the curve
+  const HWf = (t) => (t < 0.4 ? 1 - 0.32 * (1 - t / 0.4) ** 2 : 1 + 0.03 * Math.sin(((t - 0.4) / 0.6) * Math.PI));
+  const RIBS = K.team === 0 ? [[0.3, 1.93, 2.14], [0.6, 1.46, 2.29], [0.95, 1.77, 1.34]] : [[0.3, 2.77, 2.12], [0.6, 1.98, 2.3], [0.95, 2.79, 1.96]];
+  for (const [x, ...tops] of RIBS) tops.forEach((top, i) => {
+    const sz = i ? 1 : -1;
+    for (let y = 0; y < top - 0.01; y += 0.3) {
+      const y1 = Math.min(top, y + 0.3), a = 2.2 * HWf(y / 2.95) - 0.05, b = 2.2 * HWf(y1 / 2.95) - 0.05;
+      const z0 = Math.min(a, b) - 0.07, z1 = Math.max(a, b) + 0.07;
+      K.solid([x - 0.07, y, sz > 0 ? z0 : -z1], [x + 0.07, y1, sz > 0 ? z1 : -z0], 'low');
+    }
+  });
+  for (const x of [2.8, 4.6]) for (const sz of [-1, 1]) {   // cannon muzzles out of the gun ports
+    K.solid([x - 0.155, 1.765, sz > 0 ? 2.2 : -2.645], [x + 0.155, 2.075, sz > 0 ? 2.645 : -2.2], 'low');
+  }
+  if (K.team === 0) {   // the stem in three steps, the gilded figure and its scroll stacked on it
+    for (const [y0, y1, x0, x1] of [[0, 0.8, 9.1, 9.48], [0.8, 1.6, 9.24, 9.61], [1.6, 1.93, 9.37, 9.66]]) K.solid([x0, y0, -0.12], [x1, y1, 0.12], 'low');
+    K.solid([9.56, 1.93, -0.12], [9.88, 2.4, 0.12], 'low');
+    K.solid([9.56, 2.4, -0.12], [10.16, 3.0, 0.12], 'low');
+  } else {   // the rudder follows its outline
+    for (const [y0, y1, x1] of [[0.12, 2.25, 10.02], [2.25, 2.7, 9.86], [2.7, 3.4, 9.63]]) K.solid([9.4, y0, -0.07], [x1, y1, 0.07], 'low');
+  }
   if (!K.view) return;
   if (K.model(K.team === 0 ? 'cove_bow' : 'cove_stern', 0, 0, 0, WRECK)) {
     if (K.team === 1) lamp(K, 8.1, 3.7, 0, 0xffa040, 1.2, 6);
@@ -219,8 +257,8 @@ function wreckHalf(K) {
 // fallen mast lying on the sand (two stacked boxes for the round log), crow's nest at the end
 function mast(K) {
   const x = -3.5;
-  K.solid([x - 0.38, 0, 3.6], [x + 0.38, 0.55, 10.6], 'low');
-  K.solid([x - 0.2, 0.55, 3.6], [x + 0.2, 0.74, 10.6], 'low');
+  K.solid([x - 0.38, 0, 3.25], [x + 0.38, 0.55, 10.6], 'low');
+  K.solid([x - 0.2, 0.55, 3.25], [x + 0.2, 0.74, 10.6], 'low');
   K.disc(x, 11.3, 0.6, 1.0);
   if (!K.view) return;
   if (K.team === 0) K.parrot = new THREE.Vector3(x, 1.08, 11.3);
@@ -233,7 +271,12 @@ function mast(K) {
 }
 
 function palm(K, x, z, lean, seed, solid = true) {
-  if (solid) K.round(x, z, 0.12, 1.5);
+  if (solid) {   // the trunk curves away from its foot: stacked slices follow it up past head height
+    for (let y = 0; y < 3.0; y += 0.3) {
+      const t = (y + 0.15) / 6.2, d = 2.2 * t * t;
+      K.disc(x + Math.cos(lean) * d, z + Math.sin(lean) * d, 0.24 - 0.09 * t, 0.3, 'can', y);
+    }
+  }
   if (!K.view) return;
   if (K.model(seed % 2 ? 'cove_palm_a' : 'cove_palm_b', x, 0, z, PALM, -lean)) return;
   const rnd = lcg(seed);
@@ -285,8 +328,19 @@ function crates(K, x0, z0, x1, z1, h) {
 
 function rowboat(K, x0, z0, x1, z1) {   // upside down; two stacked boxes inside the rounded hull
   const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, hx = (x1 - x0) / 2, hz = (z1 - z0) / 2;
-  K.solid([cx - 1.25, 0, cz - 0.447], [cx + 1.25, 0.35, cz + 0.447], 'low');
-  K.solid([cx - 0.85, 0.35, cz - 0.335], [cx + 0.85, 0.6, cz + 0.335], 'low');
+  // the hull section of cove.py: x slices, each a stack of height bands as wide as the hull at the band's top
+  const BL = 1.78, BB = 0.7, BD = 0.74;
+  const hb = (u) => (u >= 0 ? BB * Math.max(0, 1 - Math.abs(u) ** 2.4) ** 0.55 : BB * (1 - 0.5 * Math.abs(u) ** 2.6));
+  const bk = (u) => BD * (1 - 0.12 * u * u);
+  const bz = (u, y) => hb(u) * Math.max(0, 1 - Math.min(1, y / bk(u)) ** 2.5) ** 0.6;
+  for (let i = 0; i < 20; i++) {
+    const ua = -1 + i * 0.1, ub = ua + 0.1, top = Math.min(bk(ua), bk(ub)) - 0.02;
+    for (const [y0, y1] of [[0, 0.2], [0.2, 0.36], [0.36, 0.5], [0.5, 0.6], [0.6, top]]) {
+      const w = Math.min(bz(ua, y1), bz(ub, y1));
+      if (y1 <= y0 || w < 0.04) break;
+      K.solid([cx + ua * BL, y0, cz - w], [cx + ub * BL, y1, cz + w], 'low');
+    }
+  }
   if (!K.view) return;
   if (K.model('cove_rowboat', cx, 0, cz, BOAT)) return;
   const L = x1 - x0, Wd = z1 - z0;
@@ -296,8 +350,17 @@ function rowboat(K, x0, z0, x1, z1) {   // upside down; two stacked boxes inside
 }
 
 function campfire(K, x, z) {
-  K.disc(x, z, 0.6, 0.35);
+  K.disc(x, z, 0.66, 0.2);                       // the stone ring
+  K.disc(x, z, 0.3, 0.3, 'can', 0.2);            // the log teepee
+  for (const sx of [-1, 1]) K.solid([x + sx * 0.75 - 0.04, 0, z - 0.04], [x + sx * 0.75 + 0.04, 0.87, z + 0.04], 'low');   // spit posts
+  K.solid([x - 0.86, 0.87, z - 0.03], [x + 0.86, 0.93, z + 0.03], 'low');
+  K.solid([x - 0.22, 0.82, z - 0.07], [x + 0.22, 0.98, z + 0.07], 'low');   // the fish
   if (!K.view) return;
+  if (K.model('cove_campfire', x, 0, z, CAMP)) {
+    K.flames.push(new THREE.Vector3(x * K.s, 0.2, z * K.s));
+    lamp(K, x, 0.7, z, 0xff9040, 2.4, 8);
+    return;
+  }
   for (let i = 0; i < 14; i++) { const a = i * 0.449; K.geo('rock', colored(new THREE.IcosahedronGeometry(0.18, 0).scale(1, 1.25, 1).rotateY(i).translate(x + Math.cos(a) * 0.6, 0.13, z + Math.sin(a) * 0.6), i % 3 ? 0x5a5048 : 0x6a6058)); }
   for (let i = 0; i < 4; i++) K.geo('wood', colored(new THREE.CylinderGeometry(0.06, 0.07, 0.9, 6).rotateZ(Math.PI / 2 - 0.4).rotateY(i * 0.8).translate(x, 0.22, z), 0x3a2a1a));
   K.flames.push(new THREE.Vector3(x * K.s, 0.2, z * K.s));
@@ -317,8 +380,18 @@ function netPoles(K, x0, x1, z) {
 }
 
 function pier(K) {   // east sea side, north half
-  K.solid([23.0, 0, 5.0], [29.9, 0.55, 7.0], 'low');
+  K.solid([23.0, 0.31, 5.0], [29.9, 0.55, 7.0], 'low');   // the deck rests on pilings, open below its fascia
+  for (let x = 23.4; x < 29.9; x += 1.6) K.solid([x - 0.1, 0, 4.82], [x + 0.1, 0.31, 5.02], 'low');
+  // the north pilings rise into rail posts carrying the hand rail
+  for (let x = 23.4; x < 29.9; x += 1.6) K.solid([x - 0.1, 0, 7.0], [x + 0.1, 1.12, 7.18], 'low');
+  K.solid([23.0, 1.12, 7.0], [29.9, 1.22, 7.16], 'low');
+  K.solid([23.14, 0.55, 5.04], [23.26, 2.15, 5.16], 'low');           // lantern post and lantern
+  K.solid([23.09, 2.15, 4.99], [23.31, 2.5, 5.21], 'low');
+  K.disc(29.3, 5.3, 0.13, 0.35, 'low', 0.55);                         // bollard, rope coil, bucket
+  K.disc(27.6, 5.6, 0.29, 0.16, 'low', 0.55);
+  K.disc(25.0, 5.45, 0.14, 0.3, 'low', 0.55);
   if (!K.view) return;
+  if (K.model('cove_pier_w', 0, 0, 0, PIER)) { lamp(K, 23.2, 2.3, 5.1, 0xffa040, 1.4, 7); return; }
   K.geo('wood', colored(worldUV(boxAt([23.0, 0.42, 5.0], [31.5, 0.55, 7.0]), 1), PLANK));
   for (const z of [5.0, 6.94]) K.geo('wood', colored(worldUV(boxAt([23.0, 0, z], [31.5, 0.42, z + 0.06]), 1), darken(PLANK, 0.25)));
   K.geo('wood', colored(worldUV(boxAt([23.0, 0, 5.0], [23.06, 0.42, 7.0]), 1), darken(PLANK, 0.25)));
@@ -334,7 +407,20 @@ function pier(K) {   // east sea side, north half
 function hammock(K) {   // between two palms near ALPHA's cliff; a skeleton naps in it
   palm(K, 17.0, 17.6, 2.4, 81);
   palm(K, 20.6, 16.4, -0.6, 82);
-  if (!K.view || K.team !== 0) return;
+  if (K.team !== 0) return;
+  {   // the fabric of cove.py (A -> B, t 0.12..0.88): one box per stretch along it, around the trough's bottom
+  const A = [17.1, 17.55], B = [20.5, 16.45], L = Math.hypot(B[0] - A[0], B[1] - A[1]);
+  const D = [(B[0] - A[0]) / L, (B[1] - A[1]) / L], N = [-D[1], D[0]];
+  const v = (t) => Math.sin(Math.PI * Math.min(1, Math.max(0, (t - 0.12) / 0.76)));
+  const P = (t, s) => { const w = 0.24 + 0.14 * v(t); return [A[0] + D[0] * t * L + N[0] * s * w, 1.45 - 0.62 * v(t) + (0.04 + 0.14 * v(t)) * s * s, A[1] + D[1] * t * L + N[1] * s * w]; };
+  for (let i = 0; i < 16; i++) {
+    const ta = 0.12 + 0.0475 * i, tb = ta + 0.0475, q = [P(ta, -0.75), P(ta, 0.75), P(tb, -0.75), P(tb, 0.75)];
+    const lo = Math.min(P(ta, 0)[1], P(tb, 0)[1]), hi = Math.max(P(ta, 0)[1], P(tb, 0)[1]);
+    K.solid([Math.min(...q.map((p) => p[0])), lo - 0.02, Math.min(...q.map((p) => p[2]))], [Math.max(...q.map((p) => p[0])), hi + 0.03, Math.max(...q.map((p) => p[2]))], 'low');
+  }
+  }
+  if (!K.view) return;
+  if (K.model('cove_hammock_w', 0, 0, 0, HAMMOCK)) return;
   const a = new THREE.Vector3(17.1, 1.6, 17.55), b = new THREE.Vector3(20.5, 1.6, 16.45);
   const mid = a.clone().lerp(b, 0.5).setY(0.85);
   const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
@@ -465,7 +551,7 @@ export function buildCoveView(arena) {
   // campfire flames
   const flames = K.flames.map((p) => {
     const g = new THREE.Group();
-    for (let i = 0; i < 3; i++) { const f = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 1.0).translate(0, 0.5, 0), M.flame); f.rotation.y = i * 1.05; g.add(f); }
+    for (let i = 0; i < 3; i++) { const f = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 1.0).translate(0, 0.5, 0), M.flame); f.name = 'flame'; f.rotation.y = i * 1.05; g.add(f); }
     g.position.copy(p); group.add(g); return g;
   });
   // parrot on the crow's nest (ALPHA's mast) turns its head and bobs

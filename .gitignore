@@ -4,3 +4,4 @@ playwright-report/
 .pw-local.config.mjs
 .audit.mjs
 __pycache__/
+.glbregion.mjs

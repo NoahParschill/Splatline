@@ -6,9 +6,11 @@
 # The hull keeps the surface Cove.js steps its hitboxes inside (W, H, HW below).
 import sys, os, math, random
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bpy
 import bmesh
 from mathutils import Vector
 import mk
+from nature import taper_tube, blob
 from mk import Part, box, cyl, lathe, prism, torus, sphere, tube_path, cut
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
@@ -547,8 +549,224 @@ def ghost():
     return R
 
 
+# ------------------------------------------------------------------ pier (world coords, ALPHA's half)
+# Cove.js: deck solid x 23..29.9, z 5..7, top 0.55; north pilings carry the rail (z 6.98..7.18),
+# the lantern post stands at (23.2, 5.1), a bollard at (29.3, 5.3), a rope coil at (27.6, 5.6),
+# a bucket at (25.0, 5.45).
+def pier():
+    rnd = random.Random(21)
+    R = mk.root('cove_pier_w')
+    pl = [Part('pr_planks', 'planks', R), Part('pr_planks2', 'planksDark', R)]
+    x, k = 23.0, 0
+    while x < 31.5:
+        w = 0.2 + rnd.uniform(-0.01, 0.01)
+        box(pl[k % 2], (x + w / 2, 0.52 + rnd.uniform(-0.006, 0.006), 6.0 + rnd.uniform(-0.03, 0.03)), (w - 0.012, 0.06, 2.0), rot=(rnd.uniform(-0.01, 0.01), rnd.uniform(-0.015, 0.015), 0))
+        x += w + 0.016
+        k += 1
+    for p in pl:
+        p.done(bevel=0.006, seg=1)
+    tb = Part('pr_timber', 'timber', R)
+    for z in (5.25, 6.75):
+        box(tb, (27.25, 0.43, z), (8.5, 0.12, 0.12))
+    for z in (5.03, 6.97):
+        box(tb, (27.25, 0.4, z), (8.5, 0.18, 0.06))
+    box(tb, (23.03, 0.4, 6.0), (0.06, 0.18, 1.88))
+    for k in range(6):
+        px = 23.4 + 1.6 * k
+        cyl(tb, (px, -0.4, 4.92), (px, 0.6, 4.92), 0.1, 0.095, seg=10)
+        cyl(tb, (px, -0.4, 7.08), (px, 0.56, 7.08), 0.1, 0.095, seg=10)
+        box(tb, (px, 0.84, 7.08), (0.11, 0.56, 0.11))                     # rail post on the piling
+        box(tb, (px, 0.3, 6.0), (0.08, 0.08, 2.3), rot=(math.atan2(0.42, 2.16), 0, 0))   # cross brace
+    box(tb, (27.25, 1.17, 7.08), (8.5, 0.1, 0.14))                         # hand rail
+    box(tb, (27.25, 0.82, 7.1), (8.5, 0.06, 0.04))                          # middle rail
+    tb.done(bevel=0.008, seg=1)
+    al = Part('pr_algae', 'algae', R)
+    rp = Part('pr_rope', 'rope', R)
+    for k in range(6):
+        px = 23.4 + 1.6 * k
+        for z in (4.92, 7.08):
+            cyl(al, (px, -0.05, z), (px, 0.16 + rnd.uniform(0, 0.1), z), 0.108, seg=10)
+            for b in range(5):
+                a = rnd.uniform(0, 2 * math.pi)
+                sphere(al, (px + math.cos(a) * 0.1, rnd.uniform(0.02, 0.3), z + math.sin(a) * 0.1), 0.025, seg=6, rings=4)
+        if k % 2 == 0:
+            for j in range(3):
+                torus(rp, (px, 0.3 + j * 0.035, 4.92), 0.11, 0.018, axis=(0, 1, 0), seg=14, rseg=4)
+    # bollard with a rope loop, a coil of rope, a bucket
+    bl = Part('pr_bollard', 'metal', R)
+    lathe(bl, [(0.0, 0.0), (0.15, 0.0), (0.13, 0.04), (0.11, 0.24), (0.15, 0.3), (0.15, 0.35), (0.0, 0.35)], (29.3, 0.55, 5.3), (29.3, 1.6, 5.3), seg=16)
+    bl.done(bevel=0.0, smooth=40)
+    torus(rp, (29.3, 0.72, 5.3), 0.13, 0.025, axis=(0, 1, 0), seg=16, rseg=5)
+    tube_path(rp, [(29.43, 0.72, 5.3), (29.6, 0.6, 5.2), (29.9, 0.58, 5.1), (30.4, 0.3, 4.95), (30.8, -0.1, 4.9)], 0.025, seg=5)
+    for j in range(4):
+        torus(rp, (27.6, 0.585 + j * 0.04, 5.6), 0.28 - j * 0.035, 0.03, axis=(0, 1, 0), seg=20, rseg=5)
+    rp.done(bevel=0.0, smooth=50)
+    bk = Part('pr_bucket', 'bucket', R)
+    lathe(bk, [(0.0, 0.0), (0.13, 0.0), (0.16, 0.3), (0.145, 0.3), (0.12, 0.02), (0.0, 0.02)], (25.0, 0.55, 5.45), (25.0, 1.6, 5.45), seg=14)
+    bk.done(bevel=0.0, smooth=40)
+    hp = Part('pr_hoops', 'metal', R)
+    for t in (0.05, 0.25):
+        torus(hp, (25.0, 0.55 + t, 5.45), 0.135 + t * 0.1, 0.01, axis=(0, 1, 0), seg=16, rseg=3)
+    # lantern post: square post, an arm, a lantern with four panes under a pyramid roof
+    box(tb2 := Part('pr_post', 'timber', R), (23.2, 1.075, 5.1), (0.12, 2.15, 0.12))
+    box(tb2, (23.2, 2.13, 5.1), (0.22, 0.04, 0.22))
+    tb2.done(bevel=0.006, seg=1)
+    for dx in (-0.1, 0.1):
+        for dz in (-0.1, 0.1):
+            box(hp, (23.2 + dx, 2.32, 5.1 + dz), (0.025, 0.34, 0.025))
+    lathe(hp, [(0.0, 0.0), (0.17, 0.0), (0.0, 0.1)], (23.2, 2.49, 5.1), (23.2, 3.0, 5.1), seg=4)
+    torus(hp, (23.2, 2.63, 5.1), 0.035, 0.008, axis=(1, 0, 0), seg=10, rseg=3)
+    hp.done(bevel=0.0, smooth=40)
+    gl = Part('pr_glass', 'win', R)
+    box(gl, (23.2, 2.32, 5.1), (0.19, 0.32, 0.19))
+    gl.done(bevel=0.0)
+    return R
+
+
+# ------------------------------------------------------------------ campfire (local, fire at the origin)
+# Cove.js: stone ring disc r 0.66 h 0.2, the log teepee disc r 0.3 from 0.2 to 0.5, spit posts
+# at x +-0.75 (|z| < 0.04, up to 0.95), the bar y 0.87..0.93, the fish |x| < 0.22, y 0.82..0.98.
+def campfire():
+    rnd = random.Random(5)
+    R = mk.root('cove_campfire')
+    st = [Part('cf_stone', 'stone', R), Part('cf_stone2', 'stoneDark', R)]
+    for k in range(13):
+        a = 2 * math.pi * k / 13 + rnd.uniform(-0.08, 0.08)
+        r = rnd.uniform(0.13, 0.17)
+        blob(st[k % 2], (math.cos(a) * 0.56, r * 0.55, math.sin(a) * 0.56), r, seed=k + 3, sub=2, scale=(1.1, 0.8, 0.95), amp=0.18, flat_bottom=0.0)
+    for p in st:
+        p.done(bevel=0.0, smooth=40)
+    ash = Part('cf_ash', 'ash', R)
+    cyl(ash, (0, 0.0, 0), (0, 0.03, 0), 0.46, 0.42, seg=18)
+    ash.done(bevel=0.0, smooth=40)
+    ch = Part('cf_logs', 'char', R)
+    for k in range(6):
+        a = k * 1.05 + rnd.uniform(-0.1, 0.1)
+        b = (math.cos(a) * 0.38, 0.04, math.sin(a) * 0.38)
+        t = (-math.cos(a) * 0.04, 0.56 + rnd.uniform(-0.04, 0.03), -math.sin(a) * 0.04)
+        taper_tube(ch, [b, tuple((Vector(b) + Vector(t)) / 2), t], [0.055, 0.05, 0.035], seg=7, rough=0.15, seed=k)
+    for k in range(3):   # half-burnt logs lying across the ashes
+        a = k * 2.1 + 0.4
+        taper_tube(ch, [(math.cos(a) * 0.36, 0.05, math.sin(a) * 0.36), (-math.cos(a) * 0.1, 0.06, -math.sin(a) * 0.1)], [0.06, 0.05], seg=7, rough=0.15, seed=k + 9)
+    ch.done(bevel=0.0, smooth=40)
+    em = Part('cf_embers', 'ember', R)
+    for k in range(14):
+        a, r = rnd.uniform(0, 2 * math.pi), rnd.uniform(0.0, 0.3)
+        blob(em, (math.cos(a) * r, 0.04, math.sin(a) * r), rnd.uniform(0.03, 0.06), seed=k + 40, sub=1, scale=(1, 0.6, 1), flat_bottom=0.01)
+    em.done(bevel=0.0, smooth=40)
+    wd = Part('cf_spit', 'timber', R)
+    for sx in (-1, 1):
+        taper_tube(wd, [(sx * 0.78, 0.0, 0), (sx * 0.76, 0.5, 0), (sx * 0.75, 0.84, 0)], [0.032, 0.03, 0.026], seg=6)
+        for dx in (-0.07, 0.07):
+            taper_tube(wd, [(sx * 0.75, 0.82, 0), (sx * 0.75 + dx, 0.95, 0)], [0.022, 0.016], seg=5)
+    cyl(wd, (-0.86, 0.9, 0), (0.86, 0.9, 0), 0.018, seg=6)
+    wd.done(bevel=0.0, smooth=40)
+    fs = Part('cf_fish', 'fish', R)
+    lathe(fs, [(0.0, -0.2), (0.035, -0.16), (0.065, -0.06), (0.068, 0.04), (0.05, 0.12), (0.02, 0.17), (0.0, 0.18)], (0, 0.9, 0), (1, 0.9, 0), seg=10)
+    fs.done(bevel=0.0, smooth=50)
+    fn = Part('cf_tail', 'fishDark', R)
+    for dy in (-1, 1):
+        box(fn, (0.215, 0.9 + dy * 0.035, 0), (0.07, 0.06, 0.01), rot=(0, 0, dy * 0.5))
+    box(fn, (0.0, 0.965, 0), (0.12, 0.02, 0.008))
+    fn.done(bevel=0.0)
+    return R
+
+
+# ------------------------------------------------------------------ hammock with a napping skeleton (world, ALPHA)
+# Shared with Cove.js: A -> B on the ground plan, fabric for t in 0.12..0.88, bottom yb(t), half width hw(t).
+HA, HB = Vector((17.1, 0, 17.55)), Vector((20.5, 0, 16.45))
+HL = (HB - HA).length
+HD = (HB - HA).normalized()
+HN = Vector((-HD.z, 0, HD.x))
+
+
+def ham_v(t):
+    return math.sin(math.pi * min(1, max(0, (t - 0.12) / 0.76)))
+
+
+def ham_p(t, s):
+    v = ham_v(t)
+    yb = 1.45 - 0.62 * v
+    w = 0.24 + 0.14 * v
+    return HA + HD * (t * HL) + HN * (s * w) + Vector((0, yb + (0.04 + 0.14 * v) * s * s, 0))
+
+
+def hammock():
+    R = mk.root('cove_hammock_w')
+    fab = [Part('hm_cloth', 'sail', R), Part('hm_stripe', 'sailStripe', R)]
+    I, J = 30, 10
+    for j in range(J):
+        part = fab[1 if j in (2, 7) else 0]
+        tmp = bmesh.new()
+        rows = []
+        for i in range(I + 1):
+            t = 0.12 + 0.76 * i / I
+            rows.append([tmp.verts.new(tuple(ham_p(t, -1 + 2 * (j + q) / J))) for q in (0, 1)])
+        for a, b in zip(rows, rows[1:]):
+            tmp.faces.new((a[0], b[0], b[1], a[1]))
+        mk._merge(part, tmp)
+    for p in fab:
+        p.done(bevel=0.0, smooth=60, weighted=False)
+    rp = Part('hm_rope', 'rope', R)
+    for side in (-1, 1):
+        tube_path(rp, [tuple(ham_p(0.12 + 0.76 * i / 20, side)) for i in range(21)], 0.018, seg=5)
+    trunks = (Vector((16.87, 1.75, 17.72)), Vector((20.74, 1.75, 16.30)))
+    for t0, tip, trunk in ((0.12, 0.04, trunks[0]), (0.88, 0.96, trunks[1])):
+        c = ham_p(t0, 0)
+        cyl(rp, tuple(ham_p(t0, -1.12)), tuple(ham_p(t0, 1.12)), 0.03, seg=8)   # spreader bar
+        ring = HA + HD * (tip * HL) + Vector((0, 1.62, 0))
+        for k in range(7):
+            s = -1 + 2 * k / 6
+            tube_path(rp, [tuple(ham_p(t0, s)), tuple(ring)], 0.008, seg=3)
+        torus(rp, tuple(ring), 0.04, 0.01, axis=tuple(HD), seg=10, rseg=3)
+        tube_path(rp, [tuple(ring), tuple(trunk + (ring - trunk).normalized() * 0.2)], 0.02, seg=5)
+        for j in range(3):
+            torus(rp, tuple(trunk + Vector((0, (j - 1) * 0.045, 0))), 0.215, 0.02, axis=(0, 1, 0), seg=16, rseg=4)
+    rp.done(bevel=0.0, smooth=50)
+    # the skeleton lies along the middle, head toward A, a bottle in one hand
+    up = Vector((0, 1, 0))
+    C = lambda t, s=0.0, h=0.0: ham_p(t, s) + up * (0.04 + h)
+    bn = Part('hm_bones', 'bone', R)
+    sphere(bn, tuple(C(0.235, 0, 0.1)), 0.11, seg=14, rings=10, scale=(1.0, 1.05, 1.0))
+    box(bn, tuple(C(0.205, 0, 0.06)), (0.09, 0.05, 0.12))
+    tube_path(bn, [tuple(C(t, 0, 0.03)) for t in (0.265, 0.33, 0.4, 0.47, 0.52)], 0.022, seg=6)
+    for k in range(6):
+        t = 0.3 + 0.03 * k
+        w = 0.13 - 0.008 * k
+        for sd in (-1, 1):
+            tube_path(bn, [tuple(C(t, 0, 0.03) + HN * (sd * w * math.sin(a)) + up * (0.07 * math.cos(a))) for a in [m * 0.35 for m in range(6)]], 0.013, seg=4)
+    blob(bn, tuple(C(0.53, 0, 0.04)), 0.11, seed=3, sub=2, scale=(0.8, 0.45, 1.25), amp=0.12)
+    for sd in (-1, 1):
+        hip, knee, foot = C(0.54, sd * 0.25, 0.04), C(0.66, sd * 0.3, 0.08), C(0.79, sd * 0.28, 0.03)
+        tube_path(bn, [tuple(hip), tuple(knee)], 0.026, seg=6)
+        tube_path(bn, [tuple(knee), tuple(foot)], 0.022, seg=6)
+        sphere(bn, tuple(knee), 0.035, seg=8, rings=6)
+        box(bn, tuple(foot + HD * 0.05 + up * 0.03), (0.06, 0.05, 0.1))
+        sh = C(0.305, sd * 0.42, 0.05)
+        el = C(0.4, sd * 0.5, 0.03)
+        hand = C(0.46, sd * 0.2, 0.09)
+        tube_path(bn, [tuple(sh), tuple(el)], 0.022, seg=6)
+        tube_path(bn, [tuple(el), tuple(hand)], 0.018, seg=6)
+        sphere(bn, tuple(hand), 0.035, seg=8, rings=6, scale=(1.2, 0.6, 1.2))
+    bn.done(bevel=0.0, smooth=50)
+    dk = Part('hm_dark', 'dark', R)
+    for sd in (-1, 1):
+        sphere(dk, tuple(C(0.235, sd * 0.12, 0.13) - HD * 0.085), 0.03, seg=8, rings=6)
+    dk.done(bevel=0.0, smooth=50)
+    ht = Part('hm_hat', 'hat', R)
+    hc = C(0.235, 0, 0.2)
+    lathe(ht, [(0.0, 0.0), (0.2, 0.0), (0.21, 0.02), (0.1, 0.03), (0.095, 0.13), (0.0, 0.15)], tuple(hc - HD * 0.02), tuple(hc - HD * 0.02 + Vector((0.25, 1, 0.1)).normalized()), seg=3)
+    ht.done(bevel=0.0, smooth=20)
+    bt = Part('hm_bottle', 'bottle', R)
+    b0 = C(0.47, -0.2, 0.06)
+    lathe(bt, [(0.0, 0.0), (0.045, 0.0), (0.045, 0.14), (0.016, 0.19), (0.016, 0.24), (0.0, 0.24)], tuple(b0), tuple(b0 + HD), seg=10)
+    bt.done(bevel=0.0, smooth=40)
+    return R
+
+
 roots = [ghost(), wreck('cove_bow', True, 11), wreck('cove_stern', False, 12), fallen_mast(), rowboat(), cannon(), barrel(),
-         palm('cove_palm_a', 31), palm('cove_palm_b', 32)]
+         palm('cove_palm_a', 31), palm('cove_palm_b', 32),
+         pier(), campfire(), hammock()]
 mk.finish_and_export(os.path.abspath(OUT), roots)
 if PREV:
     mk.render_preview(PREV, roots, [(35, 25)], size=(700, 500))
