@@ -37,8 +37,9 @@ export class Perception {
     if (ang > this.cfg.fov / 2 && d > this.cfg.peripheralRange) return false;
     const h = target.bodyHeight;
     const probes = [h - 0.14, h * 0.62, h * 0.3];
-    for (const y of probes) {
-      const p = new THREE.Vector3(target.pos.x, target.pos.y + y, target.pos.z);
+    const lean = [1, 0.45, 0];   // a leaning head is out beside the cover, the body half as far
+    for (let i = 0; i < 3; i++) {
+      const p = new THREE.Vector3(target.pos.x + (target.leanX || 0) * lean[i], target.pos.y + probes[i], target.pos.z + (target.leanZ || 0) * lean[i]);
       if (this.occ.lineOfSight(eye, p) && !this.smoke?.smokeBlocks(eye, p)) return { point: p };
     }
     return false;
@@ -49,9 +50,23 @@ export class Perception {
     bb.time = time;
     const seen = this.canSee(target);
     if (seen) {
-      if (!bb.targetVisible) { bb.visibleSince = time; }
+      if (!bb.targetVisible) {
+        bb.visibleSince = time;
+        // reaction time differs every time: slower for something at the edge of view, far away,
+        // only a head showing, or right after the last sighting was lost a while ago; faster when
+        // it was expected right there (seen moments ago)
+        const eye = this.self.eye(this._e);
+        const ang = Math.abs(wrapAngle(yawTo(this.self.pos, target.pos) - this.self.yaw));
+        const d = Math.hypot(target.pos.x - eye.x, target.pos.z - eye.z);
+        let rt = this.cfg.reactionTime * (0.75 + 0.5 * this.rng.next());
+        rt += ang > 0.6 ? 0.06 + 0.1 * (ang - 0.6) : 0;
+        rt += Math.max(0, d - 15) * 0.003;
+        if (target.bodyHeight < 1.2 || seen.point.y - target.pos.y > target.bodyHeight - 0.3 && Math.abs(target.lean || 0) > 0.3) rt += 0.05;
+        if (time - bb.lastSeenTime < 1.2 && bb.lastKnownPos && bb.lastKnownPos.distanceTo(target.pos) < 3) rt *= 0.6;
+        bb.reactNeed = rt;
+      }
       bb.targetVisible = true;
-      bb.targetConfirmed = time - bb.visibleSince >= this.cfg.reactionTime;
+      bb.targetConfirmed = time - bb.visibleSince >= (bb.reactNeed ?? this.cfg.reactionTime);
       const newPos = target.pos.clone();
       if (bb.lastKnownPos && time - bb.lastSeenTime < 0.3) {
         // velocity estimated from successive observations, smoothed

@@ -171,7 +171,7 @@ const tmpB = new THREE.Vector3();
 
 // Is a spot protected from an observer eye? Checks body points at crouch (low cover) or standing height.
 export function isProtected(occ, spot, threatEye, crouched) {
-  const ys = crouched ? [0.5, 0.9, 1.05] : [0.6, 1.2, 1.55];
+  const ys = crouched ? [0.35, 0.6, 0.72] : [0.6, 1.2, 1.55];   // crouched: down to ACTOR.crouchMin behind low cover
   for (const y of ys) {
     tmpA.set(spot.x, y, spot.z);
     if (occ.lineOfSight(threatEye, tmpA)) return false;
@@ -289,9 +289,12 @@ export class AimSkill {
 
   // Called when acquiring a new target: start with an offset that shrinks over time, and judge
   // this engagement's lead (people tend to lead too little, the less skilled the more so).
-  acquire(distance) {
+  // turn: how far the view has to swing to the target (rad, signed); a big flick overshoots it
+  // a little and settles back, as hands do.
+  acquire(distance, turn = 0) {
     const base = (2.5 + distance * 0.06) * (1.3 - this.skill) * DEG * 3.5;
-    this.errYaw = this.rng.gauss() * base;
+    const over = Math.abs(turn) > 0.25 ? turn * (0.05 + 0.12 * (1 - this.skill)) * (0.6 + 0.8 * this.rng.next()) : 0;
+    this.errYaw = this.rng.gauss() * base + over;
     this.errPitch = this.rng.gauss() * base * 0.6;
     this.leadScale = clamp(0.95 - 0.25 * (1 - this.skill) + this.rng.gauss() * 0.25 * (1.2 - this.skill), 0.35, 1.4);
   }

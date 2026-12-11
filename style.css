@@ -206,6 +206,9 @@ body.touch.portrait .rotate { display: flex; }
 .tc-crouch { right: calc(40px + env(safe-area-inset-right)); bottom: calc(22px + env(safe-area-inset-bottom)); }
 .tc-weapon { right: calc(214px + env(safe-area-inset-right)); bottom: calc(176px + env(safe-area-inset-bottom)); }
 .tc-climb { right: calc(176px + env(safe-area-inset-right)); bottom: calc(236px + env(safe-area-inset-bottom)); }
+.tc-leanl, .tc-leanr { bottom: calc(306px + env(safe-area-inset-bottom)); width: calc(48px * var(--tc-scale)); height: calc(48px * var(--tc-scale)); font-size: calc(15px * var(--tc-scale)); }
+.tc-leanl { right: calc(112px + env(safe-area-inset-right)); }
+.tc-leanr { right: calc(48px + env(safe-area-inset-right)); }
 /* online game code */
 .h-room { position: absolute; left: calc(12px + env(safe-area-inset-left)); top: calc(232px + env(safe-area-inset-top)); font: 700 12px var(--display);
   letter-spacing: .2em; color: var(--gold); background: rgba(8, 12, 18, .72); border: 1px solid rgba(242, 181, 28, .5); padding: 5px 10px; }

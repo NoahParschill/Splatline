@@ -22,11 +22,13 @@ const BUTTONS = [
   { id: 'aim', label: 'AIM', cls: 'tc-aim', toggle: true },
   { id: 'reload', label: '↻', cls: 'tc-reload' },
   { id: 'grenade', label: 'NADE', cls: 'tc-grenade' },
-  { id: 'jump', label: 'JUMP', cls: 'tc-jump' },
+  { id: 'jump', label: 'JUMP', cls: 'tc-jump', hold: true },    // held: jetpack / broom thrust
   { id: 'slide', label: 'SLIDE', cls: 'tc-slide' },
   { id: 'climb', label: 'CLIMB', cls: 'tc-climb', act: 'jump' },
   { id: 'crouch', label: '▼', cls: 'tc-crouch', toggle: true },
   { id: 'nextWeapon', label: '⇄', cls: 'tc-weapon' },
+  { id: 'leanL', label: '◤', cls: 'tc-leanl', hold: true },     // lean out of cover while held
+  { id: 'leanR', label: '◥', cls: 'tc-leanr', hold: true },
 ];
 export const TOUCH_BUTTONS = BUTTONS.map((b) => b.id);
 
@@ -92,6 +94,9 @@ export class TouchControls {
           this.looks.set(t.identifier, { x: t.clientX, y: t.clientY, fire: true });
           this.input.setTouchHeld('fire', true);
           btn.classList.add('active');
+        } else if (def.hold) {
+          this.input.setTouchHeld(act, true);
+          btn.classList.add('active');
         } else if (def.toggle) {
           const key = act === 'aim' ? 'aimToggled' : 'crouchToggled';
           this[key] = !this[key];
@@ -109,6 +114,11 @@ export class TouchControls {
           setTimeout(() => btn.classList.remove('active'), 120);
         }
       }, opt);
+      if (def.hold && act !== 'fire') {
+        const up = (e) => { e.preventDefault(); this.input.setTouchHeld(act, false); btn.classList.remove('active'); };
+        btn.addEventListener('touchend', up, opt);
+        btn.addEventListener('touchcancel', up, opt);
+      }
       if (act === 'grenade') {
         const up = (e) => {
           e.preventDefault();

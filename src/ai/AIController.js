@@ -6,7 +6,7 @@ import { UtilityAI } from './UtilityAI.js';
 import { buildBotTree } from './BehaviorTree.js';
 import { AimSkill, chooseCover, isProtected, leadAim, peekOptions, steerTo } from './Skills.js';
 import { ACTOR } from '../actor/Actor.js';
-import { clamp, DEG, yawTo, segmentAABB } from '../core/math.js';
+import { clamp, DEG, yawTo, segmentAABB, wrapAngle } from '../core/math.js';
 import { GRAVITY as G } from '../weapon/Guns.js';
 import { NADES } from '../weapon/Grenades.js';
 
@@ -39,7 +39,14 @@ export class AIController {
     this.wasVisible = false;
     this.lastRepath = -10;
     this.trace = [];
-    this.cmd = { moveX: 0, moveY: 0, yaw: self.yaw, pitch: 0, fire: false, aim: false, crouch: false, jump: false, reload: false, weaponSlot: -1, nextWeapon: false };
+    // human habits: ducking between bursts behind low cover, a few more shots where the target
+    // just vanished, glancing around while waiting, errands (power-ups, reviving a teammate)
+    this.duckUntil = 0;
+    this.sprayUntil = 0;
+    this.glance = 0; this.glanceAt = 0;
+    this.flyUntil = 0;
+    this.errand = null; this.errandPath = null; this.errandIdx = 0; this.errandPlanned = -10;
+    this.cmd = { moveX: 0, moveY: 0, yaw: self.yaw, pitch: 0, fire: false, aim: false, crouch: false, jump: false, reload: false, weaponSlot: -1, nextWeapon: false, fly: false, leanL: false, leanR: false };
   }
 
   get nav() { return this.sim.nav; }
@@ -55,6 +62,58 @@ export class AIController {
     this.evading = null;
     this.stuckT = 0;
     this.lastThrow = -99;
+    this.errand = null; this.errandPath = null;
+    this.duckUntil = 0; this.sprayUntil = 0; this.flyUntil = 0;
+  }
+
+  // ---------- errands: power-ups lying near by, a downed teammate to revive ----------
+  // Only when no enemy is in sight; a teammate goes first, a power-up only if it is close.
+  chooseErrand() {
+    const self = this.self, bb = this.bb, sim = this.sim;
+    if (bb.targetVisible || this.evading || bb.intent === 'retreat' || (bb.intent === 'takeCover' && bb.pressure > 0.3)) { this.errand = null; return; }
+    let best = null, bd = Infinity;
+    if (!sim.ffa) {
+      for (const p of sim.players) {
+        if (!p || p === self || !p.downed || p.team !== self.team || p.left) continue;
+        const d = Math.hypot(p.pos.x - self.pos.x, p.pos.z - self.pos.z);
+        if (d < 22 && d < bd && p.downUntil - sim.time > d / ACTOR.runSpeed + 3.2) { bd = d; best = { kind: 'revive', who: p, pos: p.pos }; }
+      }
+    }
+    if (!best && sim.pickups?.enabled) {
+      for (const k of sim.pickups.list) {
+        if (!sim.pickups.ready(k, sim.time)) continue;
+        if (k.type === 'supply' && self.ammo.reserve > self.gun.magSize * 2 && self.nades.splat > 0) continue;
+        const d = Math.hypot(k.pos.x - self.pos.x, k.pos.z - self.pos.z);
+        const reach = this.threatPos ? 9 : 16;
+        if (d < reach && d < bd) { bd = d; best = { kind: 'pickup', spot: k, pos: k.pos }; }
+      }
+    }
+    if (!best) { this.errand = null; return; }
+    const same = this.errand && this.errand.kind === best.kind && (this.errand.who === best.who && this.errand.spot === best.spot);
+    if (!same) { this.errand = best; this.errandPlanned = -10; bb.log(best.kind === 'revive' ? 'goRevive' : 'goPickup', { d: Number(bd.toFixed(1)) }); }
+    if (bb.time - this.errandPlanned > 1) {
+      const res = this.nav.findPath(self.pos, new THREE.Vector3(best.pos.x, 0, best.pos.z), this.dangerCost(this.threatPos));
+      this.errandPath = res ? res.points : [new THREE.Vector3(best.pos.x, 0, best.pos.z)];
+      this.errandIdx = this.errandPath.length > 1 ? 1 : 0;
+      this.errandPlanned = bb.time;
+    }
+  }
+
+  // Walks the errand path; at a downed teammate it stays (close enough to revive) and crouches.
+  runErrand(dt) {
+    const self = this.self, cmd = this.cmd, e = this.errand;
+    const d = Math.hypot(e.pos.x - self.pos.x, e.pos.z - self.pos.z);
+    if (e.kind === 'revive' && d < 1.1) { cmd.crouch = true; return; }
+    const path = this.errandPath;
+    while (path && this.errandIdx < path.length - 1 && Math.hypot(path[this.errandIdx].x - self.pos.x, path[this.errandIdx].z - self.pos.z) < 0.6) this.errandIdx++;
+    const wp = path && this.errandIdx < path.length ? path[this.errandIdx] : e.pos;
+    const s = steerTo(self, this.errandIdx >= (path?.length ?? 0) - 1 ? e.pos : wp, 0.2);
+    cmd.moveX = s.moveX; cmd.moveY = s.moveY;
+    cmd.crouch = false;
+    cmd.sprint = d > 6 && !this.threatPos;
+    const sp = Math.hypot(self.vel.x, self.vel.z);
+    if (Math.hypot(cmd.moveX, cmd.moveY) > 0.5 && sp < 0.6) this.stuckT += dt; else this.stuckT = 0;
+    if (this.stuckT > 0.25 && self.mantleProbe) { cmd.jump = true; this.stuckT = 0; }
   }
 
   // Target selection through perception only: nearest enemy that is visible right now,
@@ -314,16 +373,22 @@ export class AIController {
     const self = this.self, bb = this.bb, cmd = this.cmd;
     cmd.fire = false; cmd.reload = false; cmd.jump = false; cmd.weaponSlot = -1; cmd.nextWeapon = false;
     cmd.grenade = false; cmd.nadeType = -1; cmd.sprint = false; cmd.slide = false;
+    cmd.fly = false; cmd.leanL = false; cmd.leanR = false;
     this.pickTarget();
     if (!self.alive) { this.perception.update(this.enemy, dt, time); return cmd; }
 
     this.perception.update(this.enemy, dt, time);
     this.checkGrenades();
     if (bb.targetVisible && !this.wasVisible) {
-      this.aim.acquire(bb.lastKnownPos.distanceTo(self.pos));
+      this.aim.acquire(bb.lastKnownPos.distanceTo(self.pos), wrapAngle(yawTo(self.pos, bb.lastKnownPos) - self.yaw));
+      this.errand = null;
       bb.log('spotted', { d: Number(bb.lastKnownPos.distanceTo(self.pos).toFixed(1)) });
     }
-    if (!bb.targetVisible && this.wasVisible) bb.log('lostSight');
+    if (!bb.targetVisible && this.wasVisible) {
+      bb.log('lostSight');
+      // keep pulling the trigger a moment where the target went behind cover (automatic weapons)
+      if (self.weaponId === 'auto' && bb.intent === 'engage' && this.rng.chance(0.55)) this.sprayUntil = time + 0.15 + this.rng.next() * 0.35;
+    }
     this.wasVisible = bb.targetVisible;
     if (!bb.targetVisible && this.threatPos) bb.stalemate += dt;
 
@@ -337,6 +402,9 @@ export class AIController {
       this.tree.tick(ctx);
       this.chooseWeapon();
       this.maybeThrowGrenade();
+      this.chooseErrand();
+      // quiet moment with a half-empty magazine: reload now rather than in the next fight
+      if (!bb.targetVisible && time - bb.lastSeenTime > 2.5 && !self.ammo.isReloading && self.ammo.mag < self.gun.magSize * 0.55 && self.ammo.reserve > 0 && this.rng.chance(0.08)) { self.reload(); bb.log('tacticalReload'); }
       // replan if path ended without reaching anything useful
       if (bb.path && bb.pathIndex >= bb.path.length && bb.time - this.lastRepath > 3 && ['search', 'reposition'].includes(bb.intent)) this.planFor(bb.intent);
       if (!bb.path && ['search', 'reposition', 'flank'].includes(bb.intent) && bb.time - this.lastRepath > 1.5) this.planFor(bb.intent);
@@ -383,14 +451,31 @@ export class AIController {
       return;
     }
 
+    if (this.errand && !bb.targetVisible) { this.runErrand(dt); return; }
+
+    // jetpack / broom: hop up now and then in a fight, glide down
+    if (self.powered('jetpack', bb.time) && bb.intent === 'engage' && bb.time > this.flyUntil + 1.5 && this.rng.chance(dt * 0.35)) this.flyUntil = bb.time + 0.4 + this.rng.next() * 0.7;
+    cmd.fly = bb.time < this.flyUntil;
+    if (cmd.fly && self.onGround) cmd.jump = true;
+
     if (bb.intent === 'engage') {
-      // strafe while fighting (not with the sniper), crouch behind low cover
+      // strafe while fighting (not with the sniper)
       if (self.weaponId !== 'spring' && !this.inCover) {
         this.strafeTimer -= dt;
         if (this.strafeTimer <= 0) { this.strafeDir = this.rng.chance(0.5) ? 1 : -1; this.strafeTimer = 0.35 + this.rng.next() * 0.7; }
         cmd.moveX = this.strafeDir * 0.8;
       }
-      cmd.crouch = this.lowCoverHere();
+      // behind low cover a crouched head is hidden, so nothing can be seen from down there:
+      // stand up to shoot, duck to reload, after a near miss and now and then between bursts
+      if (this.lowCoverHere()) {
+        const t = bb.time;
+        if (t > this.duckUntil + 0.6) {
+          if (bb.lastNearMiss > t - 0.12 && this.rng.chance(0.5)) this.duckUntil = t + 0.45 + this.rng.next() * 0.6;
+          else if (!bb.targetVisible && this.rng.chance(dt * 1.2)) this.duckUntil = t + 0.6 + this.rng.next() * 0.9;
+          else if (self.ammo.cooldown > 0.25 && this.rng.chance(0.2)) this.duckUntil = t + Math.min(self.ammo.cooldown, 0.8);
+        }
+        cmd.crouch = self.ammo.isReloading || t < this.duckUntil;
+      } else cmd.crouch = false;
       return;
     }
 
@@ -421,8 +506,13 @@ export class AIController {
         if (this.peekSpot) {
           const s = steerTo(self, this.peekSpot, 0.2);
           if (!s.arrived) { cmd.moveX = s.moveX; cmd.moveY = s.moveY; }
-          cmd.crouch = !this.peekSpot.stand && coverLow;
-          if (this.peekSpot.stand) cmd.crouch = false;
+          // over low cover: stand up; at the edge of tall cover: lean out toward the side of the peek
+          cmd.crouch = false;
+          if (!coverLow) {
+            const side = -Math.sin(wrapAngle(yawTo(self.pos, this.peekSpot) - self.yaw));
+            const k = Math.hypot(this.peekSpot.x - self.pos.x, this.peekSpot.z - self.pos.z);
+            if (k > 0.15) { cmd.leanR = side > 0.35; cmd.leanL = side < -0.35; }
+          }
         }
         if (this.peeking <= 0) this.peekTimer = 1.8 + this.rng.next() * 2.4;
       } else {
@@ -479,9 +569,16 @@ export class AIController {
       const aimPt = bb.lastSeenEye.clone().sub(bb.lastKnownPos).add(view.pos);
       aimPt.y = Math.min(aimPt.y, view.pos.y + 1.25);
       desired = leadAim(eye, aimPt, view.vel.multiplyScalar(this.aim.leadScale), self.gun.muzzleVel);
-    } else if (this.threatPos && (bb.intent === 'holdAngle' || bb.intent === 'takeCover' || bb.intent === 'reload' || !bb.path)) {
+    } else if (this.errand && !(this.errand.kind === 'revive' && this.threatPos && Math.hypot(this.errand.pos.x - self.pos.x, this.errand.pos.z - self.pos.z) < 1.1)) {
+      const wp = this.errandPath && this.errandIdx < this.errandPath.length ? this.errandPath[this.errandIdx] : this.errand.pos;
+      desired = { yaw: yawTo(self.pos, wp), pitch: -0.08 };
+    } else if (this.threatPos && (bb.intent === 'holdAngle' || bb.intent === 'takeCover' || bb.intent === 'reload' || !bb.path || this.errand)) {
       const p = this.threatPos.clone(); p.y = ACTOR.eyeStand * 0.8;
-      desired = { yaw: yawTo(self.pos, p), pitch: Math.atan2(p.y - eye.y, Math.hypot(p.x - eye.x, p.z - eye.z)) };
+      // waiting without news: the eyes wander a little to the sides of where the enemy should be
+      if (!bb.targetVisible && time - bb.lastSeenTime > 1.5) {
+        if (time > this.glanceAt) { this.glance = this.glance ? 0 : this.rng.gauss() * 0.45; this.glanceAt = time + (this.glance ? 0.5 + this.rng.next() * 0.6 : 1.4 + this.rng.next() * 2.2); }
+      } else this.glance = 0;
+      desired = { yaw: yawTo(self.pos, p) + this.glance, pitch: Math.atan2(p.y - eye.y, Math.hypot(p.x - eye.x, p.z - eye.z)) };
     } else if (bb.path && bb.pathIndex < bb.path.length) {
       const wp = bb.path[bb.pathIndex];
       // look where we go, but glance towards the threat side when known
@@ -526,5 +623,7 @@ export class AIController {
       if (melee) { if (dist <= self.gun.range + 0.2 && this.aimError < 0.5) cmd.fire = true; }
       else if (this.aimError < tol && sniperReady) cmd.fire = true;
     }
+    // the last few shots at the spot where the target just disappeared
+    if (!bb.targetVisible && time < this.sprayUntil && self.ammo.canFire() && shieldOk && this.aimError < 0.08) cmd.fire = true;
   }
 }
