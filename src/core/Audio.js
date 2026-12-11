@@ -4,6 +4,8 @@
 export const CUES = [
   'shot_spring', 'shot_pump', 'shot_auto', 'splat', 'bounce', 'reload', 'empty', 'switch', 'step', 'land', 'jump',
   'mantle', 'slide', 'hitmarker', 'elim', 'out', 'round', 'grenadeThrow', 'grenadeBounce', 'grenadeBurst', 'shield',
+  'smokePop', 'flashBang', 'freezeBurst', 'flashRing', 'nadeSelect', 'spell_spring', 'spell_pump', 'spell_auto',
+  'blaster_spring', 'blaster_auto', 'pulse_spring', 'pulse_pump', 'pulse_auto', 'bladeSwing', 'bladeHit', 'bladeClash', 'deflect',
 ];
 
 export class GameAudio {
@@ -13,6 +15,7 @@ export class GameAudio {
     this.muted = false;
     this.log = [];          // last cues: { cue, t }
     this.counts = {};
+    this.noiseOfs = 0;
   }
 
   // Must be called from a user gesture (click / tap / key).
@@ -74,7 +77,8 @@ export class GameAudio {
     filt.type = type; filt.frequency.setValueAtTime(f, t0); filt.Q.value = q;
     if (f2) filt.frequency.exponentialRampToValueAtTime(f2, t0 + a + d);
     src.connect(filt); filt.connect(this.env(dest, t0, a, d, peak));
-    src.start(t0, Math.random() * 0.5, a + d + 0.05); // eslint-disable-line -- audio-only randomness, not gameplay
+    this.noiseOfs = (this.noiseOfs + 0.137) % 0.5;   // vary the noise slice (audio only, no RNG needed)
+    src.start(t0, this.noiseOfs, a + d + 0.05);
   }
   tone(dest, t0, { type = 'sine', f = 440, f2 = null, a = 0.003, d = 0.1, peak = 0.3 }) {
     const o = this.ctx.createOscillator();
@@ -145,6 +149,81 @@ export class GameAudio {
         this.tone(o, t, { f: 80, f2: 28, a: 0.005, d: 0.55, peak: g(0.7) });
         this.noiseBurst(o, t, { type: 'lowpass', f: 2200, f2: 200, a: 0.005, d: 0.45, peak: g(0.7) });
         for (let i = 0; i < 4; i++) this.noiseBurst(o, t + 0.05 + i * 0.04, { type: 'lowpass', f: 1200, d: 0.08, peak: g(0.25) });
+        break;
+      case 'spell_spring':   // a charged crack with a rising shimmer
+        this.tone(o, t, { type: 'sawtooth', f: 220, f2: 1400, a: 0.004, d: 0.16, peak: g(0.16) });
+        this.noiseBurst(o, t, { type: 'bandpass', f: 2600, f2: 800, q: 2, a: 0.002, d: 0.22, peak: g(0.45) });
+        this.tone(o, t + 0.03, { f: 1800, f2: 2600, a: 0.01, d: 0.35, peak: g(0.06) });
+        break;
+      case 'spell_pump':     // a wide whoosh with a low thump
+        this.tone(o, t, { f: 120, f2: 55, d: 0.18, peak: g(0.45) });
+        this.noiseBurst(o, t, { type: 'bandpass', f: 1200, f2: 300, q: 0.7, a: 0.004, d: 0.26, peak: g(0.5) });
+        this.tone(o, t + 0.01, { type: 'triangle', f: 660, f2: 990, d: 0.12, peak: g(0.07) });
+        break;
+      case 'spell_auto':     // short zips
+        this.tone(o, t, { type: 'triangle', f: 1500, f2: 700, a: 0.002, d: 0.06, peak: g(0.14) });
+        this.noiseBurst(o, t, { type: 'highpass', f: 3500, d: 0.05, peak: g(0.16) });
+        break;
+      case 'blaster_spring':   // heavy bolt: a falling zap with a deep body
+        this.tone(o, t, { type: 'sawtooth', f: 1800, f2: 140, a: 0.002, d: 0.22, peak: g(0.22) });
+        this.tone(o, t, { type: 'square', f: 260, f2: 60, a: 0.002, d: 0.18, peak: g(0.16) });
+        this.noiseBurst(o, t, { type: 'bandpass', f: 1800, f2: 400, q: 1.5, a: 0.002, d: 0.14, peak: g(0.25) });
+        break;
+      case 'blaster_auto':     // the classic falling 'pew'
+        this.tone(o, t, { type: 'sawtooth', f: 2400, f2: 300, a: 0.001, d: 0.11, peak: g(0.16) });
+        this.tone(o, t, { type: 'square', f: 900, f2: 160, a: 0.001, d: 0.08, peak: g(0.07) });
+        break;
+      case 'pulse_spring':     // a bright beam whine
+        this.tone(o, t, { type: 'sine', f: 1300, f2: 2400, a: 0.004, d: 0.26, peak: g(0.16) });
+        this.tone(o, t, { type: 'triangle', f: 650, f2: 1200, a: 0.004, d: 0.26, peak: g(0.1) });
+        break;
+      case 'pulse_pump':       // a wide warble
+        for (let i = 0; i < 3; i++) this.tone(o, t + i * 0.012, { type: 'triangle', f: 700 + i * 260, f2: 300 + i * 90, a: 0.002, d: 0.16, peak: g(0.1) });
+        this.noiseBurst(o, t, { type: 'bandpass', f: 1500, f2: 500, q: 1, d: 0.14, peak: g(0.18) });
+        break;
+      case 'pulse_auto':       // short chirps
+        this.tone(o, t, { type: 'sine', f: 1900, f2: 1100, a: 0.001, d: 0.05, peak: g(0.13) });
+        break;
+      case 'bladeSwing':       // humming whoosh
+        this.tone(o, t, { type: 'sawtooth', f: 95, f2: 160, a: 0.02, d: 0.28, peak: g(0.16) });
+        this.tone(o, t, { type: 'sine', f: 190, f2: 320, a: 0.02, d: 0.28, peak: g(0.12) });
+        this.noiseBurst(o, t, { type: 'bandpass', f: 600, f2: 1800, q: 0.8, a: 0.04, d: 0.24, peak: g(0.12) });
+        break;
+      case 'bladeHit':         // sizzling cut
+        this.noiseBurst(o, t, { type: 'highpass', f: 2500, f2: 900, a: 0.002, d: 0.3, peak: g(0.35) });
+        this.tone(o, t, { type: 'sawtooth', f: 140, f2: 70, d: 0.25, peak: g(0.2) });
+        break;
+      case 'bladeClash':       // two blades meeting: crackle and ring
+        this.noiseBurst(o, t, { type: 'highpass', f: 3000, a: 0.001, d: 0.18, peak: g(0.45) });
+        this.tone(o, t, { type: 'square', f: 420, f2: 260, a: 0.001, d: 0.3, peak: g(0.14) });
+        this.tone(o, t, { type: 'sine', f: 1260, d: 0.4, peak: g(0.06) });
+        break;
+      case 'deflect':          // a bolt knocked away: zing
+        this.tone(o, t, { type: 'sawtooth', f: 600, f2: 2600, a: 0.001, d: 0.12, peak: g(0.18) });
+        this.noiseBurst(o, t, { type: 'highpass', f: 4000, a: 0.001, d: 0.08, peak: g(0.3) });
+        break;
+      case 'smokePop':   // a pop, then the long hiss of the cloud pouring out
+        this.tone(o, t, { f: 180, f2: 70, d: 0.12, peak: g(0.35) });
+        this.noiseBurst(o, t + 0.03, { type: 'highpass', f: 2400, f2: 1200, a: 0.25, d: 2.6, peak: g(0.14) });
+        this.noiseBurst(o, t + 0.03, { type: 'bandpass', f: 900, q: 0.6, a: 0.15, d: 1.6, peak: g(0.12) });
+        break;
+      case 'flashBang':  // sharp crack and a ringing tail
+        this.noiseBurst(o, t, { type: 'highpass', f: 1200, a: 0.001, d: 0.22, peak: g(0.95) });
+        this.tone(o, t, { type: 'square', f: 140, f2: 40, a: 0.001, d: 0.25, peak: g(0.45) });
+        this.noiseBurst(o, t + 0.02, { type: 'lowpass', f: 3000, f2: 300, a: 0.002, d: 0.6, peak: g(0.5) });
+        break;
+      case 'freezeBurst':  // glassy crack, ice crystals tinkling
+        this.noiseBurst(o, t, { type: 'highpass', f: 4000, a: 0.002, d: 0.12, peak: g(0.4) });
+        this.tone(o, t, { f: 90, f2: 50, d: 0.3, peak: g(0.35) });
+        for (let i = 0; i < 6; i++) this.tone(o, t + 0.04 + i * 0.05, { type: 'triangle', f: 2600 + ((i * 733) % 1900), d: 0.18, peak: g(0.05) });
+        this.noiseBurst(o, t + 0.05, { type: 'bandpass', f: 6000, q: 2, a: 0.05, d: 0.9, peak: g(0.1) });
+        break;
+      case 'flashRing':  // the own ears ringing after a flash
+        this.tone(this.master, t, { f: 3600, a: 0.02, d: 2.6, peak: g(0.07) });
+        this.tone(this.master, t, { f: 3720, a: 0.02, d: 2.2, peak: g(0.04) });
+        break;
+      case 'nadeSelect':
+        this.tone(o, t, { type: 'triangle', f: 980, f2: 1320, d: 0.06, peak: g(0.12) });
         break;
       case 'shield':
         this.tone(o, t, { f: 520, a: 0.02, d: 0.3, peak: g(0.1) });

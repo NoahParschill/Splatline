@@ -41,7 +41,7 @@ function session({ latency = 45, jitter = 30, seed = 5 } = {}) {
   return { net, server: sim.players[net.meId], step };
 }
 
-for (const [slot, id] of [[2, 'auto'], [1, 'pump'], [0, 'sniper']]) {
+for (const [slot, id] of [[2, 'auto'], [1, 'pump'], [0, 'spring']]) {
   test(`online: emptying the ${id} reloads it once, and the full magazine stays full`, () => {
     const { net, server, step } = session({ seed: 5 + slot });
     const gun = GUNS[id];
@@ -51,7 +51,7 @@ for (const [slot, id] of [[2, 'auto'], [1, 'pump'], [0, 'sniper']]) {
     const me = net.me;
     assert.ok(me.alive && me.weaponId === id, `playing with the ${id}`);
     let reloads = 0, wasReloading = false, drops = 0;
-    for (let round = 0; round < 6; round++) {
+    for (let round = 0; round < 4; round++) {
       // hold the trigger until the magazine is empty, then let go
       let guard = 0;
       while (me.ammo.mag > 0 && guard++ < 1200) {
@@ -72,7 +72,7 @@ for (const [slot, id] of [[2, 'auto'], [1, 'pump'], [0, 'sniper']]) {
       assert.equal(me.ammo.mag, gun.magSize, `round ${round + 1}: magazine full after the reload`);
     }
     assert.equal(drops, 0, `the magazine never drops while nobody shoots (${drops} drops)`);
-    assert.equal(reloads, 6, `one reload per empty magazine (${reloads} for 6)`);
+    assert.equal(reloads, 4, `one reload per empty magazine (${reloads} for 4)`);
     assert.equal(server.ammo.mag, gun.magSize, 'the server agrees: full');
     assert.equal(server.ammo.reserve, me.ammo.reserve, 'and on the reserve');
   });

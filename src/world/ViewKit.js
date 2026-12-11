@@ -71,7 +71,7 @@ export class Buckets {
     return geo;
   }
   has(key) { return (this.groups.get(key) || []).length > 0; }
-  // opts: { cast, receive, renderOrder }
+  // opts: { cast, receive, renderOrder, keep: extra attribute names to keep }
   build(group, key, mat, opts = {}) {
     const list = this.groups.get(key);
     if (!list || !list.length) return null;
@@ -80,7 +80,7 @@ export class Buckets {
       if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
       if (!g.attributes.normal) g.computeVertexNormals();
     }
-    const keep = ['position', 'normal', 'uv', ...(mat.vertexColors ? ['color'] : [])];
+    const keep = ['position', 'normal', 'uv', ...(mat.vertexColors ? ['color'] : []), ...(opts.keep || [])];
     for (const g of list) for (const k of Object.keys(g.attributes)) if (!keep.includes(k)) g.deleteAttribute(k);
     const m = new THREE.Mesh(mergeGeometries(list), mat);
     m.name = key;
@@ -93,7 +93,7 @@ export class Buckets {
 
 // Frees the geometries of a built map view (materials are shared and kept).
 export function disposeView(group) {
-  group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+  group.traverse((o) => { if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose(); });   // Blender models stay loaded
 }
 
 // Canvas texture helper for the map modules (browser only; null in Node).

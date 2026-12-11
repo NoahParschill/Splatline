@@ -7,8 +7,8 @@
   "scripts": {
     "start": "node server.js",
     "start:lan": "node server.js --lan",
-    "test": "node --test test/node/ && playwright test",
-    "test:node": "node --test test/node/",
+    "test": "node --test \"test/node/*.test.mjs\" && playwright test",
+    "test:node": "node --test \"test/node/*.test.mjs\"",
     "test:browser": "playwright test",
     "bench": "node test/bench/run.mjs"
   },

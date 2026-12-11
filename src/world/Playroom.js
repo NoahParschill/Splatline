@@ -9,7 +9,8 @@
 // north-half coordinates) and the same call yields its collision box and its look (Kit below).
 import * as THREE from 'three';
 import { Occluders } from './Occluders.js';
-import { Buckets, boxAt, setColor, worldUV, canvasTexture, lcg } from './ViewKit.js';
+import { boxAt, setColor, worldUV, canvasTexture, lcg } from './ViewKit.js';
+import { Kit, lighten, at, cyl, colored } from './MapKit.js';
 import { bakeLight, bakedMaterial } from './BakedLight.js';
 
 const HX = 30, HZ = 20, ROOM_H = 30;
@@ -17,46 +18,19 @@ const TEAM = [0x2f9be0, 0xf0559a];                 // ALPHA blue, BRAVO pink
 const SUN_DIR = new THREE.Vector3(0.8, 0.58, 0.05).normalize();
 const WIN = { z0: -7, z1: 7, y0: 10.8, y1: 25.2 }; // the window in the east wall
 const WHITE = 0xf5f0e6, WOOD = 0xe8c995, RED = 0xd8453a, BLUE = 0x3d7fd6, YEL = 0xf2c230, GRN = 0x4caf63, ORA = 0xf08a2c, PUR = 0x8a5bd0;
-const kindOf = (min, max) => { const h = max[1] - min[1]; return min[1] > 0.05 ? 'roof' : h <= 1.1 ? 'low' : h < 2 ? 'medium' : 'tall'; };
-const lighten = (hex, k) => new THREE.Color(hex).lerp(new THREE.Color(0xffffff), k).getHex();
 
-// Collision + look from the same calls. In the north half (s = 1) coordinates are used as given;
-// for s = -1 boxes are mirrored through the centre and geometry is turned 180 degrees.
-class Kit {
-  constructor(occ, view) { this.occ = occ; this.view = view; this.s = 1; this.b = view ? new Buckets() : null; }
-  get team() { return this.s > 0 ? 0 : 1; }
-  mir(min, max) { return this.s > 0 ? [min, max] : [[-max[0], min[1], -max[2]], [-min[0], max[1], -min[2]]]; }
-  solid(min, max, kind = kindOf(min, max)) { const [a, b] = this.mir(min, max); this.occ.add(new THREE.Vector3(...a), new THREE.Vector3(...b), kind); }
-  round(x, z, r, h) { this.occ.addCentered(x * this.s, z * this.s, r * 2, h, r * 2, 'can'); }
-  geo(key, g) { if (!this.view) return g; if (this.s < 0) g.rotateY(Math.PI); this.b.push(key, g); return g; }
-  // a box drawn with material `key`; solid unless o.solid === false
-  box(min, max, key, col, o = {}) {
-    if (o.solid !== false) this.solid(min, max, o.kind);
-    if (!this.view) return null;
-    const g = boxAt(min, max, o.seg ?? 1);
-    worldUV(g, o.uv ?? 2);
-    setColor(g, col);
-    return this.geo(key, g);
-  }
-}
-
-// ------------------------------------------------------------------ pieces
-const at = (g, x, y, z) => g.translate(x, y, z);
-const cyl = (r, h, seg = 20) => new THREE.CylinderGeometry(r, r, h, seg);
-const colored = (g, col) => setColor(g, col);
-
+// ------------------------------------------------------------------ pieces (see MapKit: Kit)
 function bed(K) {
   const tc = TEAM[K.team];
   for (const [x0, z0] of [[-10, 9.5], [8.8, 9.5], [-10, 18.8], [8.8, 18.8]]) K.box([x0, 0, z0], [x0 + 1.2, 3.0, z0 + 1.2], 'paint', WHITE, { kind: 'tall', seg: 0.6 });
   K.solid([-10, 3.0, 9.5], [10, 6.0, 20], 'roof');                 // frame, slats and mattress
   K.solid([-10.5, 3.0, 9.5], [-10, 11, 20], 'roof');                // headboard
   K.solid([10, 3.0, 9.5], [10.4, 7.0, 20], 'roof');                 // footboard
-  K.solid([-8.8, 1.1, 9.05], [-2.6, 4.2, 9.5], 'tall');            // bed curtain: feet show below it
-  K.solid([2.6, 1.1, 9.05], [8.8, 4.2, 9.5], 'tall');
+  K.solid([-8.8, 1.1, 9.15], [-2.6, 4.2, 9.39], 'tall');            // bed curtain: feet show below it
+  K.solid([2.6, 1.1, 9.15], [8.8, 4.2, 9.39], 'tall');
   K.solid([-8.2, 0, 18.0], [-5.0, 0.55, 19.6]);                     // a lost sock
-  K.box([6.4, 0, 17.8], [7.6, 1.2, 19.0], 'letters', 0xffffff, { solid: true, uv: 99 });   // a lost block (re-mapped below)
+  K.solid([6.4, 0, 17.8], [7.6, 1.2, 19.0]);                        // a lost block
   if (!K.view) return;
-  K.b.groups.get('letters').pop();
   K.geo('letters', letterBox([6.4, 0, 17.8], [7.6, 1.2, 19.0], [25, 24, 23]));
   K.box([-10, 3.0, 9.5], [10, 4.2, 9.9], 'paint', WHITE, { solid: false });                // side rail
   for (let x = -9.5; x < 9.4; x += 1.45) K.box([x, 3.0, 9.9], [x + 0.95, 3.3, 19.8], 'wood', 0xd9b27a, { solid: false, seg: 2.5 });
@@ -78,8 +52,8 @@ function bed(K) {
   K.geo('fabric', drape(-8.8, -2.6, 9.27, 1.1, 4.2, 0.12, curtainCol));
   K.geo('fabric', drape(2.6, 8.8, 9.27, 1.1, 4.2, 0.12, curtainCol));
   // night light on the wall under the bed
-  K.box([-0.7, 0.8, 19.7], [0.7, 2.2, 19.75], 'paint', WHITE, { solid: false });
-  K.geo('glow', colored(at(starShape(0.55, 0.25).rotateY(Math.PI), 0, 1.5, 19.68), lighten(tc, 0.55)));
+  K.box([-0.7, 1.6, 19.94], [0.7, 3.0, 20], 'paint', WHITE, { solid: false });
+  K.geo('glow', colored(at(starShape(0.55, 0.25).rotateY(Math.PI), 0, 2.3, 19.92), lighten(tc, 0.2)));
   // sock and dust under the bed
   K.geo('fabric', colored(boxAt([-8.2, 0, 18.0], [-5.0, 0.55, 19.6], 0.2), (c, x) => c.set(Math.floor((x + 8.2) / 0.4) % 2 ? tc : WHITE)));
   const rnd = lcg(7 + K.team);
@@ -91,8 +65,8 @@ function bed(K) {
   K.geo('art', artQuad(K.team, -1, 12.5, 19.96, 8, 6));
   for (const [x, y] of [[-5, 15.5], [3, 15.5], [-5, 9.5], [3, 9.5]]) K.box([x - 0.45, y - 0.15, 19.9], [x + 0.45, y + 0.15, 19.95], 'paint', 0xefe6c4, { solid: false });
   // power outlet
-  K.box([15.5, 3.0, 19.72], [16.5, 4.3, 19.76], 'paint', WHITE, { solid: false });
-  for (const dx of [-0.2, 0.2]) K.box([16 + dx - 0.05, 3.45, 19.7], [16 + dx + 0.05, 3.85, 19.72], 'plastic', 0x2a2a2a, { solid: false });
+  K.box([15.5, 3.0, 19.95], [16.5, 4.3, 20], 'paint', WHITE, { solid: false });
+  for (const dx of [-0.2, 0.2]) K.box([16 + dx - 0.05, 3.45, 19.93], [16 + dx + 0.05, 3.85, 19.95], 'plastic', 0x2a2a2a, { solid: false });
 }
 
 // a soft toy sitting on the bed: a bear for ALPHA, a bunny for BRAVO
@@ -135,13 +109,12 @@ function castle(K) {
   if (!K.view) return;
   const cyc = [WOOD, YEL, WOOD, GRN, WOOD, RED];
   let n = K.team * 3;
-  for (const [x0, x1] of wall) for (const [y0, y1] of [[0, 1.1], [1.1, 2.2]]) {
-    const parts = 2, w = (x1 - x0) / parts;
-    for (let i = 0; i < parts; i++) {
-      const off = y0 > 0 ? w / 2 : 0, a = Math.max(x0, x0 + i * w - off), b = Math.min(x1, x0 + (i + 1) * w - off + (i === parts - 1 ? off : 0));
-      K.box([a, y0, 2.95], [b, y1, 3.65], 'wood', cyc[n++ % cyc.length], { solid: false });
+  for (const [x0, x1] of wall) {
+    const L = x1 - x0;
+    for (const [y0, y1, cuts] of [[0, 1.1, [0, 0.5, 1]], [1.1, 2.2, [0, 0.25, 0.75, 1]]]) {
+      for (let i = 0; i < cuts.length - 1; i++) K.box([x0 + cuts[i] * L, y0, 2.95], [x0 + cuts[i + 1] * L, y1, 3.65], 'wood', cyc[n++ % cyc.length], { solid: false });
     }
-    if (y1 === 2.2) for (let x = x0 + 0.2; x + 0.55 <= x1 + 0.01; x += 1.05) K.box([x, 2.2, 3.0], [x + 0.55, 2.75, 3.6], 'wood', WOOD, { solid: false });
+    for (let x = x0 + 0.2; x + 0.55 <= x1 + 0.01; x += 1.05) K.box([x, 2.2, 3.0], [x + 0.55, 2.75, 3.6], 'wood', WOOD, { solid: false });
   }
   K.box([-1.9, 0, 2.95], [-1.4, 2.9, 3.65], 'wood', BLUE, { solid: false });
   K.box([1.4, 0, 2.95], [1.9, 2.9, 3.65], 'wood', BLUE, { solid: false });
@@ -152,7 +125,8 @@ function castle(K) {
 }
 
 function keep(K) {
-  K.round(0, 0, 1.1, 3.2);
+  K.disc(0, 0, 1.1, 3.2);                                                    // the tower, then its cone roof
+  for (const [y0, y1, r] of [[3.2, 3.9, 1.15], [3.9, 4.6, 0.75], [4.6, 5.2, 0.36]]) K.disc(0, 0, r, y1 - y0, 'can', y0);
   if (!K.view) return;
   K.geo('wood', colored(at(cyl(1.1, 3.2, 28), 0, 1.6, 0), (c, x, y) => c.set(y < 1.1 ? WOOD : y < 2.2 ? YEL : WOOD)));
   K.geo('plastic', colored(at(new THREE.ConeGeometry(1.45, 2.2, 28), 0, 4.3, 0), GRN));
@@ -163,35 +137,52 @@ function keep(K) {
 // toy train on the north straight of the track: engine, open wagon with blocks, tank wagon
 function train(K) {
   const tc = TEAM[K.team];
-  K.solid([1.4, 0, 7.0], [4.6, 2.35, 8.2], 'tall');
-  K.solid([-1.7, 0, 7.0], [1.1, 1.35, 8.2], 'medium');
-  K.solid([-4.8, 0, 7.0], [-2.0, 1.95, 8.2], 'medium');
+  // engine: chassis, boiler (an octagon along x), cab with its roof, chimney
+  const tube = (x0, x1, y, z, r, kind) => { for (const [a, b] of [[0.92, 0.38], [0.38, 0.92], [0.7, 0.7]]) K.solid([x0, y - a * r, z - b * r], [x1, y + a * r, z + b * r], kind); };
+  const wheels = (xs, r) => { for (const x of xs) for (const z of [5.95, 7.25]) K.solid([x - r * 0.8, 0, z - 0.1], [x + r * 0.8, r * 1.8, z + 0.1], 'low'); };
+  K.solid([1.4, 0.3, 6.05], [4.6, 0.75, 7.15], 'low');
+  wheels([1.9, 2.8, 4.0], 0.38);
+  tube(1.4, 3.4, 1.3, 6.6, 0.55, 'medium');
+  K.solid([3.4, 0.75, 6], [4.6, 2.15, 7.2], 'tall');
+  K.solid([3.3, 2.15, 5.9], [4.7, 2.35, 7.3], 'tall');
+  K.solid([1.62, 1.75, 6.38], [2.08, 2.52, 6.82], 'tall');
+  // open wagon: chassis, tub, the two letter blocks in it
+  K.solid([-1.7, 0.3, 6.05], [1.1, 0.75, 7.15], 'low');
+  wheels([-1.2, 0.6], 0.33);
+  K.solid([-1.6, 0.75, 6.05], [1.0, 1.35, 7.15], 'medium');
+  K.solid([-1.3, 1.35, 6.3], [-0.7, 1.95, 6.9], 'medium');
+  K.solid([0.0, 1.35, 6.25], [0.6, 1.95, 6.85], 'medium');
+  // tank wagon: chassis, tank (an octagon along x), dome
+  K.solid([-4.8, 0.3, 6.05], [-2.0, 0.75, 7.15], 'low');
+  wheels([-4.3, -2.5], 0.33);
+  tube(-4.7, -2.1, 1.35, 6.6, 0.58, 'medium');
+  K.solid([-3.66, 1.8, 6.34], [-3.14, 2.17, 6.86], 'medium');
   if (!K.view) return;
   const wheel = (x, z, r = 0.38) => {
     K.geo('plastic', colored(at(cyl(r, 0.2, 18).rotateX(Math.PI / 2), x, r, z), 0x2b2b2b));
     K.geo('plastic', colored(at(cyl(r * 0.45, 0.22, 12).rotateX(Math.PI / 2), x, r, z), RED));
   };
-  K.box([1.4, 0.3, 7.05], [4.6, 0.75, 8.15], 'wood', RED, { solid: false });
-  K.geo('wood', colored(at(cyl(0.55, 2.1, 22).rotateZ(Math.PI / 2), 2.45, 1.3, 7.6), tc));
-  K.box([3.4, 0.75, 7.0], [4.6, 2.15, 8.2], 'wood', tc, { solid: false });
-  K.box([3.3, 2.15, 6.9], [4.7, 2.35, 8.3], 'wood', RED, { solid: false });
-  K.box([3.55, 1.45, 6.98], [4.45, 1.95, 7.02], 'plastic', 0x1d2a38, { solid: false });
-  K.box([3.55, 1.45, 8.18], [4.45, 1.95, 8.22], 'plastic', 0x1d2a38, { solid: false });
-  K.geo('wood', colored(at(new THREE.CylinderGeometry(0.3, 0.2, 0.75, 14), 1.85, 2.15, 7.6), 0x2b2b2b));
-  K.geo('wood', colored(at(cyl(0.3, 0.3, 14).rotateZ(Math.PI / 2), 1.25, 0.95, 7.6), YEL));
-  for (const x of [1.9, 2.8, 4.0]) for (const z of [6.95, 8.25]) wheel(x, z);
+  K.box([1.4, 0.3, 6.05], [4.6, 0.75, 7.15], 'wood', RED, { solid: false });
+  K.geo('wood', colored(at(cyl(0.55, 2.1, 22).rotateZ(Math.PI / 2), 2.45, 1.3, 6.6), tc));
+  K.box([3.4, 0.75, 6], [4.6, 2.15, 7.2], 'wood', tc, { solid: false });
+  K.box([3.3, 2.15, 5.9], [4.7, 2.35, 7.3], 'wood', RED, { solid: false });
+  K.box([3.55, 1.45, 5.98], [4.45, 1.95, 6.02], 'plastic', 0x1d2a38, { solid: false });
+  K.box([3.55, 1.45, 7.18], [4.45, 1.95, 7.22], 'plastic', 0x1d2a38, { solid: false });
+  K.geo('wood', colored(at(new THREE.CylinderGeometry(0.3, 0.2, 0.75, 14), 1.85, 2.15, 6.6), 0x2b2b2b));
+  K.geo('wood', colored(at(cyl(0.3, 0.3, 14).rotateZ(Math.PI / 2), 1.25, 0.95, 6.6), YEL));
+  for (const x of [1.9, 2.8, 4.0]) for (const z of [5.95, 7.25]) wheel(x, z);
   // open wagon with blocks
-  K.box([-1.7, 0.3, 7.05], [1.1, 0.75, 8.15], 'wood', RED, { solid: false });
-  K.box([-1.6, 0.75, 7.05], [1.0, 1.35, 8.15], 'wood', YEL, { solid: false });
-  K.geo('letters', letterBox([-1.3, 1.35, 7.3], [-0.7, 1.95, 7.9], [K.team ? 1 : 0, 2, 3]));
-  K.geo('letters', letterBox([0.0, 1.35, 7.25], [0.6, 1.95, 7.85], [4, 5, 6]));
-  for (const x of [-1.2, 0.6]) for (const z of [6.95, 8.25]) wheel(x, z, 0.33);
+  K.box([-1.7, 0.3, 6.05], [1.1, 0.75, 7.15], 'wood', RED, { solid: false });
+  K.box([-1.6, 0.75, 6.05], [1.0, 1.35, 7.15], 'wood', YEL, { solid: false });
+  K.geo('letters', letterBox([-1.3, 1.35, 6.3], [-0.7, 1.95, 6.9], [K.team ? 1 : 0, 2, 3]));
+  K.geo('letters', letterBox([0.0, 1.35, 6.25], [0.6, 1.95, 6.85], [4, 5, 6]));
+  for (const x of [-1.2, 0.6]) for (const z of [5.95, 7.25]) wheel(x, z, 0.33);
   // tank wagon
-  K.box([-4.8, 0.3, 7.05], [-2.0, 0.75, 8.15], 'wood', RED, { solid: false });
-  K.geo('wood', colored(at(cyl(0.6, 2.6, 22).rotateZ(Math.PI / 2), -3.4, 1.35, 7.6), GRN));
-  K.geo('wood', colored(at(cyl(0.28, 0.35, 14), -3.4, 2.0, 7.6), YEL));
-  for (const x of [-4.3, -2.5]) for (const z of [6.95, 8.25]) wheel(x, z, 0.33);
-  for (const x of [-2.0, 1.1]) K.box([x - 0.15, 0.45, 7.5], [x + 0.35, 0.6, 7.7], 'wood', 0x2b2b2b, { solid: false });
+  K.box([-4.8, 0.3, 6.05], [-2.0, 0.75, 7.15], 'wood', RED, { solid: false });
+  K.geo('wood', colored(at(cyl(0.6, 2.6, 22).rotateZ(Math.PI / 2), -3.4, 1.35, 6.6), GRN));
+  K.geo('wood', colored(at(cyl(0.28, 0.35, 14), -3.4, 2.0, 6.6), YEL));
+  for (const x of [-4.3, -2.5]) for (const z of [5.95, 7.25]) wheel(x, z, 0.33);
+  for (const x of [-2.0, 1.1]) K.box([x - 0.15, 0.45, 6.5], [x + 0.35, 0.6, 6.7], 'wood', 0x2b2b2b, { solid: false });
 }
 
 // toy chest against the north wall, with a staircase of books up to its lid
@@ -221,7 +212,7 @@ function chest(K) {
       K.box([x0, y, a], [x1, y + 0.045, b], 'paint', col, { solid: false });
       K.box([x0, y + t - 0.045, a], [x1, y + t, b], 'paint', col, { solid: false });
       K.box(spineLeft ? [x0, y, a] : [x1 - 0.06, y, a], spineLeft ? [x0 + 0.06, y + t, b] : [x1, y + t, b], 'paint', col, { solid: false });
-      K.box(spineLeft ? [x0 + 0.06, y + 0.045, a + 0.06] : [x0 + 0.06, y + 0.045, a + 0.06], spineLeft ? [x1 - 0.06, y + t - 0.045, b - 0.06] : [x1 - 0.12, y + t - 0.045, b - 0.06], 'paint', 0xf1ead8, { solid: false });
+      K.box([spineLeft ? x0 + 0.06 : x0 + 0.08, y + 0.045, a + 0.08], [spineLeft ? x1 - 0.08 : x1 - 0.06, y + t - 0.045, b - 0.08], 'paint', 0xf1ead8, { solid: false });
       y += t;
     }
   }
@@ -229,9 +220,9 @@ function chest(K) {
 
 function sideToys(K) {
   // stacking rings
-  K.round(14.2, 13.4, 1.3, 3.0);
-  // beach ball
-  K.round(24.5, 1.8, 1.2, 2.8);
+  for (const [y0, y1, r] of [[0, 0.3, 1.38], [0.3, 1.06, 1.22], [1.06, 1.74, 1.06], [1.74, 2.34, 0.92], [2.34, 2.88, 0.78], [2.88, 3.36, 0.65], [3.36, 4.15, 0.36]]) K.disc(14.2, 13.4, r, y1 - y0, 'can', y0);
+  // beach ball (radius 1.4): stacked octagons inside the sphere
+  for (const [y0, y1, r] of [[0, 0.5, 0.92], [0.5, 1.0, 1.26], [1.0, 1.8, 1.36], [1.8, 2.3, 1.26], [2.3, 2.75, 0.88]]) K.disc(24.5, 1.8, r, y1 - y0, 'can', y0);
   // dominoes (one has fallen)
   const doms = [-1.6, -3.2, -4.8, -6.4, -8.0];
   for (const z of doms) K.solid([20.02, 0, z - 0.16], [20.98, 1.9, z + 0.16], 'medium');
@@ -241,11 +232,18 @@ function sideToys(K) {
   K.solid([15.8, 0, -13.4], [17.0, 1.2, -12.2], 'medium');
   K.solid([12.4, 0, -14.8], [13.6, 1.2, -13.6], 'medium');
   // dump truck
-  K.solid([-27.4, 0, 11.2], [-25.8, 2.1, 13.0], 'tall');
-  K.solid([-25.8, 0, 11.2], [-22.8, 1.7, 13.0], 'medium');
+  for (const x of [-26.7, -23.7]) for (const z of [11.05, 13.15]) K.solid([x - 0.45, 0, z - 0.16], [x + 0.45, 0.95, z + 0.16], 'low');   // wheels
+  K.solid([-27.4, 0.45, 11.3], [-22.8, 0.85, 12.9], 'low');                 // chassis, cab, the open bed
+  K.solid([-27.4, 0.85, 11.2], [-25.8, 2.1, 13.0], 'tall');
+  K.solid([-25.8, 0.85, 11.2], [-22.8, 1.0, 13.0], 'medium');
+  for (const [a, b] of [[[-25.8, 1.0, 11.2], [-22.8, 1.7, 11.32]], [[-25.8, 1.0, 12.88], [-22.8, 1.7, 13.0]], [[-22.92, 1.0, 11.32], [-22.8, 1.7, 12.88]], [[-25.8, 1.0, 11.32], [-25.68, 2.0, 12.88]]]) K.solid(a, b, 'medium');
   // crayon box and a crayon on the floor
   K.solid([27.6, 0, -9.2], [29.0, 1.5, -8.0], 'medium');
-  K.solid([26.84, 0, -12.2], [27.16, 0.32, -10.6], 'low');
+  for (let i = 0; i < 6; i++) {   // the crayons standing up out of it
+    const x = 27.85 + (i % 3) * 0.45, z = -8.9 + Math.floor(i / 3) * 0.6, h = 1.9 + ((i * 7) % 5) * 0.12;
+    K.solid([x - 0.13, 1.5, z - 0.13], [x + 0.13, h - 0.08, z + 0.13], 'medium');
+  }
+  K.solid([28.24, 0, -11.6], [28.56, 0.32, -10.0], 'low');
   if (!K.view) return;
   // rings
   K.geo('plastic', colored(at(cyl(1.4, 0.3, 32), 14.2, 0.15, 13.4), WHITE));
@@ -260,14 +258,14 @@ function sideToys(K) {
   // ball: six coloured gores and white caps
   const gores = [RED, WHITE, BLUE, WHITE, YEL, WHITE];
   for (let i = 0; i < 6; i++) K.geo('plastic', colored(at(new THREE.SphereGeometry(1.4, 8, 18, i * Math.PI / 3, Math.PI / 3), 24.5, 1.4, 1.8), gores[i]));
-  for (const [t0, flip] of [[0, false], [Math.PI - 0.38, true]]) K.geo('plastic', colored(at(new THREE.SphereGeometry(1.41, 24, 3, 0, Math.PI * 2, t0, 0.38), 24.5, 1.4, 1.8), void flip || WHITE));
+  for (const t0 of [0, Math.PI - 0.38]) K.geo('plastic', colored(at(new THREE.SphereGeometry(1.41, 24, 3, 0, Math.PI * 2, t0, 0.38), 24.5, 1.4, 1.8), WHITE));
   // dominoes
   doms.forEach((z, i) => K.geo('domino', dominoBox([20.02, 0, z - 0.16], [20.98, 1.9, z + 0.16], (i + K.team * 2) % 6)));
   K.geo('domino', dominoBox([20.02, 0, -11.6], [20.98, 0.32, -9.7], 5 - K.team, true));
   // blocks
   const L0 = K.team ? 8 : 0;
   K.geo('letters', letterBox([14, 0, -12], [15.2, 1.2, -10.8], [L0, L0 + 1, L0 + 2]));
-  K.geo('letters', letterBox([14, 1.2, -12], [15.2, 2.4, -10.8], [L0 + 1, L0 + 3, L0 + 26 - L0 + (K.team ? 3 : 0)]));
+  K.geo('letters', letterBox([14, 1.2, -12], [15.2, 2.4, -10.8], [L0 + 1, L0 + 3, 26 + K.team]));
   K.geo('letters', letterBox([15.8, 0, -13.4], [17.0, 1.2, -12.2], [L0 + 2, L0 + 4, L0 + 5]));
   K.geo('letters', letterBox([12.4, 0, -14.8], [13.6, 1.2, -13.6], [L0 + 3, L0 + 6, L0 + 7]));
   // truck
@@ -293,8 +291,8 @@ function sideToys(K) {
     K.geo('plastic', colored(at(cyl(0.16, h - 0.3, 12), x, (h - 0.3) / 2, z), col));
     K.geo('plastic', colored(at(new THREE.ConeGeometry(0.16, 0.3, 12), x, h - 0.15, z), col));
   });
-  K.geo('plastic', colored(at(cyl(0.16, 1.3, 12).rotateX(Math.PI / 2), 27.0, 0.16, -11.25), BLUE));
-  K.geo('plastic', colored(at(new THREE.ConeGeometry(0.16, 0.3, 12).rotateX(-Math.PI / 2), 27.0, 0.16, -12.05), BLUE));
+  K.geo('plastic', colored(at(cyl(0.16, 1.3, 12).rotateX(Math.PI / 2), 28.4, 0.16, -10.65), BLUE));
+  K.geo('plastic', colored(at(new THREE.ConeGeometry(0.16, 0.3, 12).rotateX(-Math.PI / 2), 28.4, 0.16, -11.45), BLUE));
 }
 
 // the easter egg: an open paint box with a wet brush, by the toy chest in the north-east corner
@@ -311,8 +309,6 @@ function paintSet(K) {
     K.box([x, 0.24, z - 0.18], [x + 0.38, 0.27, z + 0.18], 'plastic', col, { solid: false });
   });
   // brush on the floor, its tip dipped in blue, and what dripped from it
-  const brush = new THREE.Group();
-  void brush;
   K.geo('wood', colored(at(cyl(0.07, 2.0, 10).rotateZ(Math.PI / 2).rotateY(0.5), 26.4, 0.07, 15.6), RED));
   K.geo('paint', colored(at(cyl(0.085, 0.35, 10).rotateZ(Math.PI / 2).rotateY(0.5), 25.4, 0.085, 16.15), 0xc0c4c8));
   K.geo('plastic', colored(at(new THREE.ConeGeometry(0.1, 0.4, 10).rotateZ(Math.PI / 2).rotateY(0.5), 25.05, 0.09, 16.35), 0x1d4ed8));
@@ -386,12 +382,6 @@ function dominoBox(min, max, k, flat = false) {
   const g = new THREE.BoxGeometry(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
   const cell = (c) => [(c % 4) / 4, 1 - (Math.floor(c / 4) + 1) / 2, (c % 4 + 1) / 4, 1 - Math.floor(c / 4) / 2];
   for (let f = 0; f < 6; f++) setFaceUV(g, f, cell((flat ? f === 2 : f >= 4) ? k : 7));
-  if (flat) {   // lying on its back: turn the face cell so the pips run along z
-    const uv = g.attributes.uv;
-    const [u0, v0, u1, v1] = cell(k);
-    const corners = [[u0, v0], [u0, v1], [u1, v0], [u1, v1]];
-    [[0, 1], [1, 3], [2, 0], [3, 2]].forEach(([i, j]) => uv.setXY(8 + i, ...corners[j]));
-  }
   g.translate((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2);
   return colored(g, 0xffffff);
 }
@@ -459,7 +449,7 @@ function roomMaterials() {
     glow: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
     sky: new THREE.MeshBasicMaterial({ map: T.sky, fog: false }),
     beam: new THREE.MeshBasicMaterial({ color: 0xfff1d2, alphaMap: T.ramp, transparent: true, opacity: 0.09, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }),
-    motes: new THREE.PointsMaterial({ color: 0xfff4dc, map: T.dot, size: 0.09, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
+    motes: new THREE.PointsMaterial({ color: 0xfff4dc, map: T.dot, size: 0.045, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
   };
   MATS.set(roomMaterials, m);
   return m;
@@ -496,17 +486,17 @@ export function buildPlayroomView(arena) {
   worldUV(ceil, 6);
   B.push('paint', colored(ceil, 0xf8f6f1));
   B.push('paint', colored(at(cyl(0.06, 4.6, 6), 0, ROOM_H - 2.3, 0), 0xdddddd));
-  B.push('paint', colored(at(new THREE.SphereGeometry(2.1, 28, 12, 0, Math.PI * 2, 0, Math.PI / 2), 0, 25.0, 0).scale(1, 0.85, 1).translate(0, 3.7, 0), 0xf7d77a));
+  B.push('paint', colored(at(new THREE.SphereGeometry(2.1, 28, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.85, 1), 0, 24.9, 0), 0xf7d77a));
   B.push('glow', colored(at(new THREE.SphereGeometry(0.6, 16, 10), 0, 24.6, 0), 0xfff2c8));
 
   // --- baked light: soft daylight from the window, the bounce of the sun patch, the night
   // lights under the beds, the warm gap under the door; occlusion from the room's own boxes
   const boxes = scratch.boxes;
   const lamps = [
-    { pos: new THREE.Vector3(27, 18, 0), color: 0xe2ecff, power: 2.6, range: 75, wrap: 0.7, k: 0.0035, los: false },
-    { pos: new THREE.Vector3(8, 1.2, 0.5), color: 0xffd2a0, power: 3.2, range: 24, wrap: 0.55, k: 0.02 },
-    { pos: new THREE.Vector3(0, 1.5, 19.3), color: lighten(TEAM[0], 0.4), power: 2.6, range: 9 },
-    { pos: new THREE.Vector3(0, 1.5, -19.3), color: lighten(TEAM[1], 0.4), power: 2.6, range: 9 },
+    { pos: new THREE.Vector3(27, 18, 0), color: 0xe2ecff, power: 1.9, range: 75, wrap: 0.7, k: 0.0035, los: false, aoScale: 1.1 },
+    { pos: new THREE.Vector3(8, 2.6, 0.5), color: 0xffd2a0, power: 2.3, range: 24, wrap: 0.55, k: 0.02, aoScale: 1.4 },
+    { pos: new THREE.Vector3(0, 2.3, 19.3), color: lighten(TEAM[0], 0.4), power: 2.6, range: 9 },
+    { pos: new THREE.Vector3(0, 2.3, -19.3), color: lighten(TEAM[1], 0.4), power: 2.6, range: 9 },
     { pos: new THREE.Vector3(-29.2, 0.3, 8.4), color: 0xffd29a, power: 1.6, range: 6 },
   ];
   const floorBoxes = boxes.filter((b) => b.min.y < 0.05 && b.max.x - b.min.x < 40 && b.max.z - b.min.z < 40 && Math.abs(b.min.x) < 29.9 && Math.abs(b.max.x) < 29.9 && Math.abs(b.min.z) < 19.9 && Math.abs(b.max.z) < 19.9);
@@ -559,8 +549,8 @@ export function buildPlayroomView(arena) {
   };
   const env = {
     background: 0xdfe9f2, fog: { color: 0xefe6d8, near: 70, far: 240 }, exposure: 1.0,
-    hemi: { sky: 0xfff6ea, ground: 0xc39a72, intensity: 0.8 },
-    sun: { color: 0xfff0d2, intensity: 3.4, dir: SUN_DIR, dist: 85, box: [-48, 48, 42, -42], near: 30, far: 150, bias: -0.0005, normalBias: 0.05, needsShadow: true },
+    hemi: { sky: 0xfff6ea, ground: 0xc39a72, intensity: 0.6 },
+    sun: { color: 0xffe9c4, intensity: 13, dir: SUN_DIR, dist: 85, box: [-23, 23, 43, -20], near: 40, far: 135, bias: -0.0005, normalBias: 0.05, needsShadow: true },
     fill: { color: 0xcfe0ff, intensity: 0.3, pos: [40, 25, 0] },
     lamps: [],
     decalAmbient: 1,
@@ -572,7 +562,7 @@ export function buildPlayroomView(arena) {
 // wooden track: two straights and two half circles round the castle, on the rug
 function trackRibbon() {
   const pts = [];
-  const R = 7.6, X = 9, step = 0.4;
+  const R = 6.6, X = 9, step = 0.4;
   for (let x = -X; x < X; x += step) pts.push([x, R, 1, 0]);
   for (let a = Math.PI / 2; a > -Math.PI / 2; a -= step / R) pts.push([X + Math.cos(a) * R, Math.sin(a) * R, Math.sin(a), -Math.cos(a)]);
   for (let x = X; x > -X; x -= step) pts.push([x, -R, -1, 0]);
@@ -585,15 +575,13 @@ function trackRibbon() {
     const nx = -tz * 0.5, nz = tx * 0.5;
     pos.push(x + nx, 0.03, z + nz, x - nx, 0.03, z - nz);
     uv.push(0, len / 2.4, 1, len / 2.4);
-    if (i) { const a = (i - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    if (i) { const a = (i - 1) * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
   });
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(idx);
-  g.computeVertexNormals();
-  const n = g.attributes.normal;
-  for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0);
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((v, i) => (i % 3 === 1 ? 1 : 0)), 3));
   return g;
 }
 
@@ -684,7 +672,7 @@ function windowParts(B) {
     B.push('plastic', colored(boxAt([-0.06, 0, -0.5], [0.06, 0.8, 0]).rotateY(a).translate(HX - 0.6, y0 + 0.15, 4.2 + 0), BLUE));
   }
   // curtains on a rod
-  const yellow = (c, x, y, z) => c.set(((Math.floor(y / 1.6) + Math.floor(z / 1.6)) % 2) ? 0xf2d36b : 0xf6dd86);
+  const yellow = (c, x, y) => c.set((Math.floor(y / 1.6) + Math.floor(x / 1.6)) & 1 ? 0xf2d36b : 0xf6dd86);
   for (const [a, b] of [[z0 - 4.6, z0 - 0.4], [z1 + 0.4, z1 + 4.6]]) B.push('fabric', drape(a, b, 0, 8.5, 27.5, 0.28, yellow).rotateY(-Math.PI / 2).translate(HX - 0.45, 0, 0));
   B.push('paint', colored(at(cyl(0.16, 26, 12).rotateX(Math.PI / 2), HX - 0.45, 27.8, 0), WHITE));
   // outside: the sky and the beam of sunlight with dust

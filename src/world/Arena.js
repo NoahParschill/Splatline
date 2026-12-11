@@ -1,13 +1,71 @@
-// Speedball-style arena in a container yard at dusk. createArena() is renderer-free (used by sim,
-// AI and tests); buildArenaView() turns it into a handful of merged draw calls (one per material).
+// The maps. createArena(map) is renderer-free (used by sim, AI, server and tests) and returns the
+// collision world, spawns and field size; buildArenaView(arena, mats) turns it into a handful of
+// merged draw calls (one per material) plus the map's lighting and atmosphere (userData.env).
+//
+// PAINT YARD (this file): speedball-style arena in a container yard at dusk.
+// STORM DRAIN (Drain.js): an underground canal maze.  PLAYROOM (Playroom.js): a giant kids' room.
+// FROSTPASS (Frostpass.js): a snowed-in mountain village.
+// NIGHT MARKET (Market.js): a neon street market at night, after the rain.
+// SKYHOOP STADIUM (Stadium.js): a wizard-sports stadium at golden hour, played with wands.
+// HOLLOW PINES (Forest.js): a campground in a foggy pine forest at night, lit by fires and lamps.
+// DOCKING BAY 7 (Hangar.js): a starship hangar; blasters and the energy blade (weapon kit 'blaster').
+// STARSHIP HALCYON (Starship.js): a starship deck with sliding doors; pulse pistol only (kit 'pulse').
+// MAPLE SHRINE (Shrine.js): a temple garden in autumn with a koi pond in the middle.
+// SMUGGLER'S COVE (Cove.js): a pirate cove at sunset with a wrecked ship and sea caves.
+// MIDNIGHT MUSEUM (Museum.js): a museum at night with a dinosaur skeleton under a glass roof.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Occluders } from './Occluders.js';
 import { SIGN_CELLS, signUV } from './Materials.js';
-import { PROPS, mirrorProp, propParts, buildProp } from './Props.js';
+import { PROPS, mirrorProp, buildProp, addPropParts, addCylinder, drumModel } from './Props.js';
 import { fortParts, fortKind, FORT_LIGHTS, FORT_CEIL } from './Fort.js';
+import { setColor, worldUV } from './ViewKit.js';
+import { createDrain, buildDrainView } from './Drain.js';
+import { createPlayroom, buildPlayroomView } from './Playroom.js';
+import { createFrostpass, buildFrostpassView } from './Frostpass.js';
+import { createMarket, buildMarketView } from './Market.js';
+import { createStadium, buildStadiumView } from './Stadium.js';
+import { createForest, buildForestView } from './Forest.js';
+import { createHangar, buildHangarView } from './Hangar.js';
+import { createStarship, buildStarshipView } from './Starship.js';
+import { createShrine, buildShrineView } from './Shrine.js';
+import { createCove, buildCoveView } from './Cove.js';
+import { createMuseum, buildMuseumView } from './Museum.js';
 
 export const FIELD = { halfX: 30, halfZ: 20, wallH: 3.2 };
+
+export const MAPS = {
+  yard: { id: 'yard', name: 'CONTAINER YARD', tag: 'Container yard at dusk' },
+  drain: { id: 'drain', name: 'STORM DRAIN', tag: 'Underground canal maze' },
+  playroom: { id: 'playroom', name: 'PLAYROOM', tag: 'Giant kids\u2019 room \u00b7 you are toy-sized' },
+  frost: { id: 'frost', name: 'FROSTPASS', tag: 'Snowed-in mountain village \u00b7 midday' },
+  market: { id: 'market', name: 'NIGHT MARKET', tag: 'Neon street market after the rain' },
+  stadium: { id: 'stadium', name: 'SKYHOOP STADIUM', tag: 'Wizard sports stadium \u00b7 wands only' },
+  forest: { id: 'forest', name: 'HOLLOW PINES', tag: 'Foggy campground at night' },
+  hangar: { id: 'hangar', name: 'DOCKING BAY 7', tag: 'Starship hangar \u00b7 blasters & energy blade' },
+  starship: { id: 'starship', name: 'STARSHIP HALCYON', tag: 'Starship deck \u00b7 pulse pistol only' },
+  shrine: { id: 'shrine', name: 'MAPLE SHRINE', tag: 'Temple garden in autumn' },
+  cove: { id: 'cove', name: "SMUGGLER'S COVE", tag: 'Pirate cove at sunset' },
+  museum: { id: 'museum', name: 'MIDNIGHT MUSEUM', tag: 'Museum at night' },
+};
+export const MAP_IDS = Object.keys(MAPS);
+export const mapId = (id) => (MAPS[id] ? id : 'yard');
+
+const CREATE = { drain: createDrain, playroom: createPlayroom, frost: createFrostpass, market: createMarket, stadium: createStadium, forest: createForest, hangar: createHangar, starship: createStarship, shrine: createShrine, cove: createCove, museum: createMuseum };
+const VIEW = { drain: buildDrainView, playroom: buildPlayroomView, frost: buildFrostpassView, market: buildMarketView, stadium: buildStadiumView, forest: buildForestView, hangar: buildHangarView, starship: buildStarshipView, shrine: buildShrineView, cove: buildCoveView, museum: buildMuseumView };
+
+export function createArena(map = 'yard') {
+  const id = mapId(map);
+  const arena = (CREATE[id] || createYard)();
+  arena.map = id;
+  return arena;
+}
+
+export function buildArenaView(arena, mats, opts = {}) {
+  const group = (VIEW[arena.map] || buildYardView)(arena, mats, opts);
+  group.userData.map = arena.map;
+  return group;
+}
 
 // One half of the field (z > 0 side = player side). Mirrored point-symmetrically for the AI side.
 // h: 1.0 = crouch cover, 1.5 = medium, 2.3+ = tall.
@@ -36,19 +94,13 @@ export function arenaShapes() {
   return out;
 }
 
-export function createArena() {
+function createYard() {
   const occ = new Occluders();
   occ.bounds = { minX: -FIELD.halfX, maxX: FIELD.halfX, minZ: -FIELD.halfZ, maxZ: FIELD.halfZ };
   const shapes = arenaShapes();
   for (const s of shapes) {
-    if (s.type === 'prop') {
-      for (const p of propParts(s)) {
-        if (p.r) occ.addCentered(p.x, p.z, p.r * 2, p.sy, p.r * 2, 'can');
-        else occ.addCentered(p.x, p.z, p.sx, p.sy, p.sz, p.sy <= 1.1 ? 'low' : p.sy < 2 ? 'medium' : 'tall');
-      }
-      continue;
-    }
-    if (s.type === 'can') occ.addCentered(s.x, s.z, s.r * 2, s.sy, s.r * 2, 'can');
+    if (s.type === 'prop') { addPropParts(occ, s); continue; }
+    if (s.type === 'can') addCylinder(occ, s.x, s.z, s.r, 0, s.sy);
     else occ.addCentered(s.x, s.z, s.sx, s.sy, s.sz, s.sy <= 1.1 ? 'low' : s.sy < 2 ? 'medium' : 'tall');
   }
   // The container fort in the middle (tunnels, courtyard, archways; see Fort.js).
@@ -77,39 +129,6 @@ export function createArena() {
 
 
 // ---------------------------------------------------------------- view helpers
-function setColor(geo, hexOrFn) {
-  const n = geo.attributes.position.count;
-  const arr = new Float32Array(n * 3);
-  const c = new THREE.Color();
-  const pos = geo.attributes.position, nor = geo.attributes.normal;
-  for (let i = 0; i < n; i++) {
-    if (typeof hexOrFn === 'function') hexOrFn(c, pos.getX(i), pos.getY(i), pos.getZ(i), nor ? nor.getY(i) : 0);
-    else c.set(hexOrFn);
-    arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b;
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-  return geo;
-}
-
-// World-scaled box mapping (texture tiles keep their real size on every face).
-function worldUV(geo, sizeU, sizeV = sizeU, { vFromHeight = 0, topV = null } = {}) {
-  const pos = geo.attributes.position, nor = geo.attributes.normal;
-  const uv = new Float32Array(pos.count * 2);
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-    const nx = Math.abs(nor.getX(i)), ny = Math.abs(nor.getY(i));
-    let u, v;
-    if (ny > 0.5) { u = x / sizeU; v = topV !== null ? topV : z / sizeV; }
-    else {
-      u = (nx > 0.5 ? z : x) / sizeU;
-      v = vFromHeight ? y / vFromHeight : y / sizeV;
-    }
-    uv[i * 2] = u; uv[i * 2 + 1] = v;
-  }
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  return geo;
-}
-
 // Crate faces: the frame texture repeats once per ~1.3 m so boards keep their proportions.
 function crateUV(geo, sx, sy, sz) {
   const uv = geo.attributes.uv;
@@ -139,7 +158,7 @@ const SIDE_TINTS = {
   drum: [0x3a6fb0, 0xb83a3a],
 };
 
-export function buildArenaView(arena, mats, { lamps = true } = {}) {
+function buildYardView(arena, mats) {
   const group = new THREE.Group();
   group.name = 'arena';
   const { halfX: X, halfZ: Z, wallH: H } = arena.field;
@@ -163,6 +182,8 @@ export function buildArenaView(arena, mats, { lamps = true } = {}) {
     }
     const side = s.z > 0.01 ? 0 : s.z < -0.01 ? 1 : (s.x >= 0 ? 0 : 1);
     if (s.type === 'can') {
+      const tint0 = new THREE.Color(SIDE_TINTS.drum[side]);
+      if (drumModel(s.x, s.z, s.r, s.sy, (c, x, y, z, ny) => c.copy(tint0).multiplyScalar(ny > 0.5 ? 0.75 : 1), (b, g, col) => { setColor(g, col); buckets[b].push(g); })) continue;
       const g = new THREE.CylinderGeometry(s.r, s.r, s.sy, 22, 1);
       const tint = new THREE.Color(SIDE_TINTS.drum[side]);
       setColor(g, (c, x, y, z, ny) => c.copy(tint).multiplyScalar(ny > 0.5 ? 0.7 : 1));
@@ -343,6 +364,14 @@ export function buildArenaView(arena, mats, { lamps = true } = {}) {
   sky.frustumCulled = false;
   group.add(sky);
 
-  group.userData = { lampSpots, sky, field: arena.field, sunDir: new THREE.Vector3(0.728, 0.42, -0.686).normalize() };
+  const sunDir = new THREE.Vector3(0.728, 0.42, -0.686).normalize();
+  const env = {
+    background: 0x1c2230, fog: { color: 0x4b5263, near: 45, far: 160 }, exposure: 1.0,
+    hemi: { sky: 0x8fb0e0, ground: 0x2e2620, intensity: 0.9 },
+    sun: { color: 0xffc38a, intensity: 2.8, dir: sunDir, dist: 70, box: [-42, 42, 34, -34], near: 10, far: 150, bias: -0.0004, normalBias: 0.04 },
+    fill: { color: 0x6f8fd8, intensity: 0.55, pos: [-sunDir.x * 50, 30, -sunDir.z * 50] },
+    lamps: [lampSpots[4], lampSpots[5]].map((p) => ({ pos: p, color: 0xffb468, intensity: 160, dist: 42 })),
+  };
+  group.userData = { lampSpots, sky, field: arena.field, sunDir, env, paintable: [mats.ground, mats.markings, mats.signs] };
   return group;
 }

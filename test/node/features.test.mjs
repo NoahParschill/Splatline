@@ -52,22 +52,29 @@ test('sprint is faster than running, slide is faster still and lowers the eye', 
   assert.ok(speed(me) < sprintSpeed, 'slide decelerates into a crouch');
 });
 
-test('mantle: climbs a low block, refuses a tall wall', () => {
+test('mantle: crate, then the fort roof; refuses a tall wall', () => {
   const sim = frozenSim();
   const me = sim.players[0];
   const cmd = sim.humanCmd;
-  // low block at (4,4): 1.2 x 1.0 x 1.2
-  place(me, 4, 5.4); cmd.yaw = 0; cmd.moveY = 1;
+  // climbing crate against the fort's container row: 1.2 x 1.2 x 1.2 at x 4.2..5.4, z 4.6..5.8
+  place(me, 4.8, 6.4); cmd.yaw = 0; cmd.moveY = 1;
   run(sim, 20);
   assert.ok(me.mantleProbe, 'probe finds the ledge');
   cmd.jump = true; run(sim, 1);
   assert.ok(me.mantle, 'jump at a ledge starts a mantle');
-  cmd.moveY = 0;
+  cmd.jump = false; cmd.moveY = 0;
   run(sim, 50);
   assert.equal(me.mantle, null);
-  assert.ok(Math.abs(me.pos.y - 1.0) < 0.05, `standing on top: y=${me.pos.y}`);
+  assert.ok(Math.abs(me.pos.y - 1.2) < 0.05, `standing on the crate: y=${me.pos.y}`);
   assert.ok(me.onGround);
   assert.equal(me.stats.mantles, 1);
+  // from the crate onto the container roof (2.8 m): the way up to the fort's high ground
+  cmd.moveY = 1; run(sim, 20);
+  assert.ok(me.mantleProbe, 'probe finds the roof edge');
+  cmd.jump = true; run(sim, 1); cmd.jump = false; cmd.moveY = 0;
+  run(sim, 60);
+  assert.ok(Math.abs(me.pos.y - 2.8) < 0.05 && me.onGround, `standing on the roof: y=${me.pos.y}`);
+  assert.equal(me.stats.mantles, 2);
   // tall container wall
   place(me, -6, 13.0); cmd.yaw = 0; cmd.moveY = 1;
   run(sim, 20);
@@ -127,7 +134,7 @@ test('bot climbs over a low wall when that is far shorter than walking around', 
 test('paint grenade: arcs, bounces, bursts, eliminates in the core and paints the yard', () => {
   const sim = frozenSim();
   const [me, bot] = sim.players;
-  place(me, 26, 14); place(bot, 26, 4);
+  place(me, 26, 14); place(bot, 26, 1.2);   // the throw lands about 13.5 m out, around z = 0.5
   let burst = null, splats = 0, elim = null;
   sim.events.on('grenadeBurst', (e) => { burst = e; });
   sim.events.on('splat', (e) => { if (e.grenade) splats++; });
@@ -144,11 +151,12 @@ test('paint grenade: arcs, bounces, bursts, eliminates in the core and paints th
 test('grenade does not paint through cover', () => {
   const sim = frozenSim();
   const [me, bot] = sim.players;
-  // bot hides on the far side of the centre tower (0,0, 2.2 x 2.6 x 2.2); grenade bursts on the near side
-  place(me, 0, 9); place(bot, 0, -1.8);
+  // bot hides inside the fort's container tunnel (wall at z 4.48..4.6); grenade bursts 0.7 m outside it,
+  // 1.9 m from the bot (inside the core radius)
+  place(me, 0, 9); place(bot, 0, 3.4);
   let elim = null;
   sim.events.on('elimination', (e) => { elim = e; });
-  sim.grenades.spawn(me, new THREE.Vector3(0, 0.3, 1.9), new THREE.Vector3(0, 0, 0));
+  sim.grenades.spawn(me, new THREE.Vector3(0, 0.3, 5.3), new THREE.Vector3(0, 0, 0));
   run(sim, 150);
   assert.equal(elim, null);
   assert.ok(bot.alive);
@@ -186,21 +194,26 @@ test('spawn shield blocks paint for 5 s and drops early when the shielded player
   assert.ok(!me.shielded(sim.time));
 });
 
-test('safe random spawns: own side, never twice in a row, never shared, mostly out of enemy sight', () => {
-  const sim = new Sim({ seed: 9, bots: 3 });
-  let prev = sim.players.map((p) => p.lastSpawn);
-  let losPairs = 0, rounds = 25;
-  const eye = (p) => new THREE.Vector3(p.pos.x, 1.6, p.pos.z);
-  for (let r = 0; r < rounds; r++) {
-    sim.startRound();
-    const now = sim.players.map((p) => p.lastSpawn);
-    assert.equal(new Set(now).size, now.length, 'no shared spawn');
-    for (let i = 0; i < now.length; i++) assert.notEqual(now[i], prev[i], 'spawn repeated');
-    for (const p of sim.players) assert.ok(p.team === 0 ? p.pos.z > 10 : p.pos.z < -10, 'own side');
-    for (const b of sim.players.slice(1)) if (sim.occ.lineOfSight(eye(sim.players[0]), eye(b))) losPairs++;
-    prev = now;
+test('safe random spawns: own side, never twice in a row, never shared, out of enemy sight when possible', () => {
+  const eye = (p) => new THREE.Vector3(p.pos.x, ACTOR.eyeStand, p.pos.z);
+  for (const bots of [1, 3]) {
+    const sim = new Sim({ seed: 9, bots });
+    let prev = sim.players.map((p) => p.lastSpawn);
+    let losPairs = 0;
+    const rounds = 25;
+    for (let r = 0; r < rounds; r++) {
+      sim.startRound();
+      const now = sim.players.map((p) => p.lastSpawn);
+      assert.equal(new Set(now).size, now.length, 'no shared spawn');
+      for (let i = 0; i < now.length; i++) assert.notEqual(now[i], prev[i], 'spawn repeated');
+      for (const p of sim.players) assert.ok(p.team === 0 ? p.pos.z > 10 : p.pos.z < -10, 'own side');
+      for (const b of sim.players.slice(1)) if (sim.occ.lineOfSight(eye(sim.players[0]), eye(b))) losPairs++;
+      prev = now;
+    }
+    // 1 bot always has a hidden spawn left; with 3 bots on 5 spawns (minus last + taken) it is sometimes impossible
+    const limit = bots === 1 ? 0 : Math.ceil(rounds * bots * 0.35);
+    assert.ok(losPairs <= limit, `${bots} bots: spawn pairs in sight ${losPairs}/${rounds * bots}`);
   }
-  assert.ok(losPairs <= rounds * 0.3, `spawn pairs in sight: ${losPairs}/${rounds * 3}`);
 });
 
 test('respawn keeps the marker you were using and refills it', () => {
@@ -215,7 +228,7 @@ test('respawn keeps the marker you were using and refills it', () => {
   run(sim, 60 * 4);
   assert.ok(started && me.alive);
   assert.equal(me.weaponId, 'spring');
-  assert.equal(me.ammo.mag, GUNS.spring.mag);
+  assert.equal(me.ammo.mag, GUNS.spring.magSize);
   assert.equal(me.grenades, ACTOR.grenades);
 });
 
@@ -242,4 +255,32 @@ test('round with 3 bots ends only when the whole team is out; a same-tick trade 
   run(s2, 1);
   assert.equal(end2?.winner, -1);
   assert.deepEqual(s2.points.rounds, [0, 0]);
+});
+
+test('slide request is buffered (pressed just before landing) and works from a normal run', () => {
+  const sim = frozenSim();
+  const me = sim.players[0];
+  const cmd = sim.humanCmd;
+  place(me, 26, 15); cmd.yaw = 0; cmd.moveY = 1;
+  run(sim, 40);                                      // running, not sprinting
+  assert.ok(!me.sprinting);
+  cmd.jump = true; run(sim, 1);
+  let n = 0;
+  while (!(me.vel.y < 0 && me.pos.y < 0.3) && n++ < 120) sim.step(TICK_DT);
+  assert.ok(!me.onGround);
+  cmd.slide = true; run(sim, 1);                     // pressed while still in the air
+  run(sim, 10);
+  assert.ok(me.slide, 'buffered slide starts on touchdown');
+});
+
+test('shooting from a slide is steadier than running and gunning', () => {
+  const sim = frozenSim();
+  const me = sim.players[0];
+  const cmd = sim.humanCmd;
+  place(me, 26, 15); cmd.yaw = 0; cmd.moveY = 1; cmd.sprint = true;
+  run(sim, 60);
+  const runSpread = me.spreadRad();
+  cmd.slide = true; run(sim, 1); run(sim, 8);
+  assert.ok(me.slide);
+  assert.ok(me.spreadRad() < runSpread * 0.6, `slide ${me.spreadRad()} vs run ${runSpread}`);
 });

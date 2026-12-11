@@ -6,19 +6,27 @@ import { UtilityAI } from './UtilityAI.js';
 import { buildBotTree } from './BehaviorTree.js';
 import { AimSkill, chooseCover, isProtected, leadAim, peekOptions, steerTo } from './Skills.js';
 import { ACTOR } from '../actor/Actor.js';
-import { GUNS } from '../weapon/Guns.js';
-import { clamp, DEG, yawTo } from '../core/math.js';
+import { clamp, DEG, yawTo, segmentAABB } from '../core/math.js';
+import { GRAVITY as G } from '../weapon/Guns.js';
+import { NADES } from '../weapon/Grenades.js';
 
 const THINK_DT = 0.1;
 
 export class AIController {
-  constructor(sim, self, enemy, rng, opts = {}) {
+  constructor(sim, self, enemies, rng, opts = {}) {
     this.sim = sim;
     this.self = self;
-    this.enemy = enemy;       // used ONLY through perception.canSee (geometric test)
+    // enemies are used ONLY through perception.canSee (geometric test); `enemy` is the current target
+    this.enemies = Array.isArray(enemies) ? enemies : [enemies];
+    this.enemy = this.enemies[0];
     this.rng = rng;
+    this.stuckT = 0;
+    this.throwPlan = null;
+    this.lastThrow = -99;
+    this.evading = null;
     this.bb = new Blackboard();
     this.perception = new Perception(self, this.bb, sim.occ, rng, opts.perception);
+    this.perception.smoke = sim.grenades;   // smoke clouds block the bot's sight
     this.aim = new AimSkill(rng, opts.skill ?? 0.72);
     this.utility = new UtilityAI();
     this.tree = buildBotTree(this.utility);
@@ -43,6 +51,94 @@ export class AIController {
     this.perception.bb = this.bb;
     this.thinkTimer = 0;
     this.peeking = 0;
+    this.throwPlan = null;
+    this.evading = null;
+    this.stuckT = 0;
+    this.lastThrow = -99;
+  }
+
+  // Target selection through perception only: nearest enemy that is visible right now,
+  // otherwise keep the current one (memory) unless it is out.
+  pickTarget() {
+    if (this.enemies.length === 1) { this.enemy = this.enemies[0]; return; }
+    let best = null, bd = Infinity;
+    for (const e of this.enemies) {
+      if (!e.alive || !this.perception.canSee(e)) continue;
+      const d = e.pos.distanceToSquared(this.self.pos);
+      if (d < bd) { bd = d; best = e; }
+    }
+    if (best) this.enemy = best;
+    else if (!this.enemy.alive) this.enemy = this.enemies.find((e) => e.alive) || this.enemy;
+  }
+
+  // Straight route over exactly one climbable piece of cover (vault/climb) when the walk around is long.
+  mantleRoute(target) {
+    const a = this.self.pos;
+    const d = Math.hypot(target.x - a.x, target.z - a.z);
+    if (d > 14 || d < 1.5) return false;
+    const p0 = new THREE.Vector3(a.x, 0.5, a.z), p1 = new THREE.Vector3(target.x, 0.5, target.z);
+    let blockers = 0;
+    for (const b of this.occ.boxes) {
+      const t = segmentAABB(p0, p1, b.min, b.max);
+      if (t < 0 || t > 1) continue;
+      if (b.kind === 'net' || b.kind === 'can' || b.max.y > 1.65) return false;
+      blockers++;
+    }
+    return blockers === 1;
+  }
+
+  // Solve a grenade throw (same launch model as Actor: 13 m/s along the view + 2.5 m/s up).
+  solveThrow(target) {
+    const eye = this.self.eye();
+    const dx = target.x - eye.x, dz = target.z - eye.z;
+    const d = Math.hypot(dx, dz);
+    let best = null;
+    for (let p = 0.3; p <= 1.1; p += 0.02) {
+      const vh = 13 * Math.cos(p), vy = 13 * Math.sin(p) + 2.5;
+      const dy = eye.y - 0.2;
+      const t = (vy + Math.sqrt(vy * vy + 2 * G * dy)) / G;
+      const err = Math.abs(vh * t - d);
+      if (!best || err < best.err) best = { err, pitch: p };
+    }
+    if (!best || best.err > 1.2) return null;
+    return { yaw: yawTo(this.self.pos, target), pitch: best.pitch };
+  }
+
+  // Hidden enemy recently seen: paint grenade onto them; without paint grenades a freeze or flash grenade
+  // goes there first. Under heavy fire with the enemy in sight, a smoke grenade between the two.
+  maybeThrowGrenade() {
+    const bb = this.bb, self = this.self;
+    if (this.throwPlan || !bb.lastKnownPos || bb.time - this.lastThrow < 8) return;
+    const d = Math.hypot(bb.lastKnownPos.x - self.pos.x, bb.lastKnownPos.z - self.pos.z);
+    if (bb.targetVisible) {
+      if (self.nades.smoke <= 0 || bb.pressure < 0.75 || d < 8 || !this.rng.chance(0.02)) return;
+      const k = 4.5 / d, at = new THREE.Vector3(self.pos.x + (bb.lastKnownPos.x - self.pos.x) * k, 0, self.pos.z + (bb.lastKnownPos.z - self.pos.z) * k);
+      const sol = this.solveThrow(at);
+      if (sol) this.throwPlan = { ...sol, kind: 'smoke', until: bb.time + 1.0 };
+      return;
+    }
+    const kind = ['splat', 'freeze', 'flash'].find((k) => self.nades[k] > 0);
+    if (!kind) return;
+    if (bb.time - bb.lastSeenTime > 5 || !this.inCover) return;
+    if (d < 7 || d > 21) return;
+    if (!this.rng.chance(0.08)) return;
+    const sol = this.solveThrow(bb.lastKnownPos);
+    if (!sol) return;
+    this.throwPlan = { ...sol, kind, until: bb.time + 1.4 };
+  }
+
+  // A visible enemy grenade close by -> get away from it.
+  checkGrenades() {
+    this.evading = null;
+    const eye = this.self.eye();
+    for (const g of this.sim.grenades.list) {
+      if (!g.alive || g.owner.team === this.self.team || g.type === 'smoke' || g.type === 'flash') continue;
+      const d = Math.hypot(g.pos.x - this.self.pos.x, g.pos.z - this.self.pos.z);
+      if (d > 6.5 || !this.occ.lineOfSight(eye, g.pos)) continue;
+      this.evading = g;
+      if (this.bb.lastEvade !== g.id) { this.bb.lastEvade = g.id; this.bb.log('evadeGrenade', { d: Number(d.toFixed(1)) }); }
+      return;
+    }
   }
 
   // ---------- context helpers used by tree / utility ----------
@@ -61,7 +157,7 @@ export class AIController {
     const dist = this.threatPos ? this.threatPos.distanceTo(this.self.pos) : 20;
     for (const [id, a] of Object.entries(this.self.weapons)) {
       if (id === this.self.weaponId || a.mag === 0) continue;
-      const [lo, hi] = GUNS[id].preferredRange;
+      const [lo, hi] = this.self.gunFor(id).preferredRange;
       if (dist >= lo - 6 && dist <= hi + 10) return id;
     }
     return null;
@@ -94,16 +190,33 @@ export class AIController {
   }
 
   pathTo(target, danger = null) {
+    // goals can come from extrapolated enemy positions: keep them on the field
+    const bd = this.occ.bounds;
+    target = new THREE.Vector3(clamp(target.x, bd.minX + 0.6, bd.maxX - 0.6), 0, clamp(target.z, bd.minZ + 0.6, bd.maxZ - 0.6));
     const res = this.nav.findPath(this.self.pos, target, danger);
-    this.bb.path = res ? res.points : [new THREE.Vector3(target.x, 0, target.z)];
+    // no route: go straight only when nothing stands in the way (in a maze that would mean
+    // walking into a wall); otherwise wait for the next plan
+    const open = !res && this.occ.lineOfSight(new THREE.Vector3(this.self.pos.x, 0.9, this.self.pos.z), new THREE.Vector3(target.x, 0.9, target.z));
+    this.bb.path = res ? res.points : open ? [target.clone()] : null;
     this.bb.pathIndex = res && res.points.length > 1 ? 1 : 0;
+    // long detour around a low obstacle -> go straight and vault/climb it (not when seeking cover)
+    if (res && ['flank', 'reposition', 'search'].includes(this.bb.intent)) {
+      let len = 0;
+      for (let i = 1; i < res.points.length; i++) len += res.points[i].distanceTo(res.points[i - 1]);
+      const direct = Math.hypot(target.x - this.self.pos.x, target.z - this.self.pos.z);
+      if (len > direct * 1.7 && this.mantleRoute(target)) {
+        this.bb.path = [new THREE.Vector3(target.x, 0, target.z)];
+        this.bb.pathIndex = 0;
+        this.bb.log('mantleRoute');
+      }
+    }
     this.bb.moveTarget = new THREE.Vector3(target.x, 0, target.z);
     this.lastRepath = this.bb.time;
   }
 
   preferredRange() {
     const [lo, hi] = this.self.gun.preferredRange;
-    return clamp((lo + hi) / 2, 10, 35);
+    return this.self.gun.melee ? 2 : clamp((lo + hi) / 2, 10, 35);
   }
 
   planFor(intent) {
@@ -172,7 +285,7 @@ export class AIController {
   searchPoint() {
     // patrol towards the middle / enemy half, deterministic via rng
     const covers = this.nav.covers;
-    const c = covers[Math.floor(this.rng.next() * covers.length)];
+    const c = covers.length ? covers[Math.floor(this.rng.next() * covers.length)] : { x: 0, z: 0 };
     return new THREE.Vector3(c.x * 0.6, 0, c.z * 0.6);
   }
 
@@ -200,9 +313,12 @@ export class AIController {
   update(dt, time) {
     const self = this.self, bb = this.bb, cmd = this.cmd;
     cmd.fire = false; cmd.reload = false; cmd.jump = false; cmd.weaponSlot = -1; cmd.nextWeapon = false;
+    cmd.grenade = false; cmd.nadeType = -1; cmd.sprint = false; cmd.slide = false;
+    this.pickTarget();
     if (!self.alive) { this.perception.update(this.enemy, dt, time); return cmd; }
 
     this.perception.update(this.enemy, dt, time);
+    this.checkGrenades();
     if (bb.targetVisible && !this.wasVisible) {
       this.aim.acquire(bb.lastKnownPos.distanceTo(self.pos));
       bb.log('spotted', { d: Number(bb.lastKnownPos.distanceTo(self.pos).toFixed(1)) });
@@ -220,6 +336,7 @@ export class AIController {
       ctx.trace = this.trace;
       this.tree.tick(ctx);
       this.chooseWeapon();
+      this.maybeThrowGrenade();
       // replan if path ended without reaching anything useful
       if (bb.path && bb.pathIndex >= bb.path.length && bb.time - this.lastRepath > 3 && ['search', 'reposition'].includes(bb.intent)) this.planFor(bb.intent);
       if (!bb.path && ['search', 'reposition', 'flank'].includes(bb.intent) && bb.time - this.lastRepath > 1.5) this.planFor(bb.intent);
@@ -246,6 +363,26 @@ export class AIController {
     const threat = this.threatPos;
     const coverLow = bb.cover && bb.cover.height < 1.35;
 
+    if (this.evading) {
+      const g = this.evading;
+      let ax = self.pos.x - g.pos.x, az = self.pos.z - g.pos.z;
+      const l = Math.hypot(ax, az) || 1;
+      ax /= l; az /= l;
+      // pick the free escape direction closest to "away"
+      for (const rot of [0, 0.6, -0.6, 1.2, -1.2]) {
+        const c = Math.cos(rot), s = Math.sin(rot);
+        const tx = self.pos.x + (ax * c - az * s) * 4, tz = self.pos.z + (ax * s + az * c) * 4;
+        if (!this.occ.blocked(tx, tz, 0.5)) {
+          const st = steerTo(self, new THREE.Vector3(tx, 0, tz), 0.2);
+          cmd.moveX = st.moveX; cmd.moveY = st.moveY;
+          break;
+        }
+      }
+      cmd.crouch = false;
+      cmd.sprint = true;
+      return;
+    }
+
     if (bb.intent === 'engage') {
       // strafe while fighting (not with the sniper), crouch behind low cover
       if (self.weaponId !== 'spring' && !this.inCover) {
@@ -269,6 +406,10 @@ export class AIController {
         }
       } else { cmd.moveX = s.moveX; cmd.moveY = s.moveY; }
       cmd.crouch = false;
+      // blocking-aware auto-mantle: walking into climbable cover -> vault / climb it
+      const sp = Math.hypot(self.vel.x, self.vel.z);
+      if (Math.hypot(cmd.moveX, cmd.moveY) > 0.5 && sp < 0.6) this.stuckT += dt; else this.stuckT = 0;
+      if (this.stuckT > 0.25 && self.mantleProbe) { cmd.jump = true; this.stuckT = 0; bb.log('mantle', { kind: self.mantleProbe.kind }); }
       return;
     }
 
@@ -301,17 +442,43 @@ export class AIController {
     if (bb.intent === 'reload' && !self.ammo.isReloading) self.reload();
   }
 
+  // Where the target was `trackDelay` ago and how it was moving then (averaged over 0.15 s, the
+  // way people judge motion). The aim follows this, not the live position.
+  delayedView(time) {
+    const tr = this.bb.track;
+    const at = (t) => {
+      if (!tr.length) return this.bb.lastKnownPos.clone();
+      if (t <= tr[0].t) return new THREE.Vector3(tr[0].x, tr[0].y, tr[0].z);
+      for (let i = tr.length - 1; i > 0; i--) {
+        const a = tr[i - 1], b = tr[i];
+        if (a.t <= t) {
+          const k = b.t > a.t ? Math.min(1, (t - a.t) / (b.t - a.t)) : 1;
+          return new THREE.Vector3(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k);
+        }
+      }
+      return new THREE.Vector3(tr[0].x, tr[0].y, tr[0].z);
+    };
+    const t = time - this.aim.trackDelay;
+    const pos = at(t);
+    const span = tr.length ? Math.min(0.15, t - tr[0].t) : 0;
+    const vel = span > 0.04 ? pos.clone().sub(at(t - span)).divideScalar(span).setY(0) : new THREE.Vector3();
+    return { pos, vel };
+  }
+
   executeAim(dt, time) {
     const self = this.self, bb = this.bb, cmd = this.cmd;
     const eye = self.eye();
     let desired = null;
     let moving = Math.hypot(self.vel.x, self.vel.z) > 0.5;
 
-    if (bb.targetVisible && bb.lastKnownPos) {
-      // chest/head point we actually saw, led by the observed velocity
-      const aimPt = bb.lastSeenEye.clone();
-      aimPt.y = Math.min(aimPt.y, bb.lastKnownPos.y + 1.25);
-      desired = leadAim(eye, aimPt, bb.lastKnownVel, self.gun.muzzleVel);
+    if (this.throwPlan) {
+      desired = { yaw: this.throwPlan.yaw, pitch: this.throwPlan.pitch };
+    } else if (bb.targetVisible && bb.lastKnownPos) {
+      // chest/head point we saw, as perceived a reaction time ago, led by the motion we judged
+      const view = this.delayedView(bb.time);
+      const aimPt = bb.lastSeenEye.clone().sub(bb.lastKnownPos).add(view.pos);
+      aimPt.y = Math.min(aimPt.y, view.pos.y + 1.25);
+      desired = leadAim(eye, aimPt, view.vel.multiplyScalar(this.aim.leadScale), self.gun.muzzleVel);
     } else if (this.threatPos && (bb.intent === 'holdAngle' || bb.intent === 'takeCover' || bb.intent === 'reload' || !bb.path)) {
       const p = this.threatPos.clone(); p.y = ACTOR.eyeStand * 0.8;
       desired = { yaw: yawTo(self.pos, p), pitch: Math.atan2(p.y - eye.y, Math.hypot(p.x - eye.x, p.z - eye.z)) };
@@ -322,23 +489,42 @@ export class AIController {
     }
 
     if (desired) {
-      const r = this.aim.update(self, desired, dt, moving);
+      const r = this.aim.update(self, desired, dt, moving, { pressure: bb.pressure, ads: self.ads });
       cmd.yaw = r.yaw; cmd.pitch = r.pitch;
       this.aimError = r.error;
     } else { cmd.yaw = self.yaw; cmd.pitch = self.pitch * 0.9; this.aimError = 1; }
 
+    if (this.throwPlan) {
+      if (this.aimError < 0.06) {
+        cmd.grenade = true;
+        cmd.nadeType = NADES.indexOf(this.throwPlan.kind || 'splat');
+        this.lastThrow = bb.time;
+        bb.log('throwGrenade', { kind: this.throwPlan.kind });
+        this.throwPlan = null;
+      } else if (bb.time > this.throwPlan.until) this.throwPlan = null;
+      return;
+    }
+
     // ADS: sniper always when engaging/holding, others at range
     const dist = bb.lastKnownPos ? bb.lastKnownPos.distanceTo(self.pos) : 30;
-    const wantAds = (bb.targetVisible || bb.intent === 'holdAngle') && (self.weaponId === 'spring' || (self.weaponId === 'pump' && dist > 12) || (self.weaponId === 'auto' && dist > 18));
+    const melee = !!self.gun.melee;
+    const wantAds = melee ? bb.targetVisible && dist > self.gun.range + 0.5   // blade up while closing in
+      : (bb.targetVisible || bb.intent === 'holdAngle') && (self.weaponId === 'spring' || (self.weaponId === 'pump' && dist > 12) || (self.weaponId === 'auto' && dist > 18));
     cmd.aim = wantAds && !bb.path;
     if (bb.intent === 'engage') cmd.aim = wantAds;
 
     // fire decision: confirmed target, actually visible right now, barrel on target
-    if (bb.intent === 'engage' && bb.targetConfirmed && bb.targetVisible && self.ammo.canFire()) {
+    // a visible spawn shield (5 s protection) makes shooting pointless -> hold fire; when it drops,
+    // react with a human delay instead of firing on the exact frame
+    if (this.enemy.shielded(time)) this.shieldReadyAt = this.enemy.shieldUntil + this.perception.cfg.reactionTime * (0.4 + this.rng.next());
+    const shieldOk = !this.enemy.shielded(time) && time >= (this.shieldReadyAt ?? 0);
+    if (bb.intent === 'engage' && bb.targetConfirmed && bb.targetVisible && self.ammo.canFire() && shieldOk) {
       // fires once the barrel is roughly on target (humans pull the trigger before perfect alignment)
-      const tol = clamp(0.42 / Math.max(dist, 1), 0.006, 0.1) * (self.weaponId === 'auto' ? 1.8 : 1);
+      // (less skilled shooters pull it earlier and miss more, skilled ones wait for a cleaner picture)
+      const tol = clamp(0.42 / Math.max(dist, 1), 0.006, 0.1) * (self.weaponId === 'auto' ? 1.8 : 1) * (1.75 - 1.25 * this.aim.skill);
       const sniperReady = self.weaponId !== 'spring' || self.ads > 0.85;
-      if (this.aimError < tol && sniperReady) cmd.fire = true;
+      if (melee) { if (dist <= self.gun.range + 0.2 && this.aimError < 0.5) cmd.fire = true; }
+      else if (this.aimError < tol && sniperReady) cmd.fire = true;
     }
   }
 }

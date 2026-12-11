@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { Buckets, boxAt, setColor, worldUV, lcg } from './ViewKit.js';
 import { bakeLight } from './BakedLight.js';
+import { modelParts } from './ModelLib.js';
 
 export const kindOf = (min, max) => { const h = max[1] - min[1]; return min[1] > 0.05 ? 'roof' : h <= 1.1 ? 'low' : h < 2 ? 'medium' : 'tall'; };
 export const lighten = (hex, k) => new THREE.Color(hex).lerp(new THREE.Color(0xffffff), k).getHex();
@@ -19,7 +20,35 @@ export class Kit {
   mir(min, max) { return this.s > 0 ? [min, max] : [[-max[0], min[1], -max[2]], [-min[0], max[1], -min[2]]]; }
   solid(min, max, kind = kindOf(min, max)) { const [a, b] = this.mir(min, max); this.occ.add(new THREE.Vector3(...a), new THREE.Vector3(...b), kind); }
   round(x, z, r, h) { this.occ.addCentered(x * this.s, z * this.s, r * 2, h, r * 2, 'can'); }
+  // A wide cylinder as three overlapping boxes (an octagon inside the circle) so that paint lands
+  // on its surface and not in the air off the corners of one square box.
+  disc(x, z, r, h, kind = 'can', y0 = 0) {
+    for (const [a, b] of [[0.92, 0.38], [0.38, 0.92], [0.7, 0.7]]) this.solid([x - a * r, y0, z - b * r], [x + a * r, y0 + h, z + b * r], kind);
+  }
   geo(key, g) { if (!this.view) return g; if (this.s < 0) g.rotateY(Math.PI); this.b.push(key, g); return g; }
+  // A Blender model (ModelLib) placed at (x, y, z) in north-half coordinates, turned ry about y.
+  // roles: model role -> [bucket key, colour, uv tile metres]. Its geometry joins the buckets like
+  // any other piece (no extra draw calls) and gets baked light. False when the model is not loaded
+  // (Node, failed download): the caller draws its procedural look then.
+  // scale: [sx, sy, sz] applied first (in the model's own frame)
+  model(name, x, y, z, roles, ry = 0, scale = null) {
+    if (!this.view) return true;
+    const parts = modelParts(name);
+    if (!parts) return false;
+    for (const [role, geo] of parts) {
+      const r = roles[role];
+      if (!r) continue;
+      const g = geo.toNonIndexed();
+      g.userData = {};
+      if (scale) g.scale(...scale);
+      if (ry) g.rotateY(ry);
+      g.translate(x, y, z);
+      worldUV(g, r[2] ?? 2);
+      setColor(g, r[1]);
+      this.geo(r[0], g);
+    }
+    return true;
+  }
   // a box drawn with material `key`; solid unless o.solid === false
   box(min, max, key, col, o = {}) {
     if (o.solid !== false) this.solid(min, max, o.kind);
@@ -132,4 +161,34 @@ export function weather({ count, box: [x0, x1, y0, y1, z0, z1], speed, drift = 0
   };
   update(0);
   return { root, update };
+}
+
+// Merges non-indexed geometries with position / normal / uv / color into one.
+export function mergeGeos(geos) {
+  let n = 0; for (const g of geos) n += g.attributes.position.count;
+  const out = new THREE.BufferGeometry(), A = { position: 3, normal: 3, uv: 2, color: 3 };
+  for (const [k, w] of Object.entries(A)) {
+    const arr = new Float32Array(n * w); let o = 0;
+    for (const g of geos) { arr.set(g.attributes[k].array, o); o += g.attributes[k].array.length; }
+    out.setAttribute(k, new THREE.BufferAttribute(arr, w));
+  }
+  return out;
+}
+
+// Light beams (headlights, spotlights, sunbeams): open cones with soft edges, additive, one draw
+// call. beams: [{ p: Vector3 (lamp), d: unit Vector3, L: length, r0: radius at the lamp, R: far radius, col: Color }]
+export function beamMesh(beams) {
+  const geos = beams.map(({ p, d, L, R, r0 = 0.07, col }) => {
+    const g = new THREE.CylinderGeometry(r0, R, L, 18, 1, true).translate(0, -L / 2, 0);   // uv.y = 1 at the lamp
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -1, 0), d)).translate(p.x, p.y, p.z);
+    return setColor(g.toNonIndexed(), col.getHex());
+  });
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: 'varying float vT; varying vec3 vN; varying vec3 vV; varying vec3 vC;\nvoid main() { vT = uv.y; vC = color; vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'varying float vT; varying vec3 vN; varying vec3 vV; varying vec3 vC;\nvoid main() { float e = abs(dot(vN, vV)); float a = pow(vT, 1.6) * pow(e, 2.2); gl_FragColor = vec4(vC * a, 1.0); }',
+    vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+  });
+  const m = new THREE.Mesh(geos.length ? mergeGeos(geos) : new THREE.BufferGeometry(), mat);
+  m.renderOrder = 3; m.frustumCulled = false; m.name = 'beams';
+  return m;
 }

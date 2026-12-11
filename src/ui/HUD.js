@@ -3,6 +3,18 @@
 // (magazine/reserve, reload, grenades, slots), crosshair, hit marker, banners, prompts, shield.
 import { budgetMs } from '../perf/FrameBudget.js';
 import { GUNS, GUN_ORDER } from '../weapon/Guns.js';
+import { NADES } from '../weapon/Grenades.js';
+import { WAND_NAMES, WAND_TAGS } from '../weapon/WandModels.js';
+import { STYLE_NAMES, STYLE_TAGS } from '../weapon/SciFiModels.js';
+
+// grenade kinds: label, icon, wheel position (see Input.WHEEL: up, right, down, left)
+export const NADE_UI = {
+  splat: { name: 'SPLAT', icon: '\u2739', pos: 'up' },
+  flash: { name: 'FLASH', icon: '\u2726', pos: 'right' },
+  smoke: { name: 'SMOKE', icon: '\u2601', pos: 'down' },
+  freeze: { name: 'FREEZE', icon: '\u2744', pos: 'left' },
+};
+const WHEEL_ORDER = ['splat', 'flash', 'smoke', 'freeze'];   // index = wheel direction
 
 const CLASS_TAG = { spring: 'SNIPER', pump: 'PUMP', auto: 'AUTO' };
 const hex = (c) => `#${c.toString(16).padStart(6, '0')}`;
@@ -14,10 +26,11 @@ export class HUD {
     this.el = document.createElement('div');
     this.el.className = 'hud';
     this.el.innerHTML = `
+      <div class="h-room" data-hud="room"></div>
       <div class="h-top">
-        <div class="h-team t0"><span class="h-label">ALPHA</span><b data-hud="r0">0</b></div>
+        <div class="h-team t0"><span class="h-label" data-hud="l0">ALPHA</span><b data-hud="r0">0</b></div>
         <div class="h-clock"><span class="h-label" data-hud="round">ROUND 01</span><b data-hud="timer">00:00</b><span class="h-sub" data-hud="alive">2 ACTIVE</span></div>
-        <div class="h-team t1"><b data-hud="r1">0</b><span class="h-label">BRAVO</span></div>
+        <div class="h-team t1"><b data-hud="r1">0</b><span class="h-label" data-hud="l1">BRAVO</span></div>
       </div>
       <div class="h-card h-player">
         <div class="h-row"><span class="h-label">CALLSIGN</span><span class="h-chip" data-hud="status">ALIVE</span></div>
@@ -42,18 +55,24 @@ export class HUD {
         <div class="h-row"><span class="h-tag" data-hud="tag">AUTO</span><span class="h-gun" data-hud="weapon">Auto</span></div>
         <div class="h-mag"><b data-hud="mag">0</b><span>/ <span data-hud="reserve">0</span></span></div>
         <div class="h-reload"><i data-hud="reloadbar"></i></div>
-        <div class="h-row"><span class="h-nade">NADE <b data-hud="nades">2</b></span><span class="h-label" data-hud="hint2"></span></div>
+        <div class="h-row"><span class="h-nade"><i data-hud="nadeicon">\u2739</i> <span data-hud="nadename">SPLAT</span> <b data-hud="nades">2</b></span><span class="h-label" data-hud="hint2"></span></div>
+        <div class="h-nadekinds" data-hud="nadekinds">${NADES.map((k) => `<span data-nade="${k}">${NADE_UI[k].icon}<b>2</b></span>`).join('')}</div>
         <div class="h-slots" data-hud="slots">${GUN_ORDER.map((g, i) => `<div data-slot="${g}"><span>${i + 1}</span>${GUNS[g].name}<b>0</b></div>`).join('')}</div>
       </div>
       <div class="h-pill" data-hud="pill">● ALIVE</div>
       <div class="crosshair" data-hud="crosshair"><i></i><i></i><i></i><i></i></div>
+      <div class="h-dmg" data-hud="dmg"></div>
       <div class="hitmarker" data-hud="hitmarker"><i></i><i></i><i></i><i></i></div>
       <div class="h-shield" data-hud="shield">SPAWN SHIELD <b>5.0</b></div>
       <div class="h-prompt" data-hud="prompt"></div>
       <div class="banner" data-hud="banner"><b></b><span></span></div>
       <div class="h-vignette" data-hud="vignette"></div>
+      <div class="h-smoke" data-hud="smoke"></div>
+      <div class="h-frost" data-hud="frost"></div>
+      <div class="h-flash" data-hud="flash"></div>
+      <div class="h-wheel" data-hud="wheel">${WHEEL_ORDER.map((k, i) => `<div class="w-${NADE_UI[k].pos}" data-wheel="${i}"><i>${NADE_UI[k].icon}</i><span>${NADE_UI[k].name}</span><b data-wcount="${k}">2</b></div>`).join('')}<em data-hud="wheeldot"></em></div>
       <div class="ai-debug" data-hud="ai"></div>
-      <div class="hint" data-hud="hint">Click to play · WASD move · Shift sprint · C/Ctrl crouch (slide while sprinting) · Space jump / climb · Mouse aim · LMB fire · RMB sights · R reload · G grenade · 1/2/3 · Esc options</div>
+      <div class="hint" data-hud="hint">Click to play · WASD move · Shift sprint · C/Ctrl crouch (slide while sprinting) · Space jump / climb · Mouse aim · LMB fire · RMB sights · R reload · G grenade (hold G + mouse: choose) · 1/2/3 · Esc options</div>
     `;
     root.appendChild(this.el);
     this.q = (k) => this.el.querySelector(`[data-hud="${k}"]`);
@@ -68,6 +87,35 @@ export class HUD {
     this.touch = false;
   }
 
+  // 'coop' shows team rounds; 'ffa' shows your kills vs the leader's (first to N).
+  setMode(mode, roomCode = null) {
+    this.mode = mode;
+    this.q('l0').textContent = mode === 'ffa' ? 'YOU' : 'ALPHA';
+    this.q('l1').textContent = mode === 'ffa' ? 'LEADER' : 'BRAVO';
+    const room = this.q('room');
+    room.textContent = roomCode ? `GAME ${roomCode}` : '';
+    room.style.display = roomCode ? '' : 'none';
+    this._netText = '';
+    this._boardKey = ''; this._feedKey = '';
+  }
+
+  // Online: room code plus the measured round trip to the server.
+  setNetInfo(roomCode, rttMs) {
+    const text = `GAME ${roomCode}${rttMs > 0 ? ` · ${Math.round(rttMs)} MS` : ''}`;
+    if (text === this._netText) return;
+    this._netText = text;
+    this.q('room').textContent = text;
+  }
+
+  // Weapon names: paint markers, or the wands of the wizard map.
+  setWeaponStyle(style) {
+    this.weaponStyle = style;
+    for (const el of this.q('slots').children) {
+      const id = el.dataset.slot;
+      el.childNodes[1].textContent = (style === 'wand' ? WAND_NAMES : STYLE_NAMES[style] || {})[id] || GUNS[id].name;
+    }
+  }
+
   hitMarker(kill = false) { this.hitTimer = 0.3; this.q('hitmarker').classList.toggle('kill', kill); }
 
   banner(text, secs = 2, sub = '', cls = '') {
@@ -78,20 +126,76 @@ export class HUD {
     this.bannerTimer = secs;
   }
 
+  // Red arc around the crosshair pointing at where paint came from. angle: radians, 0 = straight
+  // ahead, positive = to the right. strong = it hit you.
+  direction(angle, strong = false) {
+    const box = this.q('dmg');
+    while (box.children.length >= 4) box.firstChild.remove();
+    const el = document.createElement('i');
+    el.style.setProperty('--a', `${angle}rad`);
+    if (strong) el.className = 'strong';
+    box.appendChild(el);
+    this.dmgCount = (this.dmgCount || 0) + 1;
+    this.lastDir = angle;
+    setTimeout(() => el.remove(), strong ? 2400 : 1300);
+  }
+
+  // Grenade card, wheel and the grenade effects on the screen.
+  updateNades(player, wheel, fx) {
+    const ui = NADE_UI[player.nadeType] || NADE_UI.splat;
+    const key = `${player.nadeType}|${NADES.map((k) => player.nades[k]).join(',')}`;
+    if (key !== this._nadeKey) {
+      this._nadeKey = key;
+      this.q('nadeicon').textContent = ui.icon;
+      this.q('nadename').textContent = ui.name;
+      for (const el of this.q('nadekinds').children) {
+        const k = el.dataset.nade;
+        el.classList.toggle('on', k === player.nadeType);
+        el.classList.toggle('empty', player.nades[k] <= 0);
+        el.querySelector('b').textContent = player.nades[k];
+      }
+      for (const k of NADES) this.el.querySelector(`[data-wcount="${k}"]`).textContent = player.nades[k];
+    }
+    const w = this.q('wheel');
+    const open = !!(wheel && wheel.open);
+    w.classList.toggle('show', open);
+    if (open) {
+      const sel = wheel.dir >= 0 ? String(wheel.dir) : (WHEEL_ORDER.indexOf(player.nadeType) + '|cur');
+      if (sel !== this._wheelSel) {
+        this._wheelSel = sel;
+        for (const el of w.querySelectorAll('[data-wheel]')) {
+          const i = +el.dataset.wheel;
+          el.classList.toggle('sel', i === wheel.dir);
+          el.classList.toggle('cur', WHEEL_ORDER[i] === player.nadeType);
+          el.classList.toggle('empty', player.nades[WHEEL_ORDER[i]] <= 0);
+        }
+      }
+      this.q('wheeldot').style.transform = `translate(${wheel.x * 0.55}px, ${wheel.y * 0.55}px)`;
+    } else this._wheelSel = null;
+    const f = fx || { blind: 0, frost: 0, smoke: 0 };
+    this.q('flash').style.opacity = Math.min(1, f.blind * 1.15).toFixed(3);
+    this.q('frost').style.opacity = f.frost.toFixed(3);
+    this.q('smoke').style.opacity = (f.smoke * 0.94).toFixed(3);
+  }
+
   setHint(visible) { this.q('hint').style.display = visible ? '' : 'none'; }
 
-  update(dt, { perf, player, players, points, ai, ads, time, roundTime, prompt, hz = 144 }) {
+  update(dt, { perf, player, players, points, ai, ads, time, roundTime, prompt, hz = 144, wheel = null, fx = null }) {
     const a = player.ammo;
-    this.q('tag').textContent = CLASS_TAG[player.weaponId];
-    this.q('weapon').textContent = player.gun.name;
-    this.q('mag').textContent = a.mag;
+    const st = this.weaponStyle, wand = st === 'wand';
+    this.q('tag').textContent = (wand ? WAND_TAGS : STYLE_TAGS[st] || CLASS_TAG)[player.weaponId];
+    this.q('weapon').textContent = (wand ? WAND_NAMES : STYLE_NAMES[st] || {})[player.weaponId] || player.gun.name;
+    const melee = !!player.gun.melee;
+    this.q('mag').textContent = melee ? (player.blocking ? 'BLOCK' : '\u221e') : a.mag;
     this.q('reserve').textContent = a.reserve;
+    this.q('reserve').parentElement.style.visibility = melee ? 'hidden' : '';
     this.q('reloadbar').style.width = a.isReloading ? `${(a.reloadProgress * 100).toFixed(0)}%` : '0%';
     this.q('nades').textContent = player.grenades;
+    this.updateNades(player, wheel, fx);
     for (const el of this.q('slots').children) {
       const id = el.dataset.slot;
       el.classList.toggle('on', id === player.weaponId);
-      el.querySelector('b').textContent = player.weapons[id].mag;
+      el.querySelector('b').textContent = player.gunFor?.(id).melee ? '\u221e' : player.weapons[id].mag;
     }
     this.q('crosshair').style.opacity = player.alive && !player.mantle ? Math.max(0, 1 - ads * 2) * (player.sprinting ? 0.35 : 1) : 0;
     const spread = player.spreadRad() * 180 / Math.PI;
@@ -117,20 +221,37 @@ export class HUD {
     pr.style.display = prompt ? '' : 'none';
 
     // scores
-    this.q('r0').textContent = points.rounds[0];
-    this.q('r1').textContent = points.rounds[1];
-    this.q('round').textContent = `ROUND ${String(points.round).padStart(2, '0')}`;
+    const ffa = this.mode === 'ffa';
+    const me = player.id;
+    if (ffa) {
+      let lead = -1;
+      for (const p of players) if (p && !p.left && (lead < 0 || points.kills[p.id] > points.kills[lead])) lead = p.id;
+      this.q('r0').textContent = points.kills[me] ?? 0;
+      this.q('r1').textContent = lead >= 0 ? points.kills[lead] : 0;
+      this.q('round').textContent = `FIRST TO ${points.target}`;
+    } else {
+      // co-op: ALPHA is always your team
+      this.q('r0').textContent = points.rounds[player.team] ?? 0;
+      this.q('r1').textContent = points.rounds[1 - player.team] ?? 0;
+      this.q('round').textContent = `ROUND ${String(points.round).padStart(2, '0')}`;
+    }
     const t = Math.max(0, roundTime);
     this.q('timer').textContent = `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
-    this.q('alive').textContent = `${players.filter((p) => p.alive).length} ACTIVE`;
+    const live = players.filter((p) => p && !p.left);
+    this.q('alive').textContent = ffa ? `${live.length} PLAYERS` : `${live.filter((p) => p.alive).length} ACTIVE`;
     this.q('kills').textContent = player.stats.eliminations;
     this.q('deaths').textContent = player.stats.deaths;
-    this.q('score').textContent = String(points.score[0]).padStart(4, '0');
+    this.q('score').textContent = ffa ? `${points.kills[me] ?? 0}/${points.target}` : String(points.score[me] ?? 0).padStart(4, '0');
 
-    const boardKey = players.map((p) => `${p.alive}${p.stats.eliminations}${points.score[p.id]}${p.shielded(time) ? 's' : ''}`).join('|');
+    const boardKey = live.map((p) => `${p.id}${p.alive}${p.joining}${p.stats.eliminations}${points.score[p.id]}${points.kills[p.id]}${p.shielded(time) ? 's' : ''}`).join('|');
     if (boardKey !== this._boardKey) {
       this._boardKey = boardKey;
-      this.q('board').innerHTML = players.map((p) => `<div class="${p.alive ? '' : 'out'}${p.id === 0 ? ' me' : ''}"><i style="background:${hex(p.color)}"></i><span>${esc(p.name)}</span><em>${p.alive ? (p.shielded(time) ? 'SHIELD' : '') : 'OUT'}</em><b>${p.stats.eliminations}</b><b>${points.score[p.id]}</b></div>`).join('');
+      const rows = ffa ? [...live].sort((a, b) => (points.kills[b.id] ?? 0) - (points.kills[a.id] ?? 0)) : live;
+      this.q('board').innerHTML = rows.map((p) => {
+        const st = p.joining ? 'NEXT' : p.alive ? (p.shielded(time) ? 'SHIELD' : '') : 'OUT';
+        const tag = p.human && p.id !== me ? ' ●' : '';
+        return `<div class="${p.alive ? '' : 'out'}${p.id === me ? ' me' : ''}"><i style="background:${hex(p.color)}"></i><span>${esc(p.name)}${tag}</span><em>${st}</em><b>${ffa ? points.kills[p.id] ?? 0 : p.stats.eliminations}</b><b>${ffa ? p.stats.deaths : points.score[p.id] ?? 0}</b></div>`;
+      }).join('');
     }
     const feedKey = points.feed.length ? `${points.feed.length}:${points.feed[points.feed.length - 1].t}` : '';
     if (feedKey !== this._feedKey) {

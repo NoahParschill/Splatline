@@ -59,7 +59,7 @@ function wall(K, axis, a0, a1, c0, c1, h, gaps = [], gapH = 3.2, o = {}) {
     K.geo('trim', colored(boxAt(...B(g0 - 0.08, g1 + 0.08, gapH, gapH + 0.16, 0.04)), TRIM));
     if (o.exit) {
       const m = (g0 + g1) / 2;
-      K.geo('sign', axis === 'x' ? boxAt([m - 0.3, gapH + 0.25, c0 - 0.06], [m + 0.3, gapH + 0.5, c1 + 0.06]) : boxAt([c0 - 0.06, gapH + 0.25, m - 0.3], [c1 + 0.06, gapH + 0.5, m + 0.3]));
+      K.geo('sign', colored(axis === 'x' ? boxAt([m - 0.3, gapH + 0.25, c0 - 0.06], [m + 0.3, gapH + 0.5, c1 + 0.06]) : boxAt([c0 - 0.06, gapH + 0.25, m - 0.3], [c1 + 0.06, gapH + 0.5, m + 0.3]), 0xffffff));
       lamp(K, axis === 'x' ? m : c0 - 0.4, gapH + 0.3, axis === 'x' ? c0 - 0.4 : m, 0x40ff80, 0.35, 2.5, null, false);
     }
   }
@@ -105,7 +105,9 @@ function vitrine(K, x, z, w, d, inner, base = 0.95, top = 1.5) {
 // ------------------------------------------------------------------ figures
 function statue(K, x, z, pose) {
   K.solid([x - 0.65, 0, z - 0.65], [x + 0.65, 1.0, z + 0.65], 'low');
-  K.round(x, z, 0.24, 2.9);
+  K.disc(x, z, 0.26, 0.55, 'can', 1.0);                                    // drapery
+  K.solid([x - 0.2, 1.55, z - 0.13], [x + 0.2, 2.72, z + 0.13], 'can');      // torso
+  K.solid([x - 0.11, 2.72, z - 0.11], [x + 0.11, 2.94, z + 0.11], 'can');    // head
   if (!K.view) return;
   K.box([x - 0.65, 0, z - 0.65], [x + 0.65, 1.0, z + 0.65], 'stone', 0xd8d2c8, { solid: false, uv: 1.5 });
   K.geo('stone', colored(boxAt([x - 0.72, 0.9, z - 0.72], [x + 0.72, 1.0, z + 0.72]), 0xe8e2d8));
@@ -124,7 +126,7 @@ function statue(K, x, z, pose) {
 
 function knight(K, x, z, rot, plume = 0xa82a2a) {
   K.solid([x - 0.5, 0, z - 0.5], [x + 0.5, 0.5, z + 0.5], 'low');
-  K.round(x, z, 0.26, 2.3);
+  K.round(x, z, 0.17, 2.3);
   if (!K.view) return;
   K.box([x - 0.5, 0, z - 0.5], [x + 0.5, 0.5, z + 0.5], 'stone', 0x7a746a, { solid: false, uv: 1.2 });
   const parts = [];
@@ -153,8 +155,9 @@ function knight(K, x, z, rot, plume = 0xa82a2a) {
 
 function horse(K, cx, cz) {   // a horse in barding on a plinth, head toward +x
   K.solid([cx - 2.6, 0, cz - 1.2], [cx + 2.6, 0.5, cz + 1.2], 'low');
-  K.solid([cx - 1.4, 0.5, cz - 0.38], [cx + 1.5, 1.25, cz + 0.38], 'medium');
-  K.solid([cx - 1.6, 1.25, cz - 0.5], [cx + 1.7, 2.05, cz + 0.5], 'medium');
+  for (const [lx, lz] of [[-1.05, -0.28], [-1.05, 0.28], [1.05, -0.28], [1.05, 0.28]]) K.round(cx + lx, cz + lz, 0.08, 1.7);
+  K.solid([cx - 1.2, 1.38, cz - 0.62], [cx + 1.2, 2.0, cz + 0.62], 'medium');   // the cloth over the body
+  K.solid([cx - 1.0, 2.0, cz - 0.3], [cx + 1.0, 2.3, cz + 0.3], 'medium');
   if (!K.view) return;
   K.box([cx - 2.6, 0, cz - 1.2], [cx + 2.6, 0.5, cz + 1.2], 'stone', 0x7a746a, { solid: false, uv: 1.5 });
   const y = 0.5, H = (g, col = 0x5a3a26, key = 'leather') => K.geo(key, colored(g.translate(cx, 0, cz), col));
@@ -170,8 +173,8 @@ function horse(K, cx, cz) {   // a horse in barding on a plinth, head toward +x
   H(new THREE.ConeGeometry(0.04, 0.3, 5).rotateZ(-1.0).translate(2.6, y + 2.25, 0), STEEL, 'steel');
   H(bone([-1.6, y + 1.5, 0], [-1.85, y + 0.75, 0], 0.09, 0.05), 0x2a1a10);             // tail
   // the caparison: a red cloth with a gold hem draped over the body
-  H(new THREE.CylinderGeometry(0.66, 0.74, 0.62, 16, 1, true).scale(2.4, 1, 1).translate(0, y + 1.18, 0), 0x8a1a1a, 'cloth');
-  H(new THREE.CylinderGeometry(0.75, 0.75, 0.08, 16, 1, true).scale(2.4, 1, 1).translate(0, y + 0.86, 0), GOLD, 'gold');
+  H(new THREE.CylinderGeometry(0.66, 0.74, 0.62, 16, 1, true).scale(1.9, 1, 1).translate(0, y + 1.18, 0), 0x8a1a1a, 'cloth');
+  H(new THREE.CylinderGeometry(0.75, 0.75, 0.08, 16, 1, true).scale(1.9, 1, 1).translate(0, y + 0.86, 0), GOLD, 'gold');
   H(new THREE.CapsuleGeometry(0.2, 0.3, 4, 8).rotateZ(Math.PI / 2).translate(0, y + 1.98, 0), 0x3a2216);   // saddle
 }
 
@@ -192,14 +195,14 @@ function atriumHalf(K) {
     }
     // benches
     const [b0, b1] = sx > 0 ? [1.8, 3.6] : [-3.6, -1.8];
-    K.solid([b0, 0, 4.4], [b1, 0.55, 4.9], 'low');
+    K.solid([b0, 0.4, 4.4], [b1, 0.55, 4.9], 'low');
     if (K.view) {
       K.geo('panel', colored(worldUV(boxAt([b0, 0.4, 4.4], [b1, 0.55, 4.9]), 1), 0xffffff));
       for (const x of [b0 + 0.15, b1 - 0.15]) K.geo('trim', colored(boxAt([x - 0.06, 0, 4.45], [x + 0.06, 0.4, 4.85]), 0x2a2a2a));
     }
   }
-  ceiling(K, -9.6, 0, 9.6, 7.6, ATRIUM_H);
-  floor(K, 'marble', -9.6, 0, 9.6, 7.0, 2.4);
+  K.solid([-9.6, ATRIUM_H, 0], [9.6, ATRIUM_H + 0.4, 7.6], 'roof');   // the glass roof (see skylight)
+  floor(K, 'marble', -9.6, 0, 9.6, 7.0, 1.6);
   lamp(K, 0, 8.6, 6.0, 0xffe0b0, 3.0, 14, [0, -0.6, -0.8]);
 }
 
@@ -219,7 +222,7 @@ function antiquities(K) {   // the hall behind the spawn
     painting(K, sx * 4.6, 1.6, 16.2, 1.7, 1.1, 0, -1);
     painting(K, sx * 4.6, 1.6, 16.6, 1.7, 1.1, 0, 1);
     // urns on short plinths by the arches
-    const ux = sx * 8.1, uz = 8.6;
+    const ux = sx * 8.5, uz = 8.6;
     K.solid([ux - 0.4, 0, uz - 0.4], [ux + 0.4, 0.6, uz + 0.4], 'low');
     K.disc(ux, uz, 0.3, 0.95, 'can', 0.6);
     if (K.view) {
@@ -241,7 +244,8 @@ function antiquities(K) {   // the hall behind the spawn
   painting(K, 5.4, 2.4, 22, 2.2, 1.5, 0, -1, 4);
   painting(K, 0, 2.5, 22, 1.2, 1.5, 0, -1, K.team === 0 ? 3 : 7);
   if (K.team === 0 && K.view) K.portrait = { x: 0, y: 2.5, z: 22 - 0.08, w: 1.2, h: 1.5 };
-  lamp(K, 0, 4.6, 19.5, 0xffd8a0, 1.0, 8);
+  lamp(K, 0, 4.6, 19.5, 0xffd8a0, 1.6, 9);
+  for (const x of [-5.5, 5.5]) lamp(K, x, 4.6, 14.5, 0xffd8a0, 1.2, 8);
   // the guard's desk by the east arch
   K.solid([6.8, 0, 19.4], [8.6, 0.85, 20.4]);
   if (K.view) {
@@ -255,7 +259,7 @@ function antiquities(K) {   // the hall behind the spawn
 function gemVault(K) {   // the north-east room
   floor(K, 'carpet', 9.0, 7.0, 24, 22, 2);
   ceiling(K, 9.6, 0, 24, 22, WING_H);
-  wall(K, 'x', 9.6, 24, 7.0, 7.6, WING_H, [[14, 19]], 3.0, { exit: true, col: 0x3a3f5a, panel: 0x7a7a8a });
+  wall(K, 'x', 9.6, 24, 7.0, 7.6, WING_H, [[14, 19]], 3.0, { exit: true });
   const cols = [0xb050ff, 0x40e0ff, 0x60ff90, 0xff50b0];
   const crystal = (x, y, z, col, n = 5, s = 1) => {
     if (!K.view) return;
@@ -278,7 +282,8 @@ function gemVault(K) {   // the north-east room
     for (let i = 0; i < 10; i++) { const a = i * 0.63; crystal(gx + Math.cos(a) * 0.7, 0.9 + Math.sin(i) * 0.25, gz + Math.sin(a) * 0.7, 0xb050ff, 3, 1.6); }
     crystal(gx, 1.35, gz, 0xc070ff, 6, 2.0);
   }
-  lamp(K, gx, 2.4, gz, 0xb070ff, 2.2, 6.5, null, false);
+  lamp(K, gx, 2.4, gz, 0xb070ff, 2.6, 7.5, null, false);
+  for (const [x, z] of [[13, 11], [13, 19], [21, 15]]) lamp(K, x, 4.6, z, 0x9ab0ff, 1.0, 8);
   K.lasers.push([gx - 3, 0.45, gz - 2.6, gx + 3, 0.45, gz - 2.6], [gx - 3, 0.9, gz + 2.6, gx + 3, 0.9, gz + 2.6]);
   // display cases with glowing crystals
   [[12.6, 10.6], [12.6, 19.4], [21.6, 10.6], [21.0, 19.4]].forEach(([x, z], i) => {
@@ -307,19 +312,23 @@ function gemVault(K) {   // the north-east room
 function armoury(K) {   // the north-west room
   floor(K, 'flag', -24, 7.0, -9.0, 22, 2.5);
   ceiling(K, -24, 0, -9.6, 22, WING_H);
-  wall(K, 'x', -24, -9.6, 7.0, 7.6, WING_H, [[-19, -14]], 3.0, { exit: true, col: 0xb8a890 });
-  for (const z of [10.2, 13.6, 17.0, 20.4]) {
-    knight(K, -23.0, z, -Math.PI / 2, [0xa82a2a, 0x2a4aa8, 0xd8c040, 0x2a8a4a][Math.round(z) % 4]);
+  wall(K, 'x', -24, -9.6, 7.0, 7.6, WING_H, [[-19, -14]], 3.0, { exit: true });
+  [10.2, 13.6, 17.0, 20.4].forEach((z, i) => {
+    knight(K, -23.0, z, -Math.PI / 2, [0xa82a2a, 0x2a4aa8, 0xd8c040, 0x2a8a4a][i]);
     lamp(K, -21.6, 4.6, z, 0xffe0b8, 1.2, 4, [-0.6, -1, 0]);
-  }
+  });
   horse(K, -16.6, 14.8);
+  for (const [x, z] of [[-13, 11], [-13, 19], [-20, 18]]) lamp(K, x, 4.6, z, 0xffd0a0, 1.1, 8);
   lamp(K, -16.6, 4.7, 14.8, 0xfff0d8, 2.0, 6, [0, -1, 0]);
   // weapon racks on the north wall
   for (const [x0, x1] of [[-22.6, -19.4], [-13.6, -10.6]]) {
-    K.solid([x0, 0, 21.5], [x1, 2.2, 22], 'tall');
+    K.solid([x0, 0, 21.5], [x1, 0.3, 22], 'low');
+    K.solid([x0, 0.3, 21.72], [x1, 1.9, 22], 'tall');
+    K.solid([x0, 1.9, 21.5], [x1, 2.2, 22], 'roof');
     if (!K.view) continue;
     K.box([x0, 0, 21.5], [x1, 0.3, 22], 'panel', 0xffffff, { solid: false, uv: 1 });
     K.box([x0, 1.9, 21.5], [x1, 2.2, 22], 'panel', 0xffffff, { solid: false, uv: 1 });
+    K.geo('trim', colored(boxAt([x0, 0.3, 21.72], [x1, 1.9, 21.76]), 0x3a2a1c));
     for (let x = x0 + 0.3; x < x1 - 0.1; x += 0.45) {
       K.geo('trim', colored(bone([x, 0.3, 21.75], [x, 1.9, 21.75], 0.02), 0x5a3a22));
       K.geo('steel', colored(new THREE.ConeGeometry(0.045, 0.32, 4).translate(x, 2.05, 21.75), STEEL));
@@ -371,23 +380,23 @@ function gallery(K) {   // both long galleries, north half
     painting(K, sx * 21.5, 2.2, 7.0, 1.6, 1.2, 0, -1);
     // a bench in front of the outer paintings
     const [b0, b1] = R(20.6, 21.1);
-    K.solid([b0, 0, 2.0], [b1, 0.55, 4.6], 'low');
+    K.solid([b0, 0.4, 2.0], [b1, 0.55, 4.6], 'low');
     if (K.view) {
       K.geo('panel', colored(worldUV(boxAt([b0, 0.4, 2.0], [b1, 0.55, 4.6]), 1), 0xffffff));
       for (const z of [2.15, 4.45]) K.geo('trim', colored(boxAt([b0 + 0.04, 0, z - 0.06], [b1 - 0.04, 0.4, z + 0.06]), 0x2a2a2a));
     }
-    lamp(K, sx * 13, 4.6, 3.5, 0xffd8a0, 0.8, 7);
-    lamp(K, sx * 20, 4.6, 3.5, 0xffd8a0, 0.8, 7);
+    lamp(K, sx * 13, 4.6, 3.5, 0xffd8a0, 1.3, 8);
+    lamp(K, sx * 20, 4.6, 3.5, 0xffd8a0, 1.3, 8);
   }
   // the WET PAINT easel (BRAVO's side only)
   if (K.team === 1) {
     const x = 12.6, z = 5.6;
-    K.solid([x - 0.45, 0, z - 0.3], [x + 0.45, 1.75, z + 0.3], 'net');
+    K.solid([x - 0.42, 0.75, z - 0.12], [x + 0.42, 1.6, z - 0.08], 'net');
     if (K.view) {
       for (const dx of [-0.35, 0.35]) K.geo('trim', colored(bone([x + dx, 0, z - 0.2], [x + dx * 0.3, 1.8, z], 0.025), 0x8a6a4a));
       K.geo('trim', colored(bone([x, 0, z + 0.35], [x, 1.7, z + 0.02], 0.025), 0x8a6a4a));
       K.geo('paper', colored(boxAt([x - 0.42, 0.75, z - 0.12], [x + 0.42, 1.6, z - 0.08]), 0xfaf8f2));
-      K.geo('sign', colored(boxAt([x - 0.2, 0.55, z - 0.16], [x + 0.2, 0.72, z - 0.12]), 0xffffff));
+      K.geo('wetsign', colored(boxAt([x - 0.22, 0.55, z - 0.16], [x + 0.22, 0.72, z - 0.12]), 0xffffff));
       K.geo('paint', colored(at(new THREE.CylinderGeometry(0.13, 0.12, 0.22, 12), x + 0.6, 0.11, z), 0x3a8ad8));
     }
   }
@@ -426,7 +435,7 @@ function layout(K) {
 
 function sculpture(K, x, z) {   // an abstract bronze on a round plinth in each gallery
   K.disc(x, z, 0.6, 0.9, 'can');
-  K.disc(x, z, 0.32, 1.3, 'can', 0.9);
+  K.disc(x, z, 0.24, 1.3, 'can', 0.9);
   if (!K.view) return;
   K.geo('stone', colored(at(new THREE.CylinderGeometry(0.62, 0.66, 0.9, 24), x, 0.45, z), 0x2a2a2e));
   K.geo('bronze', colored(new THREE.TorusKnotGeometry(0.34, 0.09, 80, 10, 2, 3).scale(1, 1.6, 1).translate(x, 1.55, z), 0xb08040));
@@ -437,7 +446,9 @@ function sculpture(K, x, z) {   // an abstract bronze on a round plinth in each 
 // mesh in the view (it moves); here only the body, legs and the plinth.
 function dinosaur(K) {
   K.solid([-6.2, 0, -2.0], [6.2, 0.7, 2.0], 'low');
-  for (const z of [-0.62, 0.62]) K.round(0.3, z, 0.15, 3.0);
+  for (const z of [-0.62, 0.62]) {                                           // the legs, boxes along the bones
+    for (const [x0, x1, y0, y1] of [[0.02, 0.42, 0.7, 1.3], [0.3, 0.88, 1.3, 2.2], [0.22, 0.72, 2.2, 2.75], [-0.02, 0.45, 2.75, 3.15]]) K.solid([x0, y0, z - 0.11], [x1, y1, z + 0.11], 'can');
+  }
   K.round(-2.6, 0, 0.07, 2.6);
   K.round(2.3, 0, 0.07, 3.2);
   if (!K.view) return;
@@ -520,6 +531,7 @@ function museumMaterials() {
     glow: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
     fire: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
     sign: new THREE.MeshBasicMaterial({ map: T.sign, toneMapped: false }),
+    wetsign: new THREE.MeshBasicMaterial({ map: T.wet }),
     glass: new THREE.MeshStandardMaterial({ color: 0xc8e0f0, transparent: true, opacity: 0.16, roughness: 0.05, metalness: 0.3, depthWrite: false }),
     skyglass: new THREE.MeshBasicMaterial({ color: 0x8aa0d0, transparent: true, opacity: 0.12, depthWrite: false }),
     frame: std({ vertexColors: true, roughness: 0.5, metalness: 0.6 }),
@@ -544,7 +556,7 @@ export function buildMuseumView(arena) {
   const ao = boxAO(scratch.boxes);
   buildBuckets(group, K.b, M, { lamps: K.lamps, boxes: scratch.boxes, ao }, {
     cast: { marble: false, parquet: false, carpet: false, flag: false, glass: false, crystal: false, glow: false, sign: false, skyglass: false, art: false },
-    unlit: ['crystal', 'glow', 'fire', 'sign', 'skyglass', 'glass'], order: { glass: 2, skyglass: 2 },
+    unlit: ['crystal', 'glow', 'fire', 'sign', 'wetsign', 'skyglass', 'glass'], order: { glass: 2, skyglass: 2 },
   });
   const sky = skyDome(M.sky);
   group.add(sky);
@@ -562,7 +574,7 @@ export function buildMuseumView(arena) {
   const jaw = new THREE.BoxGeometry(1.35, 0.14, 0.42).translate(1.62, 0.28, 0);
   hg.push(jaw.rotateZ(0.06));
   for (let i = 0; i < 9; i++) for (const s of [-1, 1]) hg.push(new THREE.ConeGeometry(0.03, 0.12, 4).rotateX(Math.PI).translate(1.05 + i * 0.13, 0.42, s * (0.19 - i * 0.008)));
-  const headMesh = new THREE.Mesh(mergeAll(hg), bakedMaterialOnce(M.bone));
+  const headMesh = new THREE.Mesh(mergeAll(hg), M.bone);
   headMesh.castShadow = true;
   head.add(headMesh);
   const holes = new THREE.MeshBasicMaterial({ color: 0x1a1612 });
@@ -621,8 +633,8 @@ export function buildMuseumView(arena) {
     lasers.forEach((m, i) => { m.position.z = Math.sin(t * 0.6 + i) * 1.2 * (i % 2 ? 1 : -1); });
   };
   const env = {
-    background: 0x05070f, fog: { color: 0x0a0e1a, near: 40, far: 140 }, exposure: 1.25,
-    hemi: { sky: 0x7a8ab0, ground: 0x3a3228, intensity: 0.6 },
+    background: 0x05070f, fog: { color: 0x0a0e1a, near: 40, far: 140 }, exposure: 1.5,
+    hemi: { sky: 0x8a9ac0, ground: 0x4a4034, intensity: 1.0 },
     sun: { color: 0xa8c0ff, intensity: 1.3, dir: MOON_DIR, dist: 50, box: [-27, 27, 25, -25], near: 10, far: 110, bias: -0.0005, normalBias: 0.04, needsShadow: true },
     fill: { color: 0xffd8a0, intensity: 0.25, pos: [0, 6, 0] },
     lamps: [{ pos: new THREE.Vector3(0, 7.5, 0), color: 0xffe8c8, intensity: 16, dist: 16 }],
@@ -632,7 +644,6 @@ export function buildMuseumView(arena) {
   return group;
 }
 
-function bakedMaterialOnce(m) { return m; }
 function mergeAll(geos) {
   const parts = geos.map((g) => (g.index ? g.toNonIndexed() : g));
   for (const g of parts) { for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k); if (!g.attributes.normal) g.computeVertexNormals(); }
@@ -671,7 +682,7 @@ function textures() {
   const blob = (g, x, y, r, col) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, col); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); };
   T.marble = canvasTexture(512, 512, (g, w, h) => {
     const rnd = lcg(3);
-    for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) { g.fillStyle = (i + j) % 2 ? '#2a2a2e' : '#ece8e0'; g.fillRect(i * w / 2, j * h / 2, w / 2, h / 2); }
+    for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) { g.fillStyle = (i + j) % 2 ? '#4a4a50' : '#e8e4dc'; g.fillRect(i * w / 2, j * h / 2, w / 2, h / 2); }
     g.lineWidth = 1.5;
     for (let i = 0; i < 40; i++) {
       g.strokeStyle = `rgba(${rnd() < 0.5 ? '150,150,160' : '90,90,100'},0.35)`;
@@ -736,6 +747,10 @@ function textures() {
   T.sign = canvasTexture(128, 64, (g, w, h) => {
     g.fillStyle = '#0a7a3a'; g.fillRect(0, 0, w, h);
     g.fillStyle = '#e8fff0'; g.font = 'bold 34px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('EXIT', w / 2, h / 2 + 2);
+  }, { repeat: false });
+  T.wet = canvasTexture(128, 48, (g, w, h) => {
+    g.fillStyle = '#f8e040'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#1a1a1a'; g.font = 'bold 22px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('WET PAINT', w / 2, h / 2 + 1);
   }, { repeat: false });
   T.art = canvasTexture(1024, 512, (g, w, h) => {
     const C = 256, rnd = lcg(21);

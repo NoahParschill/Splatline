@@ -37,6 +37,23 @@ test.describe('desktop controls (keyboard + mouse)', () => {
     expect((await state(page)).player.pos[1]).toBeGreaterThan(0.05);
   });
 
+  test('a single absurd mouse jump does not spin the view', async ({ page }) => {
+    const s0 = await state(page);
+    // 20 small moves to the left, one jump of 1400 px to the right, 20 small moves to the left
+    await page.evaluate(async () => {
+      const move = (x) => window.dispatchEvent(new MouseEvent('mousemove', { movementX: x, movementY: 0 }));
+      const frame = () => new Promise((r) => requestAnimationFrame(r));
+      for (let k = 0; k < 20; k++) { move(-10); await frame(); }
+      move(1400); await frame();
+      for (let k = 0; k < 20; k++) { move(-10); await frame(); }
+    });
+    await wait(150);
+    const s1 = await state(page);
+    const turned = s1.player.yaw - s0.player.yaw, sens = s1.settings.mouse ?? 0.0022;
+    expect(s1.lookSpikes).toBe(1);
+    expect(Math.abs(turned - 400 * sens)).toBeLessThan(0.1 * 400 * sens);      // only the small moves, to the left
+  });
+
   test('fire, magazine count, reload and weapon switching', async ({ page }) => {
     await page.keyboard.press('Digit3');
     await wait(600);

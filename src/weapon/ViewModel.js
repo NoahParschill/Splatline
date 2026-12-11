@@ -1,11 +1,14 @@
-// First-person weapon: hip / aim-down-sights placement, bob, sway, recoil, reload and switch motion.
+// First-person weapon: hip / aim-down-sights placement, bob, sway, recoil, reload and switch motion,
+// plus POV motion for every movement state: sprint lowering, slide roll, jump/land inertia, mantle.
 // At full ADS the gun is placed so its optical axis coincides with the camera axis, which makes the
 // reticle sit exactly on the screen centre = projectile launch direction.
 import * as THREE from 'three';
 import { buildGunModel } from './GunModels.js';
+import { buildWandModel } from './WandModels.js';
+import { buildBlasterModel, buildPulseModel } from './SciFiModels.js';
 import { acogReticleTexture, holoReticleTexture, ScopeRenderer } from './Sights.js';
-import { GUNS, GUN_ORDER } from './Guns.js';
-import { lerp } from '../core/math.js';
+import { GUN_ORDER } from './Guns.js';
+import { lerp, clamp } from '../core/math.js';
 
 const HIP = new THREE.Vector3(0.2, -0.21, -0.44);
 
@@ -19,8 +22,19 @@ export class ViewModel {
     this.scope = new ScopeRenderer(512);
     const acogTex = acogReticleTexture();
     const holoTex = holoReticleTexture();
-    for (const id of GUN_ORDER) {
-      const g = buildGunModel(id, mats, { detail: false });
+    // First-person markers get their own, slightly lifted materials: with the low dusk sun behind
+    // the player the shared gun materials read as a black silhouette right in front of the camera.
+    const lift = (m, color, emissive) => { const c = m.clone(); c.color.set(color); c.emissive.set(emissive); return c; };
+    const vmMats = {
+      ...mats,
+      gunMetal: lift(mats.gunMetal, 0x4a515c, 0x0c1016),
+      gunPolymer: lift(mats.gunPolymer, 0x2b3038, 0x0a0d12),
+      hopper: lift(mats.hopper, 0x2e4560, 0x0a121c),
+    };
+    // markers, wands (wizard map), blasters + blade (hangar), pulse pistol (starship): see setStyle
+    this.sets = { gun: {}, wand: {}, blaster: {}, pulse: {} };
+    for (const [style, build] of [['gun', buildGunModel], ['wand', buildWandModel], ['blaster', buildBlasterModel], ['pulse', buildPulseModel]]) for (const id of GUN_ORDER) {
+      const g = build(id, vmMats, { detail: false });
       g.visible = false;
       g.traverse((o) => { o.layers.set(1); o.castShadow = false; });
       const s = g.userData.sight;
@@ -33,8 +47,11 @@ export class ViewModel {
         s.reticle.material.needsUpdate = true;
       }
       this.root.add(g);
-      this.guns[id] = g;
+      this.sets[style][id] = g;
     }
+    this.guns = this.sets.gun;
+    this.style = 'gun';
+    this.flare = 0;
     this.current = null;
     this.bobT = 0;
     this.sway = new THREE.Vector2();
@@ -42,20 +59,36 @@ export class ViewModel {
     this.lastShot = -1;
     this.switchAnim = 0;
     this.adsPos = new THREE.Vector3();
+    this.sprintK = 0;
+    this.slideK = 0;
+    this.mantleK = 0;
+    this.vy = 0;
+    this.land = 0;
+    this.lastLand = -10;
   }
 
   get sight() { return this.current ? this.guns[this.current].userData.sight : null; }
+
+  // 'gun' (paint markers) or 'wand' (the wizard map)
+  setStyle(style) {
+    if (!this.sets[style] || style === this.style) return;
+    if (this.current) this.guns[this.current].visible = false;
+    this.style = style;
+    this.guns = this.sets[style];
+    this.current = null;
+  }
 
   update(actor, dt, look, time) {
     if (actor.weaponId !== this.current) {
       if (this.current) this.guns[this.current].visible = false;
       this.current = actor.weaponId;
       this.guns[this.current].visible = true;
-      this.switchAnim = 1;
+      this.switchAnim = this.style === 'pulse' ? 0.12 : 1;   // one pistol: a mode click, no weapon swap
     }
     const g = this.guns[this.current];
     const s = g.userData.sight;
     this.root.visible = actor.alive;
+    if (s.type === 'blade') { this.updateBlade(actor, dt, look, time, g); return; }
 
     // ADS target: optical axis on camera axis, eye at the sight's eye relief
     this.adsPos.set(0, -s.axisY, -s.eyeZ);
@@ -75,7 +108,15 @@ export class ViewModel {
     // recoil kick
     if (actor.lastShotTime !== this.lastShot && actor.lastShotTime > time - 0.1) {
       this.lastShot = actor.lastShotTime;
-      this.kick = Math.min(1, this.kick + (GUNS[this.current].recoil > 0.04 ? 1 : 0.5));
+      this.kick = Math.min(1, this.kick + (actor.gun.recoil > 0.04 ? 1 : 0.5));
+      this.flare = 1;
+    }
+    this.flare = Math.max(0, this.flare - dt * 7);
+    const tip = g.userData.tip;
+    if (tip) {   // the wand tip flares with every spell and glows softly in between; muzzles only flash
+      tip.scale.setScalar(1 + this.flare * 2.6);
+      tip.material.opacity = this.style === 'wand' ? 0.55 + 0.45 * this.flare : 0.95 * this.flare;
+      tip.material.color.set(actor.color).lerp(new THREE.Color(0xffffff), 0.55 - 0.3 * this.flare);
     }
     this.kick = Math.max(0, this.kick - dt * 9);
     pos.z += this.kick * 0.035;
@@ -85,12 +126,54 @@ export class ViewModel {
     this.switchAnim = Math.max(0, this.switchAnim - dt * 2.4);
     pos.y -= rl * 0.09 + this.switchAnim * 0.25;
 
+    // movement states
+    const k = (rate) => 1 - Math.exp(-dt * rate);
+    this.sprintK += ((actor.sprinting ? 1 : 0) - this.sprintK) * k(9);
+    this.slideK += (actor.slideBlend - this.slideK) * k(12);
+    this.mantleK += ((actor.mantle ? 1 : 0) - this.mantleK) * k(14);
+    this.vy += (clamp(actor.vel.y, -9, 9) - this.vy) * k(12);
+    if (actor.lastLandTime !== this.lastLand) { this.lastLand = actor.lastLandTime; this.land = Math.max(this.land, actor.landImpact); }
+    this.land = Math.max(0, this.land - dt * 3.2);
+    const landDip = Math.sin(Math.min(1, this.land) * Math.PI) * this.land;
+    pos.x -= 0.07 * this.sprintK;
+    pos.y -= 0.05 * this.sprintK + 0.006 * this.vy * (1 - ads) + 0.05 * landDip + 0.28 * this.mantleK;
+    pos.z += 0.03 * this.sprintK;
+    // sprint bob is stronger and rolls the gun
+    const sb = Math.sin(this.bobT * 0.5) * this.sprintK;
+
     g.position.copy(pos);
     g.rotation.set(
-      this.kick * 0.06 + this.sway.y * swayK - rl * 0.5,
-      this.sway.x * swayK,
-      rl * 0.6 + this.sway.x * 0.5 * swayK,
+      this.kick * 0.06 + this.sway.y * swayK - rl * 0.5 - 0.22 * this.sprintK - 0.7 * this.mantleK + 0.02 * this.vy * (1 - ads),
+      this.sway.x * swayK + 0.55 * this.sprintK,
+      rl * 0.6 + this.sway.x * 0.5 * swayK + 0.28 * this.sprintK + 0.06 * sb + 0.3 * this.slideK,
     );
+  }
+
+  // Energy blade: held to the right with the tip up; a swing slashes across the view; the block
+  // stance (right mouse button) holds it diagonally in front.
+  updateBlade(actor, dt, look, time, g) {
+    const k = (rate) => 1 - Math.exp(-dt * rate);
+    const sw = actor.lastShotTime > 0 ? (time - actor.lastShotTime) / 0.3 : 9;
+    const swing = sw >= 0 && sw < 1 ? Math.sin(sw * Math.PI) : 0, sp = clamp(sw, 0, 1);
+    const block = easeInOut(actor.ads);
+    this.switchAnim = Math.max(0, this.switchAnim - dt * 2.4);
+    const speed = Math.hypot(actor.vel.x, actor.vel.z);
+    this.bobT += dt * speed * 1.9;
+    const bob = Math.min(speed / 5, 1);
+    this.sway.x = lerp(this.sway.x, -look.x * 0.6, k(10));
+    this.sway.y = lerp(this.sway.y, look.y * 0.6, k(10));
+    const pos = new THREE.Vector3(0.24 - 0.36 * swing * sp - 0.2 * block, -0.3 + 0.1 * block - this.switchAnim * 0.3 + Math.abs(Math.cos(this.bobT)) * 0.01 * bob, -0.42 - 0.08 * swing);
+    g.position.copy(pos);
+    g.rotation.set(
+      0.95 - 0.9 * swing * (sp * 1.4) + this.sway.y - 0.4 * block,
+      0.25 + this.sway.x + 0.6 * swing - 0.1 * block,
+      -0.25 + 1.1 * swing * sp + 1.15 * block,
+    );
+    const blade = g.userData.blade;
+    if (blade) {
+      blade.material.color.set(actor.color).lerp(new THREE.Color(0xffffff), 0.15);
+      blade.material.opacity = 0.5 + 0.08 * Math.sin(time * 40) + 0.3 * swing;
+    }
   }
 
   // Angular diameter of the scope lens on screen (for the scope camera FOV).

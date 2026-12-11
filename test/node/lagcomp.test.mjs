@@ -43,9 +43,12 @@ function duel({ lagComp, latency = 60, jitter = 40, seconds = 10, seed = 11 }) {
   if (!lagComp) { sim.lagHist = null; sim.ballistics.volumesAt = null; }
   for (const c of sim.ai) { c.frozen = true; c.self.bench(sim.time); c.self.respawnAt = 0; }
   const a = sim.players[simA.meId], b = sim.players[simB.meId];
-  a.pos.set(27.5, 0, 10); a.prevPos.copy(a.pos); a.yaw = 0;
-  b.pos.set(27.5, 0, -5); b.prevPos.copy(b.pos); b.yaw = Math.PI;
-  b.shieldUntil = 1e9;                 // B is never eliminated: every ball that reaches B is blocked
+  // B enters an FFA match after the join delay; then both are put into the clear lane
+  const place = () => {
+    a.pos.set(27.5, 0, 10); a.prevPos.copy(a.pos); a.vel.set(0, 0, 0);
+    b.pos.set(27.5, 0, -5); b.prevPos.copy(b.pos); b.vel.set(0, 0, 0);
+    b.shieldUntil = 1e9;               // B is never eliminated: every ball that reaches B is blocked
+  };
   let blocked = 0;
   sim.events.on('shieldBlock', (e) => { if (e.target === b && e.shooter === a) blocked++; });
 
@@ -55,16 +58,18 @@ function duel({ lagComp, latency = 60, jitter = 40, seconds = 10, seed = 11 }) {
   let shotsAtStart = 0;
   for (let i = 0; i < N; i++) {
     now += TICK_DT;
-    const measuring = i >= 90;         // first 1.5 s: everybody settles into position
-    if (i === 90) shotsAtStart = a.stats.shots;
+    if (i === 120) place();            // 2 s: B has entered, both go to the lane
+    const measuring = i >= 180;        // 1 s later: predictions have settled
+    if (i === 180) { shotsAtStart = a.stats.shots; blocked = 0; }
     // B strafes left/right inside the clear lane x = 25.5 .. 29.5
+    // (facing +z, the strafe axis points to -x: moveX = +1 walks towards smaller x)
     const mb = simB.me;
-    if (mb.pos.x > 29 && mb.vel.x > 0.5) strafe = -strafe;
-    if (mb.pos.x < 26 && mb.vel.x < -0.5) strafe = -strafe;
+    if (mb.pos.x > 28.8) strafe = -1;
+    if (mb.pos.x < 26.2) strafe = 1;
     simB.humanCmd.yaw = Math.PI; simB.humanCmd.pitch = 0;
-    simB.humanCmd.moveX = strafe; simB.humanCmd.moveY = 0;
+    simB.humanCmd.moveX = -strafe; simB.humanCmd.moveY = 0;
     // A aims at the B it is shown, leading by the shown velocity, compensating the drop
-    const ma = simA.me, seen = simA.players[simB.meId];
+    const ma = simA.me, seen = simA.players[simB.meId] || simB.me;
     const eye = ma.eye();
     const target = new THREE.Vector3(seen.pos.x, seen.pos.y + 1.1, seen.pos.z);
     const tFlight = eye.distanceTo(target) / gun.muzzleVel;
@@ -91,12 +96,13 @@ test('lag compensation: balls hit the strafing player the shooter was aiming at'
   const on = duel({ lagComp: true });
   const off = duel({ lagComp: false });
   assert.ok(on.shots > 40 && off.shots > 40, `enough shots: ${on.shots} / ${off.shots}`);
-  assert.ok(on.ratio > 0.7, `with lag compensation ${(on.ratio * 100).toFixed(0)} % of ${on.shots} shots hit`);
-  assert.ok(on.ratio > off.ratio + 0.25,
+  // a standing target takes ~73 % of these auto-marker shots (spread); B reverses every ~0.6 s
+  assert.ok(on.ratio > 0.45, `with lag compensation ${(on.ratio * 100).toFixed(0)} % of ${on.shots} shots hit`);
+  assert.ok(on.ratio > off.ratio + 0.3,
     `with ${(on.ratio * 100).toFixed(0)} % vs without ${(off.ratio * 100).toFixed(0)} %`);
 });
 
-test('lag compensation never reaches further back than 0.3 s', () => {
+test('lag compensation never reaches further back than 0.5 s', () => {
   // a client claiming it shows a 5 s old state gets at most the cap
   const rooms = new Rooms({ random: () => 0.5 });
   const conn = { send() {} };
@@ -104,6 +110,6 @@ test('lag compensation never reaches further back than 0.3 s', () => {
   const sim = [...rooms.rooms.values()][0].sim;
   for (let i = 0; i < 120; i++) rooms.step(TICK_DT);
   const lag = sim.rewindFor(new Map([[1, sim.time - 5]]));
-  assert.ok(lag.get(1) <= 18, `rewind ${lag.get(1)} ticks`);
+  assert.ok(lag.get(1) <= 30, `rewind ${lag.get(1)} ticks`);
   assert.equal(sim.rewindFor(new Map([[1, sim.time + 1]])).get(1), undefined, 'newer than the server: no rewind');
 });

@@ -29,19 +29,34 @@ export function yawTo(from, to) {
 
 // Segment p0->p1 vs AABB (slab test). Returns entry fraction t in [0,1] or -1.
 export function segmentAABB(p0, p1, min, max) {
-  let tmin = 0, tmax = 1;
-  for (const k of ['x', 'y', 'z']) {
-    const d = p1[k] - p0[k];
-    if (Math.abs(d) < 1e-9) {
-      if (p0[k] < min[k] || p0[k] > max[k]) return -1;
-    } else {
-      let t1 = (min[k] - p0[k]) / d;
-      let t2 = (max[k] - p0[k]) / d;
-      if (t1 > t2) { const s = t1; t1 = t2; t2 = s; }
-      if (t1 > tmin) tmin = t1;
-      if (t2 < tmax) tmax = t2;
-      if (tmin > tmax) return -1;
-    }
+  // slab test, unrolled over x, y, z (hot path: every shot and every line of sight)
+  let tmin = 0, tmax = 1, d, t1, t2, s;
+  d = p1.x - p0.x;
+  if (Math.abs(d) < 1e-9) { if (p0.x < min.x || p0.x > max.x) return -1; }
+  else {
+    t1 = (min.x - p0.x) / d; t2 = (max.x - p0.x) / d;
+    if (t1 > t2) { s = t1; t1 = t2; t2 = s; }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return -1;
+  }
+  d = p1.y - p0.y;
+  if (Math.abs(d) < 1e-9) { if (p0.y < min.y || p0.y > max.y) return -1; }
+  else {
+    t1 = (min.y - p0.y) / d; t2 = (max.y - p0.y) / d;
+    if (t1 > t2) { s = t1; t1 = t2; t2 = s; }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return -1;
+  }
+  d = p1.z - p0.z;
+  if (Math.abs(d) < 1e-9) { if (p0.z < min.z || p0.z > max.z) return -1; }
+  else {
+    t1 = (min.z - p0.z) / d; t2 = (max.z - p0.z) / d;
+    if (t1 > t2) { s = t1; t1 = t2; t2 = s; }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return -1;
   }
   return tmin;
 }

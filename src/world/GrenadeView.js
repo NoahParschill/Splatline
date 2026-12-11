@@ -6,6 +6,7 @@ import { NADE, cloudState } from '../weapon/Grenades.js';
 
 const MAX = 12;
 const PUFFS = 30;
+const ZAXIS = new THREE.Vector3(0, 0, 1);
 
 function puffTexture() {
   if (typeof document === 'undefined') return null;
@@ -88,7 +89,7 @@ export class GrenadeView {
     m.position.copy(pos);
     m.scale.setScalar(0.3);
     this.scene.add(m);
-    this.flashes.push({ mesh: m, t: 0, life: big ? 0.5 : 0.35, size: big ? 7 : type === 'smoke' ? 1.6 : 4.2 });
+    this.flashes.push({ mesh: m, t: 0, life: big ? 0.5 : 0.35, size: big ? 7 : type === 'smoke' ? 1.6 : 4.2, peak: mat.opacity });
     if (type === 'freeze') {
       const r = new THREE.Mesh(this.frostGeo, new THREE.MeshBasicMaterial({ map: this.frostTex, color: 0xffffff, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
       r.position.set(pos.x, 0.02, pos.z);
@@ -139,7 +140,7 @@ export class GrenadeView {
       v.puffs.forEach((p, i) => {
         const wob = Math.sin(time * 0.4 + p.ph) * 0.12 * r;
         this._p.set(c.pos.x + p.x * r * 0.85 + wob, c.pos.y + p.y * r * 0.62, c.pos.z + p.z * r * 0.85 + Math.cos(time * 0.33 + p.ph) * 0.1 * r);
-        this._q.setFromAxisAngle(this._e.set(0, 0, 1) && new THREE.Vector3(0, 0, 1), p.ph + time * p.spin);
+        this._q.setFromAxisAngle(ZAXIS, p.ph + time * p.spin);
         this._q.premultiply(q);
         this._s.setScalar(p.size * r * 0.95);
         v.mesh.setMatrixAt(i, this._m.compose(this._p, this._q, this._s));
@@ -175,7 +176,7 @@ export class GrenadeView {
       f.t += dt;
       const k = f.t / f.life;
       f.mesh.scale.setScalar(0.3 + f.size * Math.sqrt(Math.min(1, k)));
-      f.mesh.material.opacity = Math.max(0, f.mesh.material.opacity > 0.75 ? 1 - k : 0.7 * (1 - k));
+      f.mesh.material.opacity = Math.max(0, f.peak * (1 - k));
       if (k >= 1) { this.scene.remove(f.mesh); f.mesh.material.dispose(); }
     }
     this.flashes = this.flashes.filter((f) => f.t < f.life);

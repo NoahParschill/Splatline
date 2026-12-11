@@ -29,8 +29,9 @@ const lathe = (pts, seg = 20) => new THREE.LatheGeometry(pts.map(([r, y]) => new
 function goals(K) {
   for (const [x, h] of [[-5, 9.5], [0, 12.5], [5, 9.5]]) {
     const z = 18.6;
-    K.round(x, z, 0.75, 0.9);
-    K.solid([x - 0.2, 0.9, z - 0.2], [x + 0.2, h - 1.4, z + 0.2], 'can');
+    K.disc(x, z, 0.76, 0.2);
+    K.disc(x, z, 0.64, 0.72, 'can', 0.2);
+    K.solid([x - 0.13, 0.9, z - 0.13], [x + 0.13, h - 1.4, z + 0.13], 'can');
     if (!K.view) continue;
     K.geo('stone', colored(at(lathe([[0, 0], [0.82, 0], [0.82, 0.18], [0.7, 0.26], [0.66, 0.72], [0.74, 0.8], [0.74, 0.92], [0, 0.92]], 18), x, 0, z), 0xb8b0a2));
     const pole = new THREE.CylinderGeometry(0.13, 0.2, h - 2.25, 12).translate(x, 0.9 + (h - 2.25) / 2, z);
@@ -47,8 +48,11 @@ function goals(K) {
 
 function spawnArea(K) {
   // team bench with backrest (west) and a broom rack (east)
-  K.solid([-10, 0, 13.3], [-6.8, 1.0, 13.95], 'low');
-  K.solid([6.8, 0, 13.3], [10, 1.25, 13.7], 'medium');
+  K.solid([-10, 0.42, 13.3], [-6.8, 0.52, 13.85], 'low');                 // seat (shots pass under it)
+  K.solid([-10, 0.62, 13.8], [-6.8, 0.98, 13.93], 'low');                 // backrest
+  for (const x of [-9.8, -8.4, -7.0]) K.solid([x - 0.06, 0, 13.35], [x + 0.06, 0.42, 13.85], 'low');
+  for (const x of [7.0, 9.8]) K.solid([x - 0.08, 0, 13.42], [x + 0.08, 1.25, 13.58], 'medium');   // the broom rack: posts, rail
+  K.solid([6.9, 1.08, 13.42], [9.9, 1.2, 13.58], 'medium');
   if (!K.view) return;
   const tc = TEAM[K.team];
   K.box([-10, 0.42, 13.3], [-6.8, 0.52, 13.85], 'wood', 0x8a5a32, { solid: false });
@@ -66,22 +70,30 @@ function spawnArea(K) {
   }
   // rune circle on the ground at the spawn, in the team colour
   K.geo('rune', colored(at(new THREE.CircleGeometry(3.6, 48).rotateX(-Math.PI / 2), 0, 0.012, 15.6), tc));
-  K.runeUV.push(K.b.groups.get('rune').length - 1);
   lamp(K, 0, 0.8, 15.6, tc, 1.4, 6);
 }
 
 function chess(K) {
   const col = MARBLE[K.team], dark = darken(col, 0.12);
   // rook
-  K.round(-7, 3.5, 0.95, 3.1);
-  // knight (block body, head turned toward the west)
-  K.box([7.8, 0, 4.8], [9.2, 2.9, 6.2], 'marble', col, { solid: true, kind: 'tall', ...(K.view ? {} : {}) });
-  K.b && K.b.groups.get('marble').pop();
+  K.disc(-7, 3.5, 0.94, 0.42);
+  K.disc(-7, 3.5, 0.68, 1.98, 'can', 0.42);
+  K.disc(-7, 3.5, 0.86, 0.7, 'can', 2.4);
+  // knight: plinth, then the head in three slices that follow its outline
+  K.disc(8.5, 5.5, 0.88, 0.6);
+  K.solid([8.06, 0.6, 4.95], [8.94, 1.65, 6.05], 'tall');
+  K.solid([8.06, 1.65, 4.95], [8.94, 2.15, 6.4], 'tall');
+  K.solid([8.06, 2.15, 5.1], [8.94, 2.7, 5.95], 'tall');
   // pawns
-  K.round(-2.8, 8.6, 0.62, 1.75);
-  K.round(3.6, 9.4, 0.62, 1.75);
-  // fallen king lying along x
-  K.solid([-15.6, 0, 1.6], [-11.8, 1.05, 2.75], 'low');
+  for (const [x, z] of [[-2.8, 8.6], [3.6, 9.4]]) {
+    K.disc(x, z, 0.6, 0.42);
+    K.disc(x, z, 0.32, 0.73, 'can', 0.42);
+    K.disc(x, z, 0.3, 0.6, 'can', 1.15);
+  }
+  // fallen king lying along x: an octagon of boxes round the body, a wider one at the foot
+  for (const [x0, x1, r] of [[-15.4, -15.16, 0.5], [-15.16, -12.85, 0.36]]) for (const [a, b] of [[0.92, 0.38], [0.38, 0.92], [0.7, 0.7]]) {
+    K.solid([x0, Math.max(0, 0.5 - a * r), 2.15 - b * r], [x1, 0.5 + a * r, 2.15 + b * r], 'low');
+  }
   if (!K.view) return;
   const base = (x, z, r, y0 = 0) => [[0, y0], [r, y0], [r, y0 + 0.16], [r * 0.9, y0 + 0.24], [r * 0.92, y0 + 0.36], [r * 0.78, y0 + 0.42]];
   K.geo('marble', colored(at(lathe([...base(0, 0, 0.98), [0.72, 0.6], [0.66, 2.4], [0.86, 2.55], [0.9, 3.1], [0, 3.1]], 24), -7, 0, 3.5), col));
@@ -109,14 +121,15 @@ function chess(K) {
 }
 
 function cauldron(K, x, z) {
-  K.round(x, z, 1.0, 1.25);
+  K.disc(x, z, 0.62, 0.45);
+  K.disc(x, z, 0.95, 0.83, 'can', 0.45);
   if (!K.view) return;
-  K.geo('iron', colored(at(lathe([[0, 0.25], [0.55, 0.28], [0.9, 0.5], [1.02, 0.8], [0.96, 1.08], [0.86, 1.18], [0.95, 1.22], [0.95, 1.28], [0.8, 1.26], [0.78, 1.12]], 24), x, 0, z), 0x2a2a2e));
+  K.geo('iron', colored(at(lathe([[0, 0.25], [0.55, 0.28], [0.9, 0.5], [1.02, 0.8], [0.96, 1.08], [0.86, 1.18], [0.95, 1.22], [0.95, 1.28], [0.8, 1.26], [0.78, 1.12]], 24), x, 0, z), 0x4a4a52));
   for (let i = 0; i < 3; i++) {
     const a = i * 2.094 + 0.3;
     K.geo('iron', colored(new THREE.CylinderGeometry(0.06, 0.04, 0.55, 6).rotateZ(Math.cos(a) * 0.35).rotateX(-Math.sin(a) * 0.35).translate(x + Math.cos(a) * 0.62, 0.26, z + Math.sin(a) * 0.62), 0x2a2a2e));
   }
-  K.geo('glow', colored(at(new THREE.CircleGeometry(0.8, 24).rotateX(-Math.PI / 2), x, 1.13, z), 0x5aff7a));
+  K.geo('glow', colored(at(new THREE.CircleGeometry(0.8, 24).rotateX(-Math.PI / 2), x, 1.13, z), (c, px, py, pz) => c.setHex(Math.hypot(px - x, pz - z) < 0.45 ? 0x7aff8a : 0x2fae4a)));
   // embers and small flames under the pot
   for (let i = 0; i < 5; i++) {
     const a = i * 1.257;
@@ -153,7 +166,7 @@ function ruins(K) {
 
 function books(K) {
   const B = [[[17, 0, 6], [21, 0.9, 9.2], 0x6a1e22], [[17.4, 0.9, 6.3], [20.6, 1.7, 8.8], 0x1e3a5a], [[17.9, 1.7, 6.6], [20.3, 2.4, 8.5], 0x2a4a22]];
-  for (const [a, b] of B) K.solid(a, b, a[1] > 0.05 ? 'low' : 'low');
+  for (const [a, b] of B) K.solid(a, b, 'low');
   if (!K.view) return;
   B.forEach(([a, b, col], i) => {
     const t = 0.07;
@@ -178,7 +191,7 @@ function books(K) {
 }
 
 function trunks(K) {
-  for (const [x0, z0, rot] of [[-21.2, 14.6, 0], [2.4, 12.3, 1], [22.6, 13.2, 0]]) {
+  for (const [x0, z0, rot] of [[-21.2, 14.6, 0], [0.6, 11.4, 1], [22.6, 13.2, 0]]) {
     const w = rot ? 0.95 : 1.7, d = rot ? 1.7 : 0.95;
     K.box([x0, 0, z0], [x0 + w, 0.88, z0 + d], 'leather', [0x5a3020, 0x2a3a4a, 0x4a2a3a][Math.abs(Math.round(x0)) % 3], { kind: 'low', uv: 1 });
     if (!K.view) continue;
@@ -234,7 +247,7 @@ function barrier(K) {
   K.box([-29.85, 0, 0], [-29.6, H - 0.18, 19.6], 'boards', 0x9a7048, { solid: false, uv: 2 });
   K.box([-29.9, H - 0.18, 0], [-29.54, H, 19.85], 'fabric', TEAM_DARK[K.team], { solid: false });
   for (let x = -27; x <= 27; x += 6) K.box([x - 0.12, 0, 19.45], [x + 0.12, H + 0.25, 19.6], 'wood', 0x5a3a22, { solid: false });
-  for (let z = 3; z <= 18; z += 5) for (const s of [-1, 1]) K.box([s * 29.6 - 0.15 * (s > 0 ? 1 : 0) - (s < 0 ? 0 : 0), 0, z - 0.12], [s * 29.6 + 0.15 * (s < 0 ? 1 : 0), H + 0.25, z + 0.12], 'wood', 0x5a3a22, { solid: false });
+  for (let z = 3; z <= 18; z += 5) for (const s of [-1, 1]) K.box([s > 0 ? 29.45 : -29.6, 0, z - 0.12], [s > 0 ? 29.6 : -29.45, H + 0.25, z + 0.12], 'wood', 0x5a3a22, { solid: false });
   // banners: crest of the team between pennant strips
   for (const x of [-21, -12, 12, 21]) {
     K.geo('banner', colored(at(panel(2.2, 1.9, crestUV(K.team ? CREST.bravo : CREST.alpha)).rotateY(Math.PI), x, 1.2, 19.42), 0xffffff));
@@ -292,7 +305,7 @@ function stands(K) {
         const [ax0, az0] = E(a, k0), [bx0, bz0] = E(b, k0), [ax1, az1] = E(a, k1), [bx1, bz1] = E(b, k1);
         const u0 = (j * 0.25 + r * 0.37) % 1;
         const riser = face([ax0, y0, az0], [bx0, y0, bz0], [bx0, y1, bz0], [ax0, y1, az0], [-(ax0 + bx0) / 2, 0, -(az0 + bz0) / 2]);
-        riser.attributes.uv.array.set([u0, 0.5, u0 + 0.25, 0.5, u0 + 0.25, 1, u0, 0.5, u0 + 0.25, 1, u0, 1].map((v, q) => v));
+        riser.attributes.uv.array.set([u0, 0.5, u0 + 0.25, 0.5, u0 + 0.25, 1, u0, 0.5, u0 + 0.25, 1, u0, 1]);
         K.geo('crowd', colored(riser, lighten(tc, 0.62 + 0.1 * Math.sin(j + r))));
         K.geo('wood', colored(face([ax0, y1, az0], [bx0, y1, bz0], [bx1, y1, bz1], [ax1, y1, az1], [0, 1, 0]), 0x7a5a3a));
       }
@@ -363,7 +376,7 @@ function stadiumMaterials() {
     boards: std({ map: T.boards, vertexColors: true, roughness: 0.8 }),
     leather: std({ map: T.leather, vertexColors: true, roughness: 0.6 }),
     pages: std({ map: T.pages, vertexColors: true, roughness: 0.9 }),
-    iron: std({ vertexColors: true, roughness: 0.45, metalness: 0.6 }),
+    iron: std({ vertexColors: true, roughness: 0.5, metalness: 0.25 }),
     gold: std({ vertexColors: true, roughness: 0.3, metalness: 0.75, emissive: 0x2a1c06 }),
     fabric: std({ map: T.cloth, vertexColors: true, roughness: 0.85 }),
     stripes: std({ map: T.stripes, vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }),
@@ -431,7 +444,7 @@ export function buildStadiumView(arena) {
     colored(g, f.color);
     const mesh = new THREE.Mesh(g, M.flag);
     mesh.position.copy(f.pos);
-    mesh.rotation.y = Math.atan2(SUN_DIR.z, -SUN_DIR.x) * 0 + 0.6;
+    mesh.rotation.y = 0.6;   // all flags blow the same way
     mesh.castShadow = false;
     group.add(mesh);
     return { mesh, base: g.attributes.position.array.slice(), phase: f.phase };

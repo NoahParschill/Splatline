@@ -25,10 +25,10 @@ function duel(map = 'hangar', seed = 5) {
 
 test('kits: the hangar gives blasters + blade, the other maps keep the markers', () => {
   const { me } = duel();
-  assert.equal(me.gunFor('spring').name, 'Long Blaster'.length ? me.gunFor('spring').name : '');
+  assert.equal(me.gunFor('spring').id, 'spring');
   assert.equal(me.gunFor('pump').id, 'blade');
   assert.equal(me.gunFor('auto').id, 'auto');
-  assert.equal(me.weapons.pump.gunId ?? me.weapons.pump.gun?.id ?? 'blade', 'blade');
+  assert.equal(me.weapons.pump.gun.id, 'blade');
   const yard = new Sim({ seed: 1, map: 'yard' });
   assert.equal(yard.players[0].gunFor('pump').id, 'pump');
 });
@@ -92,7 +92,7 @@ test('blade: blocking stops about BLOCK_CHANCE of the shots from the front, none
     cmd.weaponSlot = 1; run(sim, 2); cmd.weaponSlot = -1;
     cmd.aim = true; run(sim, 40);
     place(foe, 2, 4, Math.PI);
-    me.yaw = Math.PI;    // turned away
+    cmd.yaw = Math.PI;   // turned away
     run(sim, 1);
     let deflect = false;
     sim.events.on('deflect', () => { deflect = true; });
@@ -116,9 +116,6 @@ test('blade: a blocking enemy can parry a swing (clash)', () => {
     foe.ads = 1; foe.wantAds = true;
     let c = false;
     sim.events.on('deflect', (e) => { if (e.clash) c = true; });
-    const ctl = sim.ai[0]; ctl.frozen = true;
-    // keep the foe's block stance up for this tick
-    const keep = sim.cmds.get(foe.id); if (keep) keep.aim = true;
     cmd.fire = true; run(sim, 1); cmd.fire = false;
     if (c) clash++; else if (!foe.alive) cut++;
   }

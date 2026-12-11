@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { Occluders } from './Occluders.js';
 import { Buckets, boxAt, setColor, canvasTexture, lcg } from './ViewKit.js';
 import { bakeLight, bakedMaterial } from './BakedLight.js';
-import { propParts, buildProp, mirrorProp } from './Props.js';
+import { buildProp, mirrorProp, addPropParts, addCylinder } from './Props.js';
 
 const W = 60, D = 40, X0 = -30, Z0 = -20;
 export const DRAIN_TOP = 7;
@@ -60,6 +60,19 @@ const PUMPS = [[-7, 11, 0.72, 1.35]];
 const STREAMS = [[-24.3, -17, -22.7, 17]];
 const POOLS = [[-3, 0, 1.9]];
 
+// wall signs of the north half: [sign, width, height, x, y, z, nx, nz]; the south half mirrors them
+// (the team sign swaps A for B). test/node/maps.test.mjs checks that each one sits on solid wall.
+export const DRAIN_SIGNS = [
+  ['sectorA', 4.8, 1.2, 0, 2.2, 18.98, 0, -1],
+  ['exit', 1.6, 0.4, -3.5, 2.75, 15.02, 0, 1], ['exit', 1.6, 0.4, 3.5, 2.75, 15.02, 0, 1],
+  ['drain', 4.2, 1.05, -21.02, 2.3, 2.5, -1, 0],
+  ['flood', 3.0, 0.75, -25.98, 1.9, 4, 1, 0],
+  ['level', 4.0, 1.0, -21.02, 3.1, -3, -1, 0], ['level', 4.0, 1.0, -25.98, 3.1, -11, 1, 0],
+  ['cistern', 3.0, 0.75, -17.5, 2.4, 9.98, 0, -1],
+  ['pump', 3.0, 0.75, -13.5, 2.4, 12.98, 0, -1],
+  ['noentry', 1.9, 0.48, -18, 2.3, -0.98, 0, 1],
+  ['hazard', 2.0, 0.42, -8, 3.55, 6.98, 0, -1], ['hazard', 2.0, 0.42, 8, 3.55, 6.98, 0, -1], ['hazard', 2.0, 0.42, -2, 3.55, 6.98, 0, -1],
+];
 const mirrorRect = ([x0, z0, x1, z1, ...rest]) => [-x1, -z1, -x0, -z0, ...rest];
 const both = (list, f) => list.flatMap((r) => [r, f(r)]);
 
@@ -120,13 +133,11 @@ export function createDrain() {
   // the street grates at the top of the shafts
   for (const [gx, gz] of GRATES) for (const [x0, z0] of [[gx, gz], [-gx - 2, -gz - 2]]) occ.add(V(x0, TOP - 0.12, z0), V(x0 + 2, TOP, z0 + 2), 'roof');
   for (const [x0, z0, x1, z1, h] of allLow()) occ.add(V(x0, 0, z0), V(x1, h, z1), h <= 1.1 ? 'low' : 'medium');
-  for (const [x, z, r, h] of allPumps()) occ.addCentered(x, z, r * 2, h, r * 2, 'can');
-  for (const s of allProps()) {
-    for (const p of propParts(s)) {
-      if (p.r) occ.addCentered(p.x, p.z, p.r * 2, p.sy, p.r * 2, 'can');
-      else occ.addCentered(p.x, p.z, p.sx, p.sy, p.sz, p.sy <= 1.1 ? 'low' : p.sy < 2 ? 'medium' : 'tall');
-    }
+  for (const [x, z, r, h] of allPumps()) {   // pump body, flange, motor on top
+    addCylinder(occ, x, z, r, 0, h * 0.75);
+    addCylinder(occ, x, z, r * 0.55, h * 0.75, h * 0.3);
   }
+  for (const s of allProps()) addPropParts(occ, s);
   const spawns = [];
   for (const x of [0, -2.6, 2.6, -5.2, 5.2, -7.8, 7.8, -10.4, 10.4]) {
     spawns.push({ team: 0, pos: V(x, 0, 17.6), yaw: 0 });
@@ -140,10 +151,10 @@ export function createDrain() {
 // lamps of the half (mirrored): [x, y, z, kind]; kinds pick colour / power / range
 const LAMP_KINDS = {
   sodium: { color: 0xffa04a, power: 7.5, range: 10 },
-  tube: { color: 0xcfe9ff, power: 4.2, range: 7 },
-  hall: { color: 0xffd7a0, power: 9, range: 13 },
-  pillar: { color: 0xffe6c0, power: 4.5, range: 7 },
-  warm: { color: 0xffb070, power: 5, range: 7 },
+  tube: { color: 0xcfe9ff, power: 4.8, range: 7.5, wrap: 0.45 },
+  hall: { color: 0xffd7a0, power: 5.5, range: 12 },
+  pillar: { color: 0xffe6c0, power: 2.4, range: 6 },
+  warm: { color: 0xffb070, power: 7, range: 8 },
   team: { color: [0x45c8ff, 0xff7a2e], power: 5.5, range: 9 },
 };
 const LAMPS = [
@@ -158,7 +169,7 @@ const LAMPS = [
   [-17.5, 3.18, 9, 'tube'], [-15, 3.18, 6.2, 'tube'], [-17, 3.18, 4, 'tube'],
   [17.5, 3.18, 9, 'tube'], [13.5, 3.18, 2, 'tube'], [17.5, 3.18, 5, 'tube'],
   // pump rooms
-  [-7, 3.62, 9.3, 'warm'],
+  [-7, 3.62, 9.28, 'warm'], [-5, 3.62, 12.72, 'warm'],
   // spawn chamber: team-coloured lights
   [-8, 3.28, 17, 'team'], [8, 3.28, 17, 'team'], [0, 3.28, 15.4, 'tube'],
 ];
@@ -215,7 +226,7 @@ function drainMaterials(mats) {
   const waterN = waterNormals();
   const glowRamp = canvasTexture(4, 64, (g, w, h) => {
     const gr = g.createLinearGradient(0, 0, 0, h);
-    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.55, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.55, '#5a5a5a'); gr.addColorStop(1, '#000000');
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
   }, { repeat: false, srgb: false });
   const env = waterEnv();
@@ -223,7 +234,6 @@ function drainMaterials(mats) {
   const m = {
     wall: base({ map: concrete, vertexColors: true, roughness: 0.88 }),
     floor: base({ map: floor, vertexColors: true, roughness: 0.55, metalness: 0.0 }),
-    trim: base({ vertexColors: true, roughness: 0.6 }),
     signs: base({ map: drainSigns(), transparent: true, alphaTest: 0.3, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     metal: base({ vertexColors: true, roughness: 0.45, metalness: 0.55 }),
     grate: new THREE.MeshStandardMaterial({ map: grate, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.6, color: 0x9a9fa6 }),
@@ -261,7 +271,7 @@ function waterNormals() {
 
 function waterEnv() {
   // what the water reflects: dark vault, warm lamp spots, the bright grates
-  return canvasTexture(256, 128, (g, w, h) => {
+  const t = canvasTexture(256, 128, (g, w, h) => {
     const gr = g.createLinearGradient(0, 0, 0, h);
     gr.addColorStop(0, '#2a3236'); gr.addColorStop(0.5, '#141a1c'); gr.addColorStop(1, '#0a0d0e');
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
@@ -269,6 +279,8 @@ function waterEnv() {
     for (let i = 0; i < 8; i++) spot((i + 0.5) * w / 8, h * 0.42, 9, 'rgba(255,170,90,0.9)');
     spot(w * 0.3, h * 0.1, 18, 'rgba(220,235,255,0.9)'); spot(w * 0.8, h * 0.12, 14, 'rgba(220,235,255,0.8)');
   }, { repeat: false });
+  if (t) t.mapping = THREE.EquirectangularReflectionMapping;
+  return t;
 }
 
 function fallTexture() {
@@ -286,7 +298,7 @@ function fallTexture() {
 }
 
 // sign atlas: 2 columns x 8 rows of 512 x 128
-const SIGN = { drain: 0, sectorA: 1, sectorB: 2, pump: 3, hazard: 4, flood: 5, noentry: 6, cistern: 7, c1: 8, c2: 9, c3: 10, c4: 11, c5: 12, c6: 13, exit: 14, level: 15 };
+export const SIGN = { drain: 0, sectorA: 1, sectorB: 2, pump: 3, hazard: 4, flood: 5, noentry: 6, cistern: 7, c1: 8, c2: 9, c3: 10, c4: 11, c5: 12, c6: 13, exit: 14, level: 15 };
 function drainSigns() {
   return canvasTexture(1024, 1024, (g) => {
     const cell = (k, draw) => { const x = (k % 2) * 512, y = Math.floor(k / 2) * 128; g.save(); g.translate(x, y); g.beginPath(); g.rect(0, 0, 512, 128); g.clip(); draw(); g.restore(); };
@@ -296,7 +308,7 @@ function drainSigns() {
     cell(SIGN.drain, () => { stencil('STORM DRAIN 07', '#e9c53a', 64); rough(); });
     cell(SIGN.sectorA, () => { g.fillStyle = '#1fa7d8'; g.fillRect(0, 18, 512, 92); stencil('SECTOR  A', '#07141c', 72, 92); rough(); });
     cell(SIGN.sectorB, () => { g.fillStyle = '#e06a22'; g.fillRect(0, 18, 512, 92); stencil('SECTOR  B', '#1c0d05', 72, 92); rough(); });
-    cell(SIGN.pump, () => { stencil('PUMP STATION  ▶', '#e8e4da', 58); rough(); });
+    cell(SIGN.pump, () => { stencil('◀  PUMP STATION', '#e8e4da', 58); rough(); });
     cell(SIGN.hazard, () => { for (let x = -128; x < 512; x += 64) { g.fillStyle = '#e8b51c'; g.beginPath(); g.moveTo(x, 128); g.lineTo(x + 32, 128); g.lineTo(x + 160, 0); g.lineTo(x + 128, 0); g.fill(); g.fillStyle = '#16161a'; g.beginPath(); g.moveTo(x + 32, 128); g.lineTo(x + 64, 128); g.lineTo(x + 192, 0); g.lineTo(x + 160, 0); g.fill(); } rough(); });
     cell(SIGN.flood, () => { g.fillStyle = '#c8281e'; g.fillRect(10, 14, 492, 100); g.fillStyle = '#f2efe8'; g.fillRect(20, 24, 472, 80); stencil('CAUTION · FLASH FLOOD', '#c8281e', 46, 80); });
     cell(SIGN.noentry, () => { g.fillStyle = '#c8281e'; g.beginPath(); g.arc(70, 64, 52, 0, 7); g.fill(); g.fillStyle = '#fff'; g.fillRect(34, 56, 72, 16); stencil('NO ENTRY', '#e8e4da', 64, 90, 310); rough(); });
@@ -355,7 +367,7 @@ export function buildDrainView(arena, mats) {
       const k = LAMP_KINDS[kind];
       const p = side ? new THREE.Vector3(-x, y, -z) : new THREE.Vector3(x, y, z);
       const color = Array.isArray(k.color) ? k.color[side] : k.color;
-      lamps.push({ pos: p, color, power: k.power, range: k.range });
+      lamps.push({ pos: p, color, power: k.power, range: k.range, wrap: k.wrap });
       fixtures.push({ p, kind, color });
     }
   }
@@ -376,21 +388,27 @@ export function buildDrainView(arena, mats) {
     return d;
   };
   const sstep = (a, b, t) => { const k = Math.max(0, Math.min(1, (t - a) / (b - a))); return k * k * (3 - 2 * k); };
-  const AMB = 0.3;
+  const AMB = 0.36;
   const ao = (x, y, z, nx, ny, nz) => {
     if (ny > 0.5) return AMB * (0.35 + 0.65 * sstep(0, 1.4, rockDist(x, z)));                  // floor
     if (ny < -0.5) return AMB * 0.75 * (0.45 + 0.55 * sstep(0, 1.2, rockDist(x, z)));          // ceiling
     return AMB * (0.45 + 0.55 * sstep(0, 0.9, y));                                             // walls
   };
-  const inStream = (x, z, pad = 0) => both(STREAMS, mirrorRect).some(([x0, z0, x1, z1]) => x > x0 - pad && x < x1 + pad && z > z0 - pad && z < z1 + pad)
+  const streams = both(STREAMS, mirrorRect);
+  const inStream = (x, z, pad = 0) => streams.some(([x0, z0, x1, z1]) => x > x0 - pad && x < x1 + pad && z > z0 - pad && z < z1 + pad)
     || POOLS.some(([px, pz, r]) => Math.hypot(x - px, z - pz) < r + pad || Math.hypot(x + px, z + pz) < r + pad);
 
   // --- floor, walls, ceilings from the grid
   const floorQ = new Quads(), wallQ = new Quads(), pillarQ = new Quads(), ceilQ = new Quads();
+  const pipeRuns = new Map();     // corridor walls facing +x / +z carry a pipe: line key -> unit starts
   const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-  const splitY = (y0, y1) => {
+  const BAND = { s: [1.05, 1.35], c: [0.95, 1.07] };
+  const splitY = (y0, y1, t) => {
     const ys = [y0];
-    for (const s of [0.3, 0.9, 1.8, 2.7, 3.6, 4.5, 5.4]) if (s > y0 + 0.05 && s < y1 - 0.05) ys.push(s);
+    const cuts = [0.3, 0.9, 1.8, 2.7, 3.6, 4.5, 5.4];
+    if (y0 === 0 && BAND[t]) cuts.push(...BAND[t]);
+    cuts.sort((a, b) => a - b);
+    for (const s of cuts) if (s > y0 + 0.05 && s < y1 - 0.05) ys.push(s);
     ys.push(y1);
     return ys;
   };
@@ -418,13 +436,24 @@ export function buildDrainView(arena, mats) {
       const q = pillar ? pillarQ : wallQ;
       // boundary line
       const bx = di > 0 ? x1 : di < 0 ? x0 : null, bz = dj > 0 ? z1 : dj < 0 ? z0 : null;
-      const ys = splitY(tb, tp);
+      if (t === 'c' && tb === 0 && !pillar && (di === -1 || dj === -1)) {
+        const key = di === -1 ? `x${x0}` : `z${z0}`;
+        if (!pipeRuns.has(key)) pipeRuns.set(key, []);
+        pipeRuns.get(key).push(di === -1 ? z0 : x0);
+      }
+      const ys = splitY(tb, tp, t);
+      // which half the wall belongs to (the mazes count to the side of their spawn)
+      const sideA = (z0 + 0.5) - 0.35 * (x0 + 0.5) > 0;
       for (let k = 0; k < ys.length - 1; k++) {
         const ya = ys[k], yb = ys[k + 1];
         const corners = bx !== null ? [[bx, ya, z0], [bx, ya, z1], [bx, yb, z1], [bx, yb, z0]] : [[x0, ya, bz], [x1, ya, bz], [x1, yb, bz], [x0, yb, bz]];
         const uvs = corners.map(([x, y, z]) => [(bx !== null ? z : x) / 3, y / 3]);
         const base = pillar ? 0xcfcac0 : tb > 0 ? mix(REGION_TINT[t], 0x77766f, 0.25) : REGION_TINT[t];
-        const cols = corners.map(([, y]) => (tb > 0 || pillar ? base : mix(MOSS, base, (y - 0.12) / 0.7)));
+        let cols = corners.map(([, y]) => (tb > 0 || pillar ? base : mix(MOSS, base, (y - 0.12) / 0.7)));
+        if (!pillar && tb === 0 && BAND[t] && Math.abs(ya - BAND[t][0]) < 1e-6) {
+          const c = t === 's' ? (sideA ? 0x1fa7d8 : 0xe06a22) : (sideA ? 0x2f86a8 : 0xb8622c);
+          cols = [c, c, c, c];
+        }
         q.add(corners, n, uvs, cols);
       }
     }
@@ -493,20 +522,47 @@ export function buildDrainView(arena, mats) {
     // a cable tray along the ring corridor ceiling
     pipe(-21 * s, 3.12, 12.6 * s, 21 * s, 12.6 * s, 0.05, 0x23262a);
   }
-  // ladders: rungs up the shaft wall from the floor to the grate
-  for (const [gx, gz] of GRATES) for (const [x0, z0] of [[gx, gz], [-gx - 2, -gz - 2]]) {
-    const wx = x0 + 1;
-    for (const sz of [z0 + 0.06]) {
-      for (let y = 0.4; y < TOP - 0.3; y += 0.32) { const g = boxAt([wx - 0.25, y, sz], [wx + 0.25, y + 0.035, sz + 0.035]); setColor(g, 0x8d9196); pb.push('propMetal', g); }
-      for (const dx of [-0.27, 0.25]) { const g = boxAt([wx + dx, 0.0, sz], [wx + dx + 0.03, TOP - 0.2, sz + 0.05]); setColor(g, 0x6d7176); pb.push('propMetal', g); }
-    }
+  // pipes along the corridor walls (merged into straight runs), with brackets
+  const PIPE_COLS = [0x6b4a30, 0x3e6b4a, 0x5b5f63, 0x7a3b2c];
+  let pipeN = 0;
+  for (const [key, starts] of pipeRuns) {
+    starts.sort((a, b) => a - b);
+    const line = Number(key.slice(1)), alongZ = key[0] === 'x';
+    let a = starts[0], prev = a;
+    const flush = (s0, s1) => {
+      if (s1 - s0 < 3) return;
+      const col = PIPE_COLS[pipeN++ % PIPE_COLS.length], y = 2.78 - (pipeN % 2) * 0.22, off = 0.17;
+      if (alongZ) pipe(line + off, y, s0, line + off, s1, 0.075, col); else pipe(s0, y, line + off, s1, line + off, 0.075, col);
+      for (let u = s0 + 0.75; u < s1 - 0.3; u += 1.5) {
+        const g = alongZ ? boxAt([line, y - 0.02, u - 0.03], [line + off + 0.09, y + 0.02, u + 0.03]) : boxAt([u - 0.03, y - 0.02, line], [u + 0.03, y + 0.02, line + off + 0.09]);
+        setColor(g, 0x2b2d2f); pb.push('propMetal', g);
+      }
+    };
+    for (const s of starts.slice(1)) { if (s !== prev + 1) { flush(a, prev + 1); a = s; } prev = s; }
+    flush(a, prev + 1);
+  }
+  // access ladders up one wall of each shaft (from the ceiling opening to the grate)
+  for (const [gx, gz] of GRATES) for (const [x0, z0, s] of [[gx, gz, 1], [-gx - 2, -gz - 2, -1]]) {
+    const wx = x0 + 1, sz = s > 0 ? z0 + 0.02 : z0 + 2 - 0.07;
+    const y0 = L.ceil(x0 - X0, z0 - Z0) - 0.15;
+    for (let y = y0 + 0.25; y < TOP - 0.3; y += 0.3) { const g = boxAt([wx - 0.25, y, sz], [wx + 0.25, y + 0.035, sz + 0.05]); setColor(g, 0x8d9196); pb.push('propMetal', g); }
+    for (const dx of [-0.28, 0.25]) { const g = boxAt([wx + dx, y0, sz], [wx + dx + 0.03, TOP - 0.15, sz + 0.05]); setColor(g, 0x6d7176); pb.push('propMetal', g); }
+  }
+  // outlet pipes in the tunnel end walls (water falls from them into the stream)
+  for (const s of [1, -1]) {
+    const zx = 16.97 * s, ox = -23.5 * s;
+    const ring = new THREE.TorusGeometry(0.62, 0.12, 10, 28).translate(ox, 1.35, zx);
+    setColor(ring, 0x4b4d50); pb.push('propMetal', ring);
+    const inner = new THREE.CylinderGeometry(0.6, 0.6, 0.5, 24, 1, true).rotateX(Math.PI / 2).translate(ox, 1.35, zx + 0.2 * s);
+    setColor(inner, 0x1b1d1e); pb.push('propMetal', inner);
   }
   // lamp housings and glowing lenses
   const glow = new Buckets();
   for (const f of fixtures) {
     const { p, kind, color } = f;
-    if (kind === 'tube') {
-      const alongX = !(Math.abs(p.x) > 20 && Math.abs(p.z) < 17);
+    if (kind === 'tube' || kind === 'team') {
+      const ci = Math.floor(p.x - X0), cj = Math.floor(p.z - Z0);
+      const alongX = !L.solid(ci - 1, cj) && !L.solid(ci + 1, cj);
       const [hx, hz] = alongX ? [0.65, 0.09] : [0.09, 0.65];
       const hsg = boxAt([p.x - hx, p.y, p.z - hz], [p.x + hx, p.y + 0.12, p.z + hz]); setColor(hsg, 0x40444a); pb.push('propMetal', hsg);
       const lens = boxAt([p.x - hx * 0.92, p.y - 0.035, p.z - hz * 0.7], [p.x + hx * 0.92, p.y, p.z + hz * 0.7]); setColor(lens, new THREE.Color(color).multiplyScalar(1.6)); glow.push('glow', lens);
@@ -515,7 +571,7 @@ export function buildDrainView(arena, mats) {
       const i = Math.floor(p.x - X0), j = Math.floor(p.z - Z0);
       let n = [0, 0];
       for (const [di, dj] of DIRS) if (L.solid(i + di, j + dj) && Math.abs((p.x - X0 - i - 0.5) * di + (p.z - Z0 - j - 0.5) * dj) > 0.2) n = [-di, -dj];
-      if (kind === 'pillar') n = [0, -1];
+      if (kind === 'pillar') n = [0, -Math.sign(p.z)];
       const w = kind === 'hall' ? 0.5 : 0.3;
       const hsg = n[0] ? boxAt([p.x - 0.14 * n[0] - 0.14, p.y - 0.18, p.z - w], [p.x - 0.14 * n[0] + 0.14, p.y + 0.18, p.z + w]) : boxAt([p.x - w, p.y - 0.18, p.z - 0.14 * n[1] - 0.14], [p.x + w, p.y + 0.18, p.z - 0.14 * n[1] + 0.14]);
       setColor(hsg, 0x33363a); pb.push('propMetal', hsg);
@@ -546,7 +602,7 @@ export function buildDrainView(arena, mats) {
       bp.setX(k, bp.getX(k) + x0 + 1 - sx * (h - y));
       bp.setZ(k, bp.getZ(k) + z0 + 1 - sz * (h - y));
       bp.setY(k, y);
-      buv.setXY(k, 0.5, 1 - y / h);
+      buv.setXY(k, 0.5, y / h);
     }
     beam.deleteAttribute('normal');
     beams.push(beam);
@@ -554,14 +610,9 @@ export function buildDrainView(arena, mats) {
   const gm = grates.build(group, 'grate', M.grate, { cast: true });
   if (gm) gm.receiveShadow = false;
   day.build(group, 'day', M.daylight, { receive: false });
-  {
-    const idx = [];
-    const merged = new THREE.Group();
-    for (const b of beams) { const m = new THREE.Mesh(b, M.beam); m.renderOrder = 5; merged.add(m); }
-    merged.name = 'beams';
-    group.add(merged);
-    void idx;
-  }
+  const bb = new Buckets();
+  for (const b of beams) bb.push('beams', b);
+  bb.build(group, 'beams', M.beam, { receive: false, renderOrder: 5 });
 
   // --- water: streams, pools and the outlet falls at the tunnel ends
   const water = new Buckets();
@@ -585,54 +636,24 @@ export function buildDrainView(arena, mats) {
   if (wm) wm.renderOrder = 2;
   const falls = new Buckets();
   for (const s of [1, -1]) {
-    // outlet pipe in the tunnel end wall, water falling into the stream
-    const zx = 16.97 * s, ox = -23.5 * s;
-    const ring = new THREE.TorusGeometry(0.62, 0.12, 10, 28).translate(ox, 1.35, zx);
-    setColor(ring, 0x4b4d50); pb.groups.clear(); pb.push('propMetal', ring);
-    const inner = new THREE.CylinderGeometry(0.6, 0.6, 0.5, 24, 1, true).rotateX(Math.PI / 2).translate(ox, 1.35, zx + 0.2 * s);
-    setColor(inner, 0x1b1d1e); pb.push('propMetal', inner);
-    for (const g of pb.groups.get('propMetal')) bakeLight(g, bk);
-    pb.build(group, 'propMetal', M.propMetal, { keep: ['aLight'] });
-    const f = new THREE.PlaneGeometry(0.9, 1.3).translate(ox, 0.68, zx - 0.32 * s);
+    const f = new THREE.PlaneGeometry(0.9, 1.3).translate(-23.5 * s, 0.68, 16.97 * s - 0.32 * s);
     falls.push('fall', f);
   }
   const fm = falls.build(group, 'fall', M.fall, { receive: false });
   if (fm) fm.renderOrder = 3;
 
   // --- signs and painted trims
-  const signs = new Quads(), trim = new Quads();
+  const signs = new Quads();
   const decal = (q, k, w, h, x, y, z, nx, nz, col = 0xffffff) => {
     const [u0, v0, u1, v1] = signUV(k);
-    const tx = -nz, tz = nx;              // tangent along the wall
+    const tx = nz, tz = -nx;              // tangent along the wall: the reader's right
     const ox = x + nx * 0.02, oz = z + nz * 0.02;
     const corners = [[ox - tx * w / 2, y - h / 2, oz - tz * w / 2], [ox + tx * w / 2, y - h / 2, oz + tz * w / 2], [ox + tx * w / 2, y + h / 2, oz + tz * w / 2], [ox - tx * w / 2, y + h / 2, oz - tz * w / 2]];
     q.add(corners, [nx, 0, nz], [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], col);
   };
-  const band = (x, y0, y1, z, w, nx, nz, col) => {
-    const tx = -nz, tz = nx, ox = x + nx * 0.015, oz = z + nz * 0.015;
-    const corners = [[ox - tx * w / 2, y0, oz - tz * w / 2], [ox + tx * w / 2, y0, oz + tz * w / 2], [ox + tx * w / 2, y1, oz + tz * w / 2], [ox - tx * w / 2, y1, oz - tz * w / 2]];
-    trim.add(corners, [nx, 0, nz], corners.map(() => [0, 0]), col);
-  };
-  for (const s of [1, -1]) {
-    const team = s > 0 ? 0 : 1;
-    // spawn chamber: back wall sign and team stripe all round
-    decal(signs, team ? SIGN.sectorB : SIGN.sectorA, 4.8, 1.2, 0, 2.2, 18.98 * s, 0, -s);
-    decal(signs, SIGN.exit, 2.0, 0.5, -7 * s, 2.75, 15.02 * s, 0, s);
-    decal(signs, SIGN.exit, 2.0, 0.5, 7 * s, 2.75, 15.02 * s, 0, s);
-    band(0, 1.05, 1.35, 18.985 * s, 24, 0, -s, team ? 0xe06a22 : 0x1fa7d8);
-    band(-6.5 * s, 1.05, 1.35, 15.015 * s, 11, 0, s, team ? 0xe06a22 : 0x1fa7d8);
-    band(-11.985 * s, 1.05, 1.35, 17 * s, 4, s, 0, team ? 0xe06a22 : 0x1fa7d8);
-    // storm tunnel: name stencil and flood warnings
-    decal(signs, SIGN.drain, 4.2, 1.05, -21.02 * s, 2.3, 10.5 * s, s, 0);
-    decal(signs, SIGN.flood, 3.0, 0.75, -25.98 * s, 1.9, 4 * s, s, 0);
-    decal(signs, SIGN.level, 4.0, 1.0, -21.02 * s, 3.1, -3 * s, s, 0);
-    decal(signs, SIGN.level, 4.0, 1.0, -25.98 * s, 3.1, -11 * s, s, 0);
-    decal(signs, SIGN.cistern, 3.0, 0.75, -15 * s, 2.4, 9.98 * s, 0, -s);
-    decal(signs, SIGN.pump, 3.0, 0.75, -10.02 * s, 2.5, 12 * s, s, 0);
-    decal(signs, SIGN.noentry, 2.4, 0.6, -18 * s, 2.3, -0.98 * s, 0, s);
-    decal(signs, SIGN.hazard, 2.4, 0.5, -7 * s, 3.55, 7.0 * s, 0, -s);
-    decal(signs, SIGN.hazard, 2.4, 0.5, 8 * s, 3.55, 7.0 * s, 0, -s);
-    decal(signs, SIGN.hazard, 2.4, 0.5, -2 * s, 3.55, 7.0 * s, 0, -s);
+  for (const [k, w, h, x, y, z, nx, nz] of DRAIN_SIGNS) {
+    decal(signs, SIGN[k], w, h, x, y, z, nx, nz);
+    decal(signs, SIGN[k === 'sectorA' ? 'sectorB' : k], w, h, -x, y, -z, -nx, -nz);
   }
   // hall columns: hazard band at the foot, number plates
   PILLARS.forEach(([px, pz], k) => {
@@ -645,7 +666,6 @@ export function buildDrainView(arena, mats) {
     }
   });
   addMesh(bakeLight(signs.geometry(), bk), M.signs, 'signs');
-  addMesh(bakeLight(trim.geometry(), bk), M.trim, 'trim');
 
   // --- the rest
   const update = (dt) => {
@@ -653,11 +673,11 @@ export function buildDrainView(arena, mats) {
     if (M.fall.alphaMap) M.fall.alphaMap.offset.y += dt * 1.4;
   };
   const env = {
-    background: 0x05080a, fog: { color: 0x0b1112, near: 14, far: 70 }, exposure: 1.15,
-    hemi: { sky: 0x93a8b4, ground: 0x2c2822, intensity: 1.05 },
+    background: 0x05080a, fog: { color: 0x0b1112, near: 14, far: 70 }, exposure: 1.05,
+    hemi: { sky: 0x93a8b4, ground: 0x4f4a40, intensity: 1.05 },
     sun: { color: 0xeaf2ff, intensity: 4.2, dir: SUN_DIR, dist: 40, box: [-34, 34, 24, -24], near: 5, far: 70, bias: -0.0006, normalBias: 0.03, needsShadow: true },
     fill: { color: 0x6f8fd8, intensity: 0.0, pos: [0, 10, 0] },
-    lamps: [{ pos: new THREE.Vector3(-4.5, 5.6, 0), color: 0xffd9a8, intensity: 70, dist: 16 }, { pos: new THREE.Vector3(4.5, 5.6, 0), color: 0xffd9a8, intensity: 70, dist: 16 }],
+    lamps: [{ pos: new THREE.Vector3(-4.5, 5.6, 0), color: 0xffd9a8, intensity: 20, dist: 14 }, { pos: new THREE.Vector3(4.5, 5.6, 0), color: 0xffd9a8, intensity: 20, dist: 14 }],
     decalAmbient: 0.4,
   };
   group.userData = { lampSpots: [], sky: null, field: arena.field, sunDir: SUN_DIR, env, paintable: [M.floor], update };

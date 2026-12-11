@@ -39,7 +39,7 @@ def tris(p, list_of_tris):
     mk._merge(p, tmp)
 
 
-def grid(parts_for, nx, ny, pos, keep):
+def grid(nx, ny, pos, keep):
     """A sheet of nx*ny cells; pos(i, j) -> point, keep(i, j) -> part or None for a hole."""
     tmps = {}
     for i in range(nx):
@@ -84,14 +84,15 @@ def hull(R, rnd):
     for s in (-1, 1):
         for j in range(NS):
             t0, t1 = max(0.0, j / NS - 0.012), (j + 1) / NS
-            ext = rnd.choice([0.0, 0.08, 0.2, 0.35, 0.5, 0.65]) if j < NS - 1 else rnd.uniform(0.0, 0.2)
+            ext = rnd.choice([0.0, 0.0, 0.1, 0.18, 0.28, 0.4])
             xs = [X0 - ext] + [x for x in XS if x > X0 - ext + 0.01]
+            slant = rnd.uniform(-0.16, 0.16) if ext > 0 else 0.0
             rings = []
             for k, x in enumerate(xs):
-                jag = (rnd.uniform(-0.12, 0.12) if k == 0 and ext > 0 else 0.0)
+                jb, jt = (slant, -slant) if k == 0 else (0.0, 0.0)
                 yb, yt = t0 * H(x), t1 * H(x)
-                rings.append([(x, yb, s * (zo(x, t0) + 0.022)), (x + jag, yt, s * zo(x, t1)),
-                              (x + jag, yt, s * max(zo(x, t1) - 0.05, 0.004)), (x, yb, s * max(zo(x, t0) - 0.028, 0.004))])
+                rings.append([(x + jb, yb, s * (zo(x, t0) + 0.022)), (x + jt, yt, s * zo(x, t1)),
+                              (x + jt, yt, s * max(zo(x, t1) - 0.05, 0.004)), (x + jb, yb, s * max(zo(x, t0) - 0.028, 0.004))])
             rings_loft(parts[strake_role(j)], rings)
     for r, p in parts.items():
         p.done(bevel=0.0, smooth=50, weighted=False)
@@ -197,13 +198,11 @@ def wreck(name, bow, seed):
         z = -0.9 + 1.5 * i / I
         d = 1.6 * j / J
         return (4.56 + 0.1 * math.sin(z * 4 + d * 2.4) * d / 1.6 + 0.08 * d, 4.84 - d, z + 0.06 * math.sin(d * 3))
-    grid(None, 0, 0, None, None)
-    grid_parts = {}
     def keep(i, j):
         if (i, j) in holes or 1.6 * (j + 1) / J > bottom[i]:
             return None
         return sl
-    grid(None, I, J, sail_pos, keep)
+    grid(I, J, sail_pos, keep)
     sl.done(bevel=0.0, smooth=70, weighted=False)
     # bow: stem, bowsprit, a gilded scroll | stern: sternpost, castle with lit windows, rudder
     st = Part(name + '_stem', 'timber', R)
@@ -212,7 +211,7 @@ def wreck(name, bow, seed):
         tube_path(st, [(9.22, 0.0, 0), (9.43, 1.2, 0), (9.6, 2.4, 0), (9.76, 3.45, 0), (9.88, 3.85, 0)], 0.12, seg=6)
         cyl(st, (8.9, 3.15, 0), (12.3, 4.38, 0), 0.15, 0.08, seg=10)
         for t in (0.25, 0.5, 0.78):
-            torus(rp_bow := st, (8.9 + 3.4 * t, 3.15 + 1.23 * t, 0), 0.14 - 0.05 * t, 0.025, axis=(0.94, 0.34, 0), seg=12, rseg=4)
+            torus(st, (8.9 + 3.4 * t, 3.15 + 1.23 * t, 0), 0.14 - 0.05 * t, 0.025, axis=(0.94, 0.34, 0), seg=12, rseg=4)
         spiral = [(9.86 + 0.3 * (1 - a / 10) * math.cos(a), 2.7 + 0.3 * (1 - a / 10) * math.sin(a), 0) for a in [k * 0.35 for k in range(24)]]
         tube_path(gd, spiral, 0.055, seg=6)
         sphere(gd, (9.72, 2.35, 0), 1.0, seg=12, rings=8, scale=(0.16, 0.42, 0.12))
@@ -226,15 +225,14 @@ def wreck(name, bow, seed):
             y0 = 2.9 + k * 0.2183
             box(cs, (6.1, y0 + 0.1092, 0), (3.02, 0.2183, 3.52))
         cs.done(bevel=0.012, seg=1)
-        box(dc2 := Part(name + '_castle_roof', 'deck', R), (6.1, 4.25, 0), (3.2, 0.08, 3.68))
-        dc2.done(bevel=0.01, seg=1)
+        roof = Part(name + '_castle_roof', 'deck', R)
+        box(roof, (6.1, 4.25, 0), (3.2, 0.08, 3.68))
+        roof.done(bevel=0.01, seg=1)
         for x in (4.62, 5.6, 6.6, 7.58):
             for s in (-1, 1):
                 box(st, (x, 4.5, s * 1.78), (0.07, 0.44, 0.07))
         for s in (-1, 1):
             box(st, (6.1, 4.72, s * 1.78), (3.04, 0.06, 0.09))
-        for z in (-1.78, 1.78):
-            pass
         box(st, (7.58, 4.72, 0), (0.09, 0.06, 3.6))
         wn = Part(name + '_win', 'win', R)
         for z in (-1.0, 0.0, 1.0):
@@ -318,13 +316,14 @@ def fallen_mast():
         if (i, j) in holes or (u < edge[j] * 0.3 and j > 2) or ((1 - u) < edge[j] * 0.25 and j < J - 2):
             return None
         return ss if 0.55 <= (j + 0.5) / J <= 0.7 else sl
-    grid(None, I, J, pos, keep)
+    grid(I, J, pos, keep)
     sl.done(bevel=0.0, smooth=70, weighted=False)
     ss.done(bevel=0.0, smooth=70, weighted=False)
     rp = Part('fm_rope', 'rope', R)
     for z in (4.6, 6.4, 8.0):
-        tube_path(rp, [(x + 0.3, 0.55, z), (x + 1.6, 0.2, z + 0.2), (x + 3.0, 0.2, z - 0.05)], 0.025, seg=5)
-    tube_path(rp, [(x + 0.2, 0.75, 9.5), (x + 1.2, 0.03, 10.4), (x + 1.8, 0.03, 9.6), (x + 1.3, 0.03, 9.0)], 0.03, seg=5)
+        pts = [pos(round((z + 0.15 * (k / 6) - 3.9) / 4.6 * I), round(k / 6 * J)) for k in range(7)]
+        tube_path(rp, [(px, py + 0.03, pz) for px, py, pz in pts], 0.022, seg=5)
+    tube_path(rp, [(x + 0.35, 0.62, 9.6), (x + 0.6, 0.06, 9.9), (x + 1.2, 0.03, 10.4), (x + 1.8, 0.03, 9.7), (x + 1.4, 0.03, 9.1), (x + 0.9, 0.03, 9.4)], 0.028, seg=5)
     rp.done(bevel=0.0, smooth=60)
     return R
 
@@ -513,7 +512,42 @@ def palm(name, seed):
     return R
 
 
-roots = [wreck('cove_bow', True, 11), wreck('cove_stern', False, 12), fallen_mast(), rowboat(), cannon(), barrel(),
+# ------------------------------------------------------------------ ghost ship on the horizon (one role)
+def ghost():
+    rnd = random.Random(9)
+    R = mk.root('cove_ghost')
+    g = Part('gh_ship', 'ghost', R)
+    secs = []
+    for k in range(25):
+        x = -9.3 + 18.6 * k / 24
+        ax = abs(x) - 1.2 + 1.2
+        w = W(abs(x)) if abs(x) > 1.2 else 2.2
+        hh = H(abs(x)) + (0.9 if x < -4.5 else 0.0)
+        secs.append((x, [(w * HW(t / 6) + 0.02, t / 6 * hh) for t in range(7)] + [(-(w * HW(t / 6) + 0.02), t / 6 * hh) for t in range(6, -1, -1)]))
+    mk.loft(g, secs, axis='x')
+    box(g, (-6.2, 4.2, 0), (4.2, 1.6, 3.4))                              # stern castle
+    cyl(g, (8.9, 3.4, 0), (13.5, 5.2, 0), 0.18, 0.08, seg=6)              # bowsprit
+    for mx, h in ((-3.5, 13.0), (1.2, 16.0), (5.6, 12.0)):
+        cyl(g, (mx, 2.9, 0), (mx, 2.9 + h, 0), 0.28, 0.16, seg=8)
+        for y, half in ((0.45, 3.6), (0.8, 2.6)):
+            cyl(g, (mx, 2.9 + h * y, -half), (mx, 2.9 + h * y, half), 0.1, seg=6)
+    g.done(bevel=0.0, smooth=40)
+    sl = Part('gh_sails', 'ghost', R)
+    for mx, h in ((-3.5, 13.0), (1.2, 16.0), (5.6, 12.0)):
+        for y0, y1, half in ((0.45, 0.78, 3.5), (0.8, 0.98, 2.5)):
+            I, J = 8, 6
+            holes = {(rnd.randrange(1, I - 1), rnd.randrange(1, J - 1)) for _ in range(4)}
+            bottom = [rnd.uniform(0.65, 1.0) for _ in range(I)]
+            def pos(i, j, mx=mx, h=h, y0=y0, y1=y1, half=half):
+                z = -half + 2 * half * i / I
+                v = j / J
+                return (mx + 0.35 + 0.6 * math.sin(math.pi * v) * (1 - (z / half) ** 2), 2.9 + h * (y0 + (y1 - y0) * (1 - v)) - 0.1, z)
+            grid(I, J, pos, lambda i, j: None if (i, j) in holes or (j + 1) / J > bottom[i] else sl)
+    sl.done(bevel=0.0, smooth=70, weighted=False)
+    return R
+
+
+roots = [ghost(), wreck('cove_bow', True, 11), wreck('cove_stern', False, 12), fallen_mast(), rowboat(), cannon(), barrel(),
          palm('cove_palm_a', 31), palm('cove_palm_b', 32)]
 mk.finish_and_export(os.path.abspath(OUT), roots)
 if PREV:

@@ -1,61 +1,140 @@
-// Visual paint effects: world decals (via PaintMarks), splats stuck to characters, burst particles.
+// Visual paint effects: floor paint (PaintLayer), wall decals with drips (PaintMarks), splats stuck to
+// characters, burst particles whose droplets also land as small dots on the floor.
+// Sizes are deliberately bigger than real paintball splats: the yard is meant to get colourful.
 import * as THREE from 'three';
 
+const MAX_PARTS = 320;
+const TAU = Math.PI * 2;
+
 export class PaintSplat {
-  constructor(scene, paintMarks, rng) {
+  constructor(scene, paintMarks, rng, paintLayer = null) {
     this.scene = scene;
     this.marks = paintMarks;
+    this.layer = paintLayer;
+    this._trail = new WeakMap();
     this.rng = rng; // render-only RNG (does not affect the simulation)
-    this.bursts = [];
-    const geo = new THREE.SphereGeometry(1, 6, 4);
-    this.burstGeo = geo;
-    this.splatGeo = new THREE.SphereGeometry(1, 10, 6);
+    this.parts = [];
+    this.mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), new THREE.MeshBasicMaterial({ color: 0xffffff }), MAX_PARTS);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.count = 0;
+    this.mesh.frustumCulled = false;
+    this.mesh.setColorAt(0, new THREE.Color());
+    this.mesh.name = 'paintDroplets';
+    scene.add(this.mesh);
+    this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._s = new THREE.Vector3();
   }
 
-  world(point, normal, color) {
-    this.marks.add(point, normal, color, 0.35 + this.rng.next() * 0.35, this.rng.next() * Math.PI * 2);
-    this.burst(point, normal, color);
-  }
-
-  // Stick a flattened blob of paint to the closest bone of the character view.
-  character(view, point, color) {
-    let best = null, bd = Infinity;
-    const wp = new THREE.Vector3();
-    for (const b of Object.values(view.character.bones)) {
-      b.getWorldPosition(wp);
-      const d = wp.distanceToSquared(point);
-      if (d < bd) { bd = d; best = b; }
+  // e: the splat event ({ ball, box, grenade }) for travel direction and the surface that was hit
+  world(point, normal, color, e = {}) {
+    const rng = this.rng, grenade = !!e.grenade;
+    if (this.layer && !e.box && normal.y > 0.9 && point.y < 0.05) {
+      // floor: a big splat stretched along the ball's travel, plus droplets thrown forward
+      let ang = rng.next() * TAU, stretch = 1;
+      const v = e.ball?.vel;
+      if (v) {
+        const hs = Math.hypot(v.x, v.z);
+        if (hs > 1e-3) { ang = Math.atan2(v.z, v.x); stretch = 1 + Math.min(0.9, (hs / (Math.abs(v.y) + 1e-3)) * 0.12); }
+      }
+      const size = grenade ? 1.7 + rng.next() * 1.0 : 1.25 + rng.next() * 0.75;
+      this.layer.stamp(point.x, point.z, color, size * stretch, size, ang, Math.floor(rng.next() * 3));
+      const drops = grenade ? 3 : 4 + Math.floor(rng.next() * 4);
+      for (let i = 0; i < drops; i++) {
+        const a = ang + (rng.next() - 0.5) * (v ? 1.1 : TAU);
+        const d = size * (0.5 + rng.next() * 0.8) * (v ? stretch : 1);
+        const s = 0.07 + rng.next() * 0.18;
+        this.layer.stamp(point.x + Math.cos(a) * d, point.z + Math.sin(a) * d, color, s * 1.5, s, a, Math.floor(rng.next() * 3));
+      }
+    } else {
+      // wall / cover / net: decal clipped to the box, drips on vertical faces
+      const can = e.box?.kind === 'can';
+      const size = (grenade ? 1.3 + rng.next() * 0.7 : 0.85 + rng.next() * 0.5) * (can ? 0.7 : 1);
+      this.marks.add(point, normal, color, size, rng.next() * TAU, { box: e.box, cell: Math.floor(rng.next() * 3) });
+      if (Math.abs(normal.y) < 0.3 && !can && rng.chance(0.75)) {
+        const off = (rng.next() - 0.5) * size * 0.4;
+        const side = new THREE.Vector3(-normal.z, 0, normal.x).normalize();
+        const top = point.clone().addScaledVector(side, off);
+        top.y -= size * 0.1;
+        this.marks.drip(top, normal, color, size * (0.35 + rng.next() * 0.2), size * (0.9 + rng.next() * 1.1), e.box);
+      }
     }
-    if (!best) return;
-    const blob = new THREE.Mesh(this.splatGeo, new THREE.MeshStandardMaterial({ color, roughness: 0.2 }));
-    blob.scale.set(0.085, 0.07, 0.085);
-    best.worldToLocal(blob.position.copy(point));
-    best.add(blob);
-    view.splats.push(blob);
-    this.burst(point, new THREE.Vector3(0, 1, 0), color, 1.6);
+    this.burst(point, normal, color, grenade ? 1.4 : 1);
   }
 
-  burst(point, normal, color, scale = 1) {
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 });
+  // Paintballs shed droplets in flight: every ~1.6 m a small dot lands on the floor below.
+  trail(balls) {
+    if (!this.layer) return;
+    const rng = this.rng;
+    for (const b of balls) {
+      if (!b.alive || b.pos.y > 4) continue;
+      let t = this._trail.get(b);
+      if (!t) { t = { x: b.pos.x, z: b.pos.z, next: 1 + rng.next() * 1.5 }; this._trail.set(b, t); continue; }
+      const d = Math.hypot(b.pos.x - t.x, b.pos.z - t.z);
+      if (d < t.next) continue;
+      t.x = b.pos.x; t.z = b.pos.z; t.next = 1.1 + rng.next() * 1.0;
+      const s = 0.1 + rng.next() * 0.17;
+      const a = Math.atan2(b.vel.z, b.vel.x);
+      this.layer.stamp(b.pos.x + (rng.next() - 0.5) * 0.3, b.pos.z + (rng.next() - 0.5) * 0.3, b.color, s * 1.6, s, a, Math.floor(rng.next() * 3));
+    }
+  }
+
+  // Grenade burst close to the floor: a large pool of paint under it.
+  pool(pos, color, radius) {
+    if (!this.layer || pos.y > 1.6) return;
+    const rng = this.rng, r = radius * (1 - pos.y / 2.4);
+    this.layer.stamp(pos.x, pos.z, color, r * 2, r * 2, rng.next() * TAU, Math.floor(rng.next() * 3));
     for (let i = 0; i < 6; i++) {
-      const p = new THREE.Mesh(this.burstGeo, mat);
-      p.scale.setScalar(0.025 * scale);
-      p.position.copy(point);
+      const a = rng.next() * TAU, d = r * (0.8 + rng.next() * 0.5), s = r * (0.3 + rng.next() * 0.3);
+      this.layer.stamp(pos.x + Math.cos(a) * d, pos.z + Math.sin(a) * d, color, s, s, rng.next() * TAU, Math.floor(rng.next() * 3));
+    }
+  }
+
+  // Paint on a character sticks to its animated rig (see CharacterView.addPaint).
+  character(view, point, color, { scale = 1, blobs = 3, burst = true } = {}) {
+    for (let i = 0; i < blobs; i++) {
+      const p = point.clone().add(new THREE.Vector3(this.rng.next() - 0.5, this.rng.next() - 0.5, this.rng.next() - 0.5).multiplyScalar(0.16 * scale));
+      view.addPaint(p, color, this.rng, i === 0 ? 1.25 * scale : 0.7 * scale);
+    }
+    if (burst) this.burst(point, new THREE.Vector3(0, 1, 0), color, 1.6);
+  }
+
+  // Droplets: one instanced mesh for all bursts (shrink out instead of per-particle opacity).
+  burst(point, normal, color, scale = 1) {
+    for (let i = 0; i < 7; i++) {
+      if (this.parts.length >= MAX_PARTS) this.parts.shift();
       const v = normal.clone().multiplyScalar(1.5 + this.rng.next() * 2)
         .add(new THREE.Vector3(this.rng.next() - 0.5, this.rng.next() * 0.8, this.rng.next() - 0.5).multiplyScalar(3));
-      this.scene.add(p);
-      this.bursts.push({ mesh: p, vel: v, life: 0.35 + this.rng.next() * 0.2 });
+      const life = 0.3 + this.rng.next() * 0.25;
+      this.parts.push({ pos: point.clone(), vel: v, life, max: life, size: (0.018 + this.rng.next() * 0.018) * scale, color: new THREE.Color(color) });
     }
   }
 
   update(dt) {
-    for (const b of this.bursts) {
-      b.life -= dt;
-      b.vel.y -= 9.81 * dt;
-      b.mesh.position.addScaledVector(b.vel, dt);
-      b.mesh.material.opacity = Math.max(0, b.life * 2.5);
-      if (b.life <= 0) { this.scene.remove(b.mesh); }
+    let n = 0;
+    for (const p of this.parts) {
+      p.life -= dt;
+      if (p.life <= 0) continue;
+      p.vel.y -= 9.81 * dt;
+      p.pos.addScaledVector(p.vel, dt);
+      if (p.pos.y < 0.01) {
+        p.pos.y = 0.01; p.vel.set(0, 0, 0);
+        if (!p.landed && this.layer) {
+          // droplets leave small dots where they land
+          p.landed = true;
+          const s = p.size * (4 + this.rng.next() * 3);
+          this.layer.stamp(p.pos.x, p.pos.z, p.color, s, s, this.rng.next() * TAU, Math.floor(this.rng.next() * 3));
+        }
+      }
+      this._s.setScalar(p.size * Math.min(1, p.life / p.max * 1.6));
+      this._m.compose(p.pos, this._q, this._s);
+      this.mesh.setMatrixAt(n, this._m);
+      this.mesh.setColorAt(n, p.color);
+      n++;
     }
-    this.bursts = this.bursts.filter((b) => b.life > 0);
+    this.parts = this.parts.filter((p) => p.life > 0);
+    this.mesh.count = n;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
+
+  clear() { this.parts.length = 0; this.mesh.count = 0; }
 }

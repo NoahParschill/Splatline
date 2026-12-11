@@ -80,7 +80,7 @@ void main() {
   vec2 w = aXform.xy + vec2(l.x * c - l.y * s, l.x * s + l.y * c);
   vec2 uv = (w - uRect.xy) * uRect.zw;
   gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
-  vec2 cell = vec2(mod(aXform.w, 2.0), floor(aXform.w / 2.0));
+  vec2 cell = vec2(mod(aXform.w, 2.0), 1.0 - floor(aXform.w / 2.0));   // canvas row 0 = top = v 0.5..1
   vUv = ((position.xy + 0.5) + cell) * 0.5;
   vColor = aColor;
 }`;
@@ -174,6 +174,21 @@ export class PaintLayer {
     } else this.needsClear = true;
   }
 
+  // Another map: the paint covers a new floor rectangle (and starts empty).
+  setRect(rect) {
+    const r = this.rect;
+    if (r.minX === rect.minX && r.maxX === rect.maxX && r.minZ === rect.minZ && r.maxZ === rect.maxZ) { this.clear(); return; }
+    this.rect = rect;
+    const w = rect.maxX - rect.minX, d = rect.maxZ - rect.minZ;
+    this.uniforms.paintRect.value.set(rect.minX, rect.minZ, 1 / w, 1 / d);
+    const old = this.rt;
+    this.rt = this._target(this.res);
+    this.uniforms.paintMap.value = this.rt.texture;
+    this.uniforms.paintTexel.value.set(1 / this.rt.width, 1 / this.rt.height);
+    old?.dispose();
+    this.clear();
+  }
+
   // Queue a stamp. sx along `angle` (x/z plane, radians from +x towards +z), sz across it.
   stamp(x, z, color, sx, sz = sx, angle = 0, cell = 0) {
     const r = this.rect;
@@ -249,8 +264,12 @@ export class PaintLayer {
   // Make a floor material show the paint: colour, gloss and a slightly raised edge. Only fragments
   // at floor height (y < 6 cm) are painted, so the same material can also be used elsewhere.
   apply(material) {
+    if (material.userData.paintLayer === this) return;
+    material.userData.paintLayer = this;
     const u = this.uniforms;
-    material.onBeforeCompile = (sh) => {
+    const prev = material.onBeforeCompile, prevKey = material.customProgramCacheKey;
+    material.onBeforeCompile = (sh, r) => {
+      prev.call(material, sh, r);
       sh.uniforms.paintMap = u.paintMap;
       sh.uniforms.paintRect = u.paintRect;
       sh.uniforms.paintTexel = u.paintTexel;
@@ -277,7 +296,7 @@ export class PaintLayer {
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
   totalEmissiveRadiance += pTex.rgb * 0.07;`);
     };
-    material.customProgramCacheKey = () => 'groundPaint1';
+    material.customProgramCacheKey = () => `groundPaint1|${prevKey.call(material)}`;
     material.needsUpdate = true;
   }
 }

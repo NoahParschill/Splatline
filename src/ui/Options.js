@@ -2,9 +2,10 @@
 // touch layout, auto-fire. Every change is written to localStorage (Settings.js).
 import { PRESETS } from '../perf/Quality.js';
 import { saveSettings } from './Settings.js';
+import { MAPS, MAP_IDS } from '../world/Arena.js';
 
 export class Options {
-  constructor(root, { quality, input, touch, hud, audio, settings, onClose, onChange, onBots, onDifficulty }) {
+  constructor(root, { quality, input, touch, hud, audio, settings, onClose, onChange, onBots, onDifficulty, onMap, getMap, onMode, getMode, onMenu, isGuest }) {
     this.quality = quality;
     this.input = input;
     this.touch = touch;
@@ -26,7 +27,10 @@ export class Options {
         <label><input type="checkbox" data-opt="shadows"> Shadows</label>
         <label><input type="checkbox" data-opt="perf"> Performance HUD</label>
         <h3>MATCH</h3>
-        <label>Opponents<select data-opt="bots"><option value="1">1 bot</option><option value="2">2 bots</option><option value="3">3 bots</option></select></label>
+        <p class="note" data-opt="guest">The host picks map, mode and opponents of this online game.</p>
+        <label>Mode<select data-opt="mode"><option value="coop">Team vs bots</option><option value="ffa">Free for all</option></select></label>
+        <label>Map<select data-opt="map">${MAP_IDS.map((id) => `<option value="${id}">${MAPS[id].name}</option>`).join('')}</select></label>
+        <label>Opponents<select data-opt="bots">${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}">${n} bot${n > 1 ? 's' : ''}</option>`).join('')}</select></label>
         <label>Difficulty<select data-opt="difficulty"><option value="easy">Easy</option><option value="normal">Normal</option><option value="hard">Hard</option></select></label>
         <h3>CONTROLS</h3>
         <label>Mouse sensitivity <span data-val="mouse"></span><input type="range" min="0.0005" max="0.006" step="0.0001" data-opt="mouse"></label>
@@ -38,8 +42,9 @@ export class Options {
         <h3>AUDIO</h3>
         <label>Volume <span data-val="volume"></span><input type="range" min="0" max="1" step="0.05" data-opt="volume"></label>
         <label><input type="checkbox" data-opt="mute"> Mute</label>
-        <p class="note">The browser renders at your display's refresh rate. Lower the preset or resolution scale until the frame-time graph stays under the dashed 144 Hz line. Settings are saved on this device.</p>
-        <button data-opt="close">RESUME</button>
+        <p class="note">The browser renders at your display's refresh rate. Lower the preset or resolution scale until the frame-time graph stays under the dashed 144 Hz line. On a PC the game always starts on Ultra; the other settings are saved on this device.</p>
+        <div class="net-box" data-opt="netbox"></div>
+        <div class="opt-buttons"><button data-opt="close">RESUME</button><button data-opt="menu" class="alt">MAIN MENU</button></div>
       </div>`;
     root.appendChild(this.el);
     this.hide();
@@ -47,7 +52,6 @@ export class Options {
     const val = (k, v) => { this.el.querySelector(`[data-val="${k}"]`).textContent = v; };
     const st = settings;
     const save = () => {
-      st.preset = quality.preset === 'custom' ? st.preset : quality.preset;
       st.mouse = input.mouseSensitivity; st.touchSens = input.touchSensitivity; st.invertY = input.invertY;
       st.touchScale = touch ? touch.layoutScale : 1;
       saveSettings(st);
@@ -69,6 +73,14 @@ export class Options {
       $('ai').checked = hud.showAI;
       $('bots').value = String(st.bots);
       $('difficulty').value = st.difficulty;
+      $('map').value = getMap?.() || st.map;
+      const mode = getMode?.() || st.mode;
+      $('mode').value = mode;
+      // online guests watch the host's choice; free for all always has four players
+      const guest = !!isGuest?.();
+      $('guest').style.display = guest ? '' : 'none';
+      for (const k of ['mode', 'map', 'bots', 'difficulty']) $(k).disabled = guest;
+      if (mode === 'ffa') $('bots').disabled = true;
     };
     this.sync = sync;
     sync();
@@ -86,7 +98,10 @@ export class Options {
     $('ai').addEventListener('change', (e) => { hud.showAI = e.target.checked; });
     $('bots').addEventListener('change', (e) => { st.bots = Number(e.target.value); save(); this.onBots(st.bots); });
     $('difficulty').addEventListener('change', (e) => { st.difficulty = e.target.value; save(); this.onDifficulty(st.difficulty); });
+    $('map').addEventListener('change', (e) => { st.map = e.target.value; save(); onMap?.(st.map); });
+    $('mode').addEventListener('change', (e) => { st.mode = e.target.value; save(); onMode?.(st.mode); sync(); });
     $('close').addEventListener('click', () => this.hide(true));
+    $('menu').addEventListener('click', () => onMenu?.());
     this.el.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
   }
 

@@ -24,15 +24,15 @@ test.describe('AI + determinism in the browser (headless mode)', () => {
   });
 
   test('live game: bot perceives, moves and the HUD shows its state', async ({ page }) => {
-    await page.goto('/?seed=99');
+    await page.goto('/?seed=99&autostart=1');
     await page.waitForFunction(() => document.body.dataset.ready === '1');
+    const start = await page.evaluate(() => window.__game.api.state().bot.pos);
     await page.waitForTimeout(6000);
     const s = await page.evaluate(() => ({
       bot: window.__game.api.state().bot,
       events: window.__game.ai[0].bb.events.map((e) => e.type),
     }));
     expect(s.events.length).toBeGreaterThan(0);
-    const start = [0, 0, -18.6];
     const moved = Math.hypot(s.bot.pos[0] - start[0], s.bot.pos[2] - start[2]);
     expect(moved > 1 || !s.bot.alive).toBe(true);
   });

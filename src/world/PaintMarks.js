@@ -23,7 +23,9 @@ export class PaintMarks {
       alphaMap: paintAtlas(), transparent: true, depthWrite: false, roughness: 0.18, metalness: 0,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
+    this.ambient = { value: 1 };     // dark maps: wall paint takes less of the hemisphere light
     mat.onBeforeCompile = (sh) => {
+      sh.uniforms.decalAmbient = this.ambient;
       sh.vertexShader = 'attribute vec2 aCell;\nattribute vec3 aBoxMin;\nattribute vec3 aBoxMax;\nvarying vec3 vDecalW;\nvarying vec3 vBoxMin;\nvarying vec3 vBoxMax;\nvarying vec3 vDecalT;\nvarying vec3 vDecalB;\n' + sh.vertexShader
         .replace('#include <uv_vertex>', '#include <uv_vertex>\n  vAlphaMapUv = vAlphaMapUv * 0.5 + aCell;')
         .replace('#include <project_vertex>', `#include <project_vertex>
@@ -31,7 +33,7 @@ export class PaintMarks {
   vBoxMin = aBoxMin; vBoxMax = aBoxMax;
   vDecalT = normalize((modelViewMatrix * instanceMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz);
   vDecalB = normalize((modelViewMatrix * instanceMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);`);
-      sh.fragmentShader = 'varying vec3 vDecalW;\nvarying vec3 vBoxMin;\nvarying vec3 vBoxMax;\nvarying vec3 vDecalT;\nvarying vec3 vDecalB;\n' + sh.fragmentShader
+      sh.fragmentShader = 'uniform float decalAmbient;\nvarying vec3 vDecalW;\nvarying vec3 vBoxMin;\nvarying vec3 vBoxMax;\nvarying vec3 vDecalT;\nvarying vec3 vDecalB;\n' + sh.fragmentShader
         .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
   if (any(lessThan(vDecalW, vBoxMin - 0.02)) || any(greaterThan(vDecalW, vBoxMax + 0.02))) discard;`)
         // crisp, anti-aliased edge from the blob field (instead of a hard alpha test)
@@ -44,9 +46,10 @@ export class PaintMarks {
     float hx = smoothstep(0.45, 0.7, texture2D(alphaMap, vAlphaMapUv + vec2(e, 0.0)).g) - smoothstep(0.45, 0.7, texture2D(alphaMap, vAlphaMapUv - vec2(e, 0.0)).g);
     float hy = smoothstep(0.45, 0.7, texture2D(alphaMap, vAlphaMapUv + vec2(0.0, e)).g) - smoothstep(0.45, 0.7, texture2D(alphaMap, vAlphaMapUv - vec2(0.0, e)).g);
     normal = normalize(normal - (vDecalT * hx + vDecalB * hy) * 0.8); }`)
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * 0.07;');
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * 0.07 * decalAmbient;')
+        .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n  irradiance *= decalAmbient;');
     };
-    mat.customProgramCacheKey = () => 'paintDecal2';
+    mat.customProgramCacheKey = () => 'paintDecal3';
     this.mesh = new THREE.InstancedMesh(geo, mat, max);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.setColorAt(0, new THREE.Color());
@@ -81,7 +84,7 @@ export class PaintMarks {
   _write(i, color, cell, box) {
     this.mesh.setMatrixAt(i, this._m);
     this.mesh.setColorAt(i, this._c.set(color));
-    this.aCell.setXY(i, (cell % 2) * 0.5, Math.floor(cell / 2) * 0.5);
+    this.aCell.setXY(i, (cell % 2) * 0.5, (1 - Math.floor(cell / 2)) * 0.5);   // canvas row 0 = top = v 0.5..1
     if (box) { this.aBoxMin.setXYZ(i, box.min.x, box.min.y, box.min.z); this.aBoxMax.setXYZ(i, box.max.x, box.max.y, box.max.z); }
     else { this.aBoxMin.setXYZ(i, -FAR, -FAR, -FAR); this.aBoxMax.setXYZ(i, FAR, FAR, FAR); }
     this.mesh.count = this.count;
@@ -116,6 +119,8 @@ export class PaintMarks {
     this._m.compose(this._p, this._q, this._s);
     this._write(i, color, 3, box);
   }
+
+  setAmbient(k) { this.ambient.value = k; }
 
   clear() { this.count = 0; this.next = 0; this.mesh.count = 0; }
 }

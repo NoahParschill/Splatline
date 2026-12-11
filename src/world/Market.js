@@ -7,9 +7,9 @@
 // Point-symmetric like the other maps: pieces are written in north-half coordinates (MapKit.Kit).
 import * as THREE from 'three';
 import { Occluders } from './Occluders.js';
-import { boxAt, setColor, worldUV, canvasTexture, lcg } from './ViewKit.js';
+import { boxAt, worldUV, canvasTexture, lcg } from './ViewKit.js';
 import { bakedMaterial } from './BakedLight.js';
-import { Kit, darken, lighten, at, cyl, colored, panel, face, turn, boxAO, buildBuckets, skyDome, weather } from './MapKit.js';
+import { Kit, darken, at, cyl, colored, panel, face, tri, turn, boxAO, buildBuckets, skyDome, weather } from './MapKit.js';
 
 const HX = 30, HZ = 20;
 const TEAM = [0x19d3ff, 0xff2e88];                       // ALPHA cyan, BRAVO magenta
@@ -21,6 +21,9 @@ const WALLS = [0x6e6a72, 0x8a7a6a, 0x5d6b78, 0x7a5d5a, 0x9a9488, 0x5a6a5e, 0x847
 const RED = 0xb8322a, DARKP = 0x17171d, WARM = 0xffb36b, COOL = 0xcfe4ff;
 const hUV = (k) => { const c = k % 4, r = Math.floor(k / 4); return [c / 4, 1 - (r + 1) / 8, c / 4 + 0.25, 1 - r / 8]; };
 const vUV = (k) => [k / 16, 0, (k + 1) / 16, 0.5];
+// window atlas: 8 home windows (256 px) on top, 4 shop interiors (512 x 256) below
+const winUV = (k) => { const c = k % 4, r = Math.floor(k / 4); return [c / 4, 1 - (r + 1) / 4, c / 4 + 0.25, 1 - r / 4]; };
+const shopUV = (k) => { const c = k % 2, r = 2 + Math.floor(k / 2); return [c / 2, 1 - (r + 1) / 4, c / 2 + 0.5, 1 - r / 4]; };
 
 // ------------------------------------------------------------------ small pieces
 function lamp(K, x, y, z, color, power, range, los = false) {
@@ -57,7 +60,7 @@ function lanternString(K, a, b, n, sag = 0.7, cols = [0xff5a36, 0xff7a3a, 0xffc0
   for (let i = 1; i <= n; i++) {
     const t = i / (n + 1), p = new THREE.Vector3(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t - sag * 4 * t * (1 - t) - 0.55, a[2] + (b[2] - a[2]) * t);
     paperLantern(K, p.x, p.y, p.z, cols[i % cols.length]);
-    if (i % 3 === 2) { lamp(K, p.x, p.y, p.z, 0xff7a40, 1.1, 6); reflection(K, p.x, p.z, 0.9, 0, -1, 0xff6a3a, 0.9, 0.55); }
+    if (i % 2 === 1) { lamp(K, p.x, p.y, p.z, 0xff8a50, 1.5, 6.5); reflection(K, p.x, p.z, 0.9, 0, -1, 0xff6a3a, 0.9, 0.45); }
   }
 }
 function cable(K, a, b, sag) {
@@ -67,14 +70,18 @@ function cable(K, a, b, sag) {
   K.geo('paint', colored(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 0.025, 4), 0x0e0e10));
 }
 function stool(K, x, z, col) {
+  K.solid([x - 0.2, 0.4, z - 0.2], [x + 0.2, 0.48, z + 0.2], 'low');          // the seat (shots pass between the legs)
   if (!K.view) return;
   K.geo('paint', colored(at(new THREE.CylinderGeometry(0.2, 0.24, 0.05, 12), x, 0.45, z), col));
   for (const [dx, dz] of [[-0.15, -0.15], [0.15, -0.15], [-0.15, 0.15], [0.15, 0.15]]) K.geo('paint', colored(at(cyl(0.025, 0.45, 5), x + dx, 0.22, z + dz), col));
 }
 function table(K, x, z) {
-  K.box([x - 0.8, 0, z - 0.8], [x + 0.8, 0.75, z + 0.8], 'paint', 0xffffff, { solid: true, kind: 'low' });
-  K.b && K.b.groups.get('paint')?.pop();                                    // collision only: the look follows
-  if (!K.view) return;
+  K.disc(x, z, 0.48, 0.05, 'low', 0.715);                                     // round table top on a thin stand
+  K.round(x, z, 0.05, 0.7);
+  if (!K.view) {
+    [[-0.68, 0], [0.68, 0], [0, -0.68], [0, 0.68]].forEach(([dx, dz]) => stool(K, x + dx, z + dz, 0));
+    return;
+  }
   const top = [0xe8e2d0, 0xd84b3a, 0x3a7fd8][Math.abs(Math.round(x * 7 + z * 3)) % 3];
   K.geo('paint', colored(at(cyl(0.48, 0.04, 18), x, 0.74, z), top));
   K.geo('paint', colored(at(cyl(0.04, 0.72, 6), x, 0.36, z), 0x8a8a8a));
@@ -105,14 +112,14 @@ function facadeRow(K, o, a, n, L, seed) {
     const shop = rnd() < 0.62, nc = NEON[Math.floor(rnd() * NEON.length)];
     if (shop) {
       const inside = rnd() < 0.5 ? WARM : COOL;
-      Q('glow', panel(bw - 1.2, 2.3), u + bw / 2, 1.45, 0.02, darken(inside, 0.15));
+      Q('win', panel(bw - 1.2, 2.3, shopUV(Math.floor(rnd() * 4))), u + bw / 2, 1.45, 0.02, inside);
       for (const [du, w2] of [[0.6, 0.08], [bw - 0.68, 0.08], [bw / 2 - 0.04, 0.08]]) B(u + du, 0.3, 0, u + du + w2, 2.6, 0.08, 'paint', 0x2a2a30);
       B(u + 0.6, 0.0, 0, u + bw - 0.6, 0.3, 0.12, 'paint', 0x2a2a30);
       B(u + 0.6, 2.6, 0, u + bw - 0.6, 2.72, 0.1, 'paint', 0x2a2a30);
-      neon(K, hUV(3 + Math.floor(rnd() * 13)), ...P(u + bw / 2, 3.95, 0.04).flatMap((c, i) => (i === 1 ? [c] : [c])), Math.min(3.6, bw - 0.9), 0.82, n[0], n[2], nc, { refl: 3.2, light: 1.3 });
-      const wl = P(u + bw / 2, 1.4, 1.3);
-      lamp(K, wl[0] / K.s * K.s, 1.4, wl[2], inside, 1.2, 5.5);
-      reflection(K, ...[P(u + bw / 2, 0, 0.1)].map((p) => [p[0], p[2]]).flat(), bw - 1.4, n[0], n[2], inside, 2.4, 0.6);
+      neon(K, hUV(3 + Math.floor(rnd() * 13)), ...P(u + bw / 2, 3.95, 0.04), Math.min(3.6, bw - 0.9), 0.82, n[0], n[2], nc, { refl: 3.2, light: 1.3 });
+      const wl = P(u + bw / 2, 1.4, 1.3), fl = P(u + bw / 2, 0, 0.1);
+      lamp(K, wl[0], 1.4, wl[2], inside, 1.2, 5.5);
+      reflection(K, fl[0], fl[2], bw - 1.4, n[0], n[2], inside, 2.4, 0.6);
       if (rnd() < 0.6) {   // striped awning
         const c1 = [0xc23b2a, 0x2a6bc2, 0x2a8a4a, 0xd8a020][Math.floor(rnd() * 4)];
         for (let i = 0; i < Math.floor((bw - 0.4) / 0.45); i++) {
@@ -129,8 +136,8 @@ function facadeRow(K, o, a, n, L, seed) {
     for (let f = 0, y = 4.6; y + 1.5 < Ht - 0.5; f++, y += 2.8) {
       const balcony = rnd() < 0.22;
       for (let c = 0; c < cols; c++) {
-        const cu = u + 0.2 + step * (c + 0.5), lit = rnd(), col = lit < 0.45 ? 0x1b2030 : lit < 0.75 ? darken(WARM, 0.25) : lit < 0.92 ? darken(COOL, 0.3) : 0x5a7cff;
-        Q('glow', panel(1.0, 1.35), cu, y + 0.7, 0.02, col);
+        const cu = u + 0.2 + step * (c + 0.5), lit = rnd(), col = lit < 0.42 ? 0xffffff : lit < 0.74 ? darken(WARM, 0.2) : lit < 0.92 ? darken(COOL, 0.25) : 0x7a8cff;
+        Q('win', panel(1.0, 1.35, winUV(lit < 0.42 ? 5 : [0, 1, 2, 3, 4, 6, 7][Math.floor(rnd() * 7)])), cu, y + 0.7, 0.02, col);
         B(cu - 0.56, y - 0.06, 0, cu + 0.56, y + 0.02, 0.14, 'paint', darken(tint, 0.25));
         B(cu - 0.56, y + 1.38, 0, cu + 0.56, y + 1.45, 0.08, 'paint', darken(tint, 0.25));
         if (!balcony && rnd() < 0.3) { B(cu - 0.4, y - 0.62, 0, cu + 0.4, y - 0.08, 0.42, 'paint', 0xd8d8d2); Q('paint', new THREE.CircleGeometry(0.2, 12), cu, y - 0.35, 0.43, 0x3a3a3a); }
@@ -148,7 +155,7 @@ function facadeRow(K, o, a, n, L, seed) {
       const c = P(su, 7.4, 0.9);
       K.geo('paint', colored(turn(new THREE.BoxGeometry(0.16, 4.2, 1.2), n[0], n[2]).translate(c[0], 7.4, c[2]), DARKP));
       for (const d of [1, -1]) K.geo('neon', colored(turn(panel(1.0, 3.9, vUV(wi)), a[0] * d, a[2] * d).translate(c[0] + a[0] * d * 0.09, 7.4, c[2] + a[2] * d * 0.09), vc));
-      lamp(K, c[0] / K.s * K.s, 6.5, c[2], vc, 1.4, 8);
+      lamp(K, c[0], 6.5, c[2], vc, 1.4, 8);
       const g = P(su, 0, 1.4);
       reflection(K, g[0] - a[0] * 0.5, g[2] - a[2] * 0.5, 1.0, n[0], n[2], vc, 2.5, 0.7);
     }
@@ -161,13 +168,14 @@ function teahouse(K) {
   K.solid([-10.5, 0, 18.4], [10.5, 12, 21], 'tall');
   K.solid([-10.2, 3.0, 15.0], [10.2, 3.4, 18.4], 'roof');
   for (const x of [-8.4, -3.6, 3.6, 8.4]) K.box([x - 0.22, 0, 15.0], [x + 0.22, 3.0, 15.44], 'paint', RED, { kind: 'tall', seg: 0 });
+  for (const x of [-9.5, 9.5]) K.solid([x - 0.5, 0, 17.6], [x + 0.5, 0.9, 18.4], 'low');
   if (!K.view) return;
   K.box([-10.5, 0, 18.4], [10.5, 13.6, 21], 'wall', 0x5a4038, { solid: false, uv: 3 });
   K.box([-10.4, 3.0, 14.9], [10.4, 3.4, 18.4], 'paint', 0x2a1a18, { solid: false });
   K.box([-10.5, 3.4, 14.85], [10.5, 3.55, 15.1], 'paint', RED, { solid: false });
   for (const x of [-10.2, -8.4, -3.6, 3.6, 8.4, 10.2]) K.box([x - 0.3, 0, 14.95], [x + 0.3, 0.25, 15.5], 'paint', 0x2a2a2a, { solid: false });
   // the team's sign standing on the colonnade roof, team banners on the wall above
-  neon(K, hUV(K.team ? H.bravo : H.alpha), 0, 4.35, 15.25, 7.2, 1.7, 0, -1, tc, { refl: 7, light: 3.2, range: 11 });
+  neon(K, hUV(K.team ? H.bravo : H.alpha), 0, 4.35, 15.25, 7.2, 1.7, 0, -1, tc, { refl: 3.2, light: 3.2, range: 11 });
   for (const x of [-7.5, 7.5]) {
     K.box([x - 0.75, 5.0, 18.28], [x + 0.75, 11.0, 18.38], 'paint', darken(tc, 0.55), { solid: false });
     K.geo('neon', colored(at(panel(1.1, 5.4, vUV(K.team ? 13 : 12)).rotateY(Math.PI), x, 8.0, 18.25), tc));
@@ -179,10 +187,10 @@ function teahouse(K) {
   for (const y of [0.9, 1.7, 2.5]) K.box([-7.05, y - 0.03, 18.28], [7.05, y + 0.03, 18.36], 'paint', 0x3a2016, { solid: false });
   for (let i = 0; i < 6; i++) K.box([-1.5 + i * 0.5 + 0.02, 1.9, 18.22], [-1.5 + i * 0.5 + 0.48, 2.85, 18.27], 'paint', tc, { solid: false });
   for (const x of [-6, -1.2, 1.2, 6]) { paperLantern(K, x, 2.45, 16.6, 0xff4a30); lamp(K, x, 2.4, 16.6, 0xff7040, 1.5, 6.5, true); }
-  for (const x of [-9.5, 9.5]) K.box([x - 0.5, 0, 17.6], [x + 0.5, 0.9, 18.4], 'wood', 0x7a5236, { solid: false });
+  for (const x of [-9.5, 9.5]) K.box([x - 0.5, 0, 17.6], [x + 0.5, 0.9, 18.4], 'wood', 0x7a5236, { solid: false });   // (solid: see above)
   // windows above
   for (const y of [5.2, 8.0, 10.8]) for (const x of [-4.5, -1.5, 1.5, 4.5]) {
-    K.geo('glow', colored(at(panel(1.6, 1.5).rotateY(Math.PI), x, y + 0.75, 18.37), y > 9 ? 0x202434 : darken(WARM, 0.35)));
+    K.geo('win', colored(at(panel(1.6, 1.5, winUV(y > 9 ? 5 : [1, 3, 2, 6][Math.round(x + y) & 3])).rotateY(Math.PI), x, y + 0.75, 18.37), y > 9 ? 0xffffff : darken(WARM, 0.2)));
     K.box([x - 0.85, y - 0.08, 18.25], [x + 0.85, y, 18.4], 'paint', RED, { solid: false });
   }
   K.box([-10.6, 13.6, 18.2], [10.6, 14.0, 21], 'paint', 0x2a1a18, { solid: false });
@@ -191,7 +199,12 @@ function teahouse(K) {
 }
 
 function hall(K) {
-  K.solid([-9.4, 3.6, -4.9], [9.4, 4.0, 4.9], 'roof');
+  // the butterfly roof: a thin slab, then steps that stay under the slopes toward the eaves
+  K.solid([-9.5, 3.6, -5.0], [9.5, 3.75, 5.0], 'roof');
+  for (const s of [-1, 1]) {
+    K.solid([-9.5, 3.75, s > 0 ? 1.7 : -3.4], [9.5, 3.86, s > 0 ? 3.4 : -1.7], 'roof');
+    K.solid([-9.5, 3.75, s > 0 ? 3.4 : -5.0], [9.5, 4.0, s > 0 ? 5.0 : -3.4], 'roof');
+  }
   for (const x of [-9, -4.5, 0, 4.5, 9]) for (const z of [-4.5, 4.5]) K.box([x - 0.2, 0, z - 0.2], [x + 0.2, 3.6, z + 0.2], 'paint', RED, { kind: 'tall', seg: 0 });
   const counters = [];
   for (const [z0, z1] of [[1.1, 1.9], [-1.9, -1.1]]) for (const [x0, x1] of [[-6.8, -1.3], [1.3, 6.8]]) counters.push([x0, z0, x1, z1]);
@@ -201,6 +214,7 @@ function hall(K) {
   for (const s of [-1, 1]) {
     K.geo('metal', colored(worldUV(face([-9.6, 3.72, 0], [9.6, 3.72, 0], [9.6, 4.15, 5.1 * s], [-9.6, 4.15, 5.1 * s], [0, 1, 0]), 2), 0x9a9ea4));
     K.box([-9.6, 4.15, 5.05 * s - 0.08], [9.6, 4.25, 5.05 * s + 0.08], 'paint', RED, { solid: false });
+    for (const x of [-9.6, 9.6]) K.geo('metal', colored(tri([x, 3.72, 0], [x, 4.15, 5.1 * s], [x, 3.72, 5.1 * s], [Math.sign(x), 0, 0]), 0x7a7e84));   // gable ends
     neon(K, hUV(H.market), 0, 4.95, 4.75 * s, 8.4, 1.25, 0, s, 0xffd23b, { refl: 0, light: 2.4, range: 10 });
     K.box([-4.4, 4.2, 4.7 * s - 0.05], [4.4, 4.35, 4.7 * s + 0.05], 'metal', 0x3a3a40, { solid: false });
   }
@@ -233,6 +247,8 @@ function stall(K, x0, x1, z0, sign, col) {
   K.box([x0, 0, z0], [x1, 1.05, z0 + 1.2], 'wood', 0x7a4a2a);
   K.box([x0, 0, z0 + 2.2], [x1, 2.3, z0 + 2.5], 'paint', 0x2b2b33, { kind: 'tall' });
   for (const x of [x0 + 0.05, x1 - 0.17]) K.box([x, 0, z0 - 0.12], [x + 0.12, 2.75, z0], 'metal', 0x6a6e74, { kind: 'tall', seg: 0 });
+  K.round(x0 + 0.7, z0 + 0.6, 0.24, 1.52);                                   // the two big pots on the counter
+  K.round(x1 - 0.8, z0 + 0.6, 0.2, 1.42);
   if (!K.view) return;
   const tc = TEAM[K.team];
   K.box([x0 - 0.05, 1.05, z0 - 0.05], [x1 + 0.05, 1.12, z0 + 1.25], 'metal', 0xc8ccd2, { solid: false });
@@ -253,11 +269,14 @@ function stall(K, x0, x1, z0, sign, col) {
   for (let i = 0; i < 4; i++) K.box([x0 + 0.6, 1.95 - i * 0.14, z0 + 2.16], [x0 + 0.6 + (x1 - x0 - 1.2) * (0.5 + 0.4 * ((i * 7) % 3) / 2), 1.99 - i * 0.14, z0 + 2.18], 'paint', 0x3a2a22, { solid: false });
   K.box([x0 + 0.1, 2.3, z0 + 2.2], [x1 - 0.1, 2.45, z0 + 2.5], 'paint', tc, { solid: false });
   K.steam.push([(x0 + 0.7) * K.s, 1.6, (z0 + 0.6) * K.s]);
+  neon(K, hUV(H.open), (x0 + x1) / 2, 1.75, z0 + 2.56, 1.7, 0.42, 0, 1, NEON[(sign + 3) % NEON.length], { refl: 1.8, light: 1.3, range: 5 });
+  for (let x = x0 + 0.3; x < x1; x += 0.5) K.geo('glow', colored(at(new THREE.SphereGeometry(0.05, 8, 6), x, 2.25, z0 + 2.56), 0xffe0a8));
 }
 
 function cart(K, x, z) {
   K.box([x - 1.05, 0, z - 0.5], [x + 1.05, 1.15, z + 0.5], 'paint', 0xc23b2a);
-  if (!K.view) return;
+  K.round(x - 0.5, z, 0.26, 1.67);                                            // the noodle pot
+  if (!K.view) { stool(K, x - 0.6, z - 1.1, 0); stool(K, x + 0.3, z - 1.15, 0); return; }
   K.box([x - 1.1, 1.15, z - 0.55], [x + 1.1, 1.22, z + 0.55], 'wood', 0xc8935a, { solid: false });
   for (const dx of [-0.7, 0.7]) K.geo('paint', colored(at(cyl(0.32, 0.07, 18).rotateX(Math.PI / 2), x + dx, 0.32, z - 0.54), 0x1a1a1a));
   K.geo('metal', colored(at(cyl(0.035, 2.1, 6), x + 0.9, 2.2, z), 0x8a8e94));
@@ -275,10 +294,8 @@ function mart(K) {
   K.box([-24, 0, 1.5], [-18, 4.4, 6.0], 'wall', 0xdcdad4, { kind: 'tall', uv: 3 });
   if (!K.view) return;
   K.box([-24.1, 4.4, 1.4], [-17.9, 4.6, 6.1], 'paint', 0x2a2a30, { solid: false });
-  K.geo('glow', colored(at(panel(3.8, 2.4).rotateY(Math.PI / 2), -17.98, 1.5, 3.75), 0xeaf6ff));
+  for (const [z, k] of [[2.75, 0], [4.75, 0]]) K.geo('win', colored(at(panel(1.9, 2.4, shopUV(k)).rotateY(Math.PI / 2), -17.98, 1.5, z), 0xf4fbff));
   for (const z of [1.75, 3.75, 5.75]) K.box([-18.02, 0.2, z - 0.06], [-17.92, 2.75, z + 0.06], 'paint', 0x2a2a30, { solid: false });
-  for (let i = 0; i < 6; i++) K.box([-18.4, 0.35 + i * 0.35, 2.0], [-18.05, 0.4 + i * 0.35, 5.5], 'paint', 0xb8bcc2, { solid: false });
-  for (let i = 0; i < 40; i++) { const r = lcg(i)(); K.box([-18.35, 0.42 + (i % 5) * 0.35, 2.1 + Math.floor(i / 5) * 0.42], [-18.1, 0.6 + (i % 5) * 0.35, 2.4 + Math.floor(i / 5) * 0.42], 'paint', NEON[Math.floor(r * NEON.length)] & 0xbfbfbf, { solid: false, seg: 0 }); }
   lamp(K, -16.8, 1.6, 3.75, 0xe0f0ff, 2.2, 7.5, true);
   reflection(K, -17.9, 3.75, 3.6, 1, 0, 0xcfe8ff, 3.4, 0.6);
   neon(K, hUV(H.mart), -17.92, 3.55, 3.75, 4.2, 0.95, 1, 0, 0x47ff8a, { refl: 0, light: 1.6 });
@@ -303,6 +320,8 @@ function alley(K) {
   K.box([-24, 0, 13.0], [-22.8, 1.0, 14.2], 'wood', 0xa8784a);                                       // crates
   K.box([-23.9, 1.0, 13.1], [-22.9, 1.9, 14.1], 'wood', 0xa8784a);
   K.box([-22.6, 0, 13.2], [-21.6, 0.9, 14.2], 'wood', 0x9a6c42);
+  K.solid([-13.7, 0, 14.6], [-13.0, 0.5, 15.2], 'low');                     // cardboard boxes
+  K.solid([-13.6, 0.5, 14.7], [-13.1, 0.85, 15.1], 'low');
   if (!K.view) return;
   K.geo('paint', colored(worldUV(face([-15.95, 1.3, 15.5], [-13.85, 1.3, 15.5], [-13.85, 1.62, 14.35], [-15.95, 1.62, 14.35], [0, 1, -0.3]), 2), 0x24552e));
   for (const x of [-15.6, -14.2]) K.geo('paint', colored(at(cyl(0.1, 0.05, 10).rotateZ(Math.PI / 2), x, 0.1, 14.38), 0x151515));
@@ -340,14 +359,16 @@ function stage(K) {
 }
 
 function cat(K) {
-  K.round(14.4, 11, 1.0, 3.3);
+  // stacked discs inside the round body and head on the red plinth
+  K.solid([13.3, 0, 9.9], [15.5, 0.5, 12.1], 'low');
+  for (const [r, y0, y1] of [[0.62, 0.5, 0.85], [0.86, 0.85, 2.1], [0.68, 2.1, 2.5], [0.7, 2.5, 3.1], [0.42, 3.1, 3.45]]) K.disc(14.4, 11, r, y1 - y0, 'can', y0);
   if (!K.view) return;
   const G = 0xf2c14e;
   K.box([13.3, 0, 9.9], [15.5, 0.5, 12.1], 'paint', RED, { solid: false });
-  K.geo('paint', colored(at(new THREE.SphereGeometry(1.0, 24, 16).scale(1, 1.15, 0.9), 14.4, 1.5, 11), G));
-  K.geo('paint', colored(at(new THREE.SphereGeometry(0.82, 24, 16).scale(1.05, 0.92, 0.95), 14.4, 2.75, 11), G));
+  K.geo('gold', colored(at(new THREE.SphereGeometry(1.0, 24, 16).scale(1, 1.15, 0.9), 14.4, 1.5, 11), G));
+  K.geo('gold', colored(at(new THREE.SphereGeometry(0.82, 24, 16).scale(1.05, 0.92, 0.95), 14.4, 2.75, 11), G));
   for (const d of [-1, 1]) {
-    K.geo('paint', colored(at(new THREE.ConeGeometry(0.28, 0.45, 4).rotateY(Math.PI / 4), 14.4 + d * 0.48, 3.5, 11), G));
+    K.geo('gold', colored(at(new THREE.ConeGeometry(0.28, 0.45, 4).rotateY(Math.PI / 4), 14.4 + d * 0.48, 3.5, 11), G));
     K.geo('paint', colored(at(new THREE.SphereGeometry(0.09, 10, 8).scale(1, 0.5, 0.4), 14.4 + d * 0.3, 2.85, 10.24), 0x151515));
     for (const k of [0, 1]) K.geo('paint', colored(at(new THREE.BoxGeometry(0.4, 0.02, 0.02).rotateZ(d * (0.1 + k * 0.2)), 14.4 + d * 0.62, 2.55 + k * 0.06, 10.28), 0x151515));
   }
@@ -355,14 +376,18 @@ function cat(K) {
   K.geo('paint', colored(at(new THREE.TorusGeometry(0.62, 0.07, 8, 24).rotateX(Math.PI / 2), 14.4, 2.12, 11), RED));
   K.geo('paint', colored(at(new THREE.SphereGeometry(0.12, 10, 8), 14.4, 2.0, 10.4), 0xf2d870));
   K.geo('paint', colored(boxAt([13.8, 1.0, 10.05], [15.0, 1.7, 10.25]), 0xf8e8a8));
-  K.geo('paint', colored(at(new THREE.SphereGeometry(0.28, 14, 10), 13.7, 1.25, 10.25), G));
+  K.geo('gold', colored(at(new THREE.SphereGeometry(0.28, 14, 10), 13.7, 1.25, 10.25), G));
   K.paws.push([14.4 + 0.75 * K.s, 2.45, 11 * K.s, K.s]);
-  lamp(K, 14.4, 1.5, 9.3, 0xffd890, 1.2, 5, true);
+  lamp(K, 14.4, 2.2, 9.0, 0xffd890, 2.2, 5.5);
+  lamp(K, 14.4, 4.6, 11.4, 0xffe8b0, 1.2, 4);
 }
 
 function scooter(K) {
-  K.box([11.2, 0, 14.3], [12.9, 1.1, 14.9], 'paint', 0x2a8ad8, { kind: 'low' });
-  K.b && K.b.groups.get('paint')?.pop();
+  for (const x of [11.2, 12.4]) K.solid([x, 0, 14.5], [x + 0.5, 0.5, 14.7], 'low');   // wheels
+  K.solid([11.45, 0.35, 14.42], [12.65, 0.7, 14.78], 'low');
+  K.solid([11.8, 0.7, 14.42], [12.5, 0.9, 14.78], 'low');
+  K.solid([11.0, 0.7, 14.35], [11.5, 1.05, 14.85], 'low');
+  K.solid([12.6, 0.7, 14.5], [12.75, 1.1, 14.7], 'low');
   if (!K.view) return;
   for (const x of [11.45, 12.65]) K.geo('paint', colored(at(cyl(0.25, 0.1, 14).rotateX(Math.PI / 2), x, 0.25, 14.6), 0x151515));
   K.box([11.5, 0.35, 14.4], [12.6, 0.7, 14.8], 'paint', 0x2a8ad8, { solid: false });
@@ -438,6 +463,8 @@ function marketMaterials() {
     wood: std({ map: T.wood, vertexColors: true, roughness: 0.75 }),
     paint: std({ vertexColors: true, roughness: 0.5 }),
     glow: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
+    win: new THREE.MeshBasicMaterial({ map: T.win, vertexColors: true, toneMapped: false }),
+    gold: std({ vertexColors: true, roughness: 0.3, metalness: 0.25, emissive: 0x5a3a08 }),
     neon: new THREE.MeshBasicMaterial({ map: T.neon, vertexColors: true, ...add }),
     refl: new THREE.MeshBasicMaterial({ map: T.refl, vertexColors: true, ...add, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     vend: new THREE.MeshBasicMaterial({ map: T.vend, toneMapped: false }),
@@ -445,7 +472,7 @@ function marketMaterials() {
     sky: new THREE.MeshBasicMaterial({ map: T.sky, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false }),
     rain: new THREE.LineBasicMaterial({ color: 0x9fb4d8, transparent: true, opacity: 0.28, depthWrite: false }),
     steam: new THREE.PointsMaterial({ map: T.puff, color: 0xd8dce8, size: 1.4, transparent: true, opacity: 0.1, depthWrite: false }),
-    paw: new THREE.MeshStandardMaterial({ color: 0xf2c14e, roughness: 0.5 }),
+    paw: new THREE.MeshStandardMaterial({ color: 0xf2c14e, roughness: 0.3, metalness: 0.25, emissive: 0x5a3a08 }),
   };
   MATS.set(marketMaterials, m);
   return m;
@@ -463,7 +490,7 @@ export function buildMarketView(arena) {
   ground(B);
   const ao = boxAO(scratch.boxes, { floorK: 0.5, roofK: 0.55 });
   buildBuckets(group, B, M, { lamps: K.lamps, boxes: scratch.boxes, ao }, {
-    cast: { asphalt: false, paving: false, puddle: false }, unlit: ['glow', 'neon', 'refl', 'vend', 'screen'], order: { refl: 2, neon: 3 },
+    cast: { asphalt: false, paving: false, puddle: false }, unlit: ['glow', 'win', 'neon', 'refl', 'vend', 'screen'], order: { refl: 2, neon: 3 },
   });
   const sky = skyDome(M.sky);
   group.add(sky);
@@ -500,8 +527,8 @@ export function buildMarketView(arena) {
     M.screen.color.setHSL((t * 0.04) % 1, 0.65, 0.62);
   };
   const env = {
-    background: 0x0b0c18, fog: { color: 0x15122a, near: 22, far: 100 }, exposure: 1.15,
-    hemi: { sky: 0x4a5688, ground: 0x2a1a2a, intensity: 0.75 },
+    background: 0x0b0c18, fog: { color: 0x15122a, near: 24, far: 105 }, exposure: 1.3,
+    hemi: { sky: 0x5a66a0, ground: 0x2e2030, intensity: 1.0 },
     sun: { color: 0x9fb2ff, intensity: 0.55, dir: MOON_DIR, dist: 60, box: [-36, 36, 30, -30], near: 10, far: 120, bias: -0.0006, normalBias: 0.04, needsShadow: false },
     fill: { color: 0xff6a9a, intensity: 0, pos: [0, 10, 0] },
     lamps: [
@@ -661,8 +688,28 @@ function textures() {
     g.fillStyle = '#e8ecff'; g.beginPath(); g.arc(u * w, v * h, 12, 0, 7); g.fill();
     for (let i = 0; i < 12; i++) { const x = rnd() * w, y = h * (0.3 + rnd() * 0.15); g.strokeStyle = `rgba(80,60,110,${0.15 + rnd() * 0.2})`; g.lineWidth = 8 + rnd() * 14; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 100, y - 8, x + 220 + rnd() * 160, y + 6); g.stroke(); }
   }, { repeat: false });
+  T.win = canvasTexture(1024, 1024, (g) => {
+    const rnd = lcg(29);
+    const cell = (k, fn) => { const x = (k % 4) * 256, y = Math.floor(k / 4) * 256; g.save(); g.translate(x, y); g.beginPath(); g.rect(0, 0, 256, 256); g.clip(); fn(256, 256); g.restore(); };
+    const room = (w, h, top = '#ffffff', bot = '#b8b8b8') => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, top); gr.addColorStop(1, bot); g.fillStyle = gr; g.fillRect(0, 0, w, h); };
+    const lampGlow = (x, y, r) => blob(g, x, y, r, 'rgba(255,255,255,0.9)');
+    const dark = (a = 0.85) => `rgba(28,28,32,${a})`;
+    cell(0, (w, h) => { room(w, h); for (let y = 6; y < h; y += 13) { g.fillStyle = 'rgba(120,120,120,0.55)'; g.fillRect(0, y, w, 3); g.fillStyle = 'rgba(255,255,255,0.35)'; g.fillRect(0, y + 3, w, 2); } g.fillStyle = dark(0.5); g.fillRect(w * 0.82, 0, 3, h * 0.8); });
+    cell(1, (w, h) => { room(w, h, '#ffffff', '#d8d8d8'); lampGlow(w / 2, h * 0.3, 90); for (const s of [0, 1]) { for (let i = 0; i < 9; i++) { const x = s ? w - (i + 1) * 9 : i * 9; g.fillStyle = `rgba(${i % 2 ? 150 : 120},${i % 2 ? 150 : 120},${i % 2 ? 150 : 120},0.95)`; g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 9, 0); g.lineTo(x + 9 + (s ? 14 : -14) * (i / 9), h); g.lineTo(x + (s ? 14 : -14) * (i / 9), h); g.fill(); } } });
+    cell(2, (w, h) => { room(w, h, '#f4f4f4', '#9a9a9a'); lampGlow(w * 0.55, 18, 70); g.fillStyle = dark(); g.fillRect(w * 0.53, 0, 4, 22); g.fillRect(w * 0.15, h * 0.28, 70, 52); g.fillStyle = 'rgba(200,200,200,0.9)'; g.fillRect(w * 0.15 + 6, h * 0.28 + 6, 58, 40); g.fillStyle = dark(); g.fillRect(0, h * 0.74, w * 0.7, h * 0.26); g.beginPath(); g.arc(w * 0.82, h * 0.7, 30, 0, 7); g.fill(); g.fillRect(w * 0.8, h * 0.7, 6, h * 0.3); });
+    cell(3, (w, h) => { room(w, h); lampGlow(w * 0.3, h * 0.35, 80); g.fillStyle = dark(); g.beginPath(); g.arc(w * 0.45, h * 0.52, 26, 0, 7); g.fill(); g.beginPath(); g.ellipse(w * 0.45, h * 0.98, 62, 80, 0, Math.PI, 0); g.fill(); });
+    cell(4, (w, h) => { g.fillStyle = '#26262c'; g.fillRect(0, 0, w, h); blob(g, w * 0.5, h * 0.55, 130, 'rgba(150,170,255,0.55)'); g.fillStyle = 'rgba(230,240,255,0.95)'; g.fillRect(w * 0.25, h * 0.4, w * 0.5, h * 0.3); g.fillStyle = dark(1); g.fillRect(w * 0.1, h * 0.78, w * 0.8, h * 0.22); });
+    cell(5, (w, h) => { g.fillStyle = '#14171f'; g.fillRect(0, 0, w, h); for (let i = 0; i < 3; i++) { g.fillStyle = `rgba(120,140,190,${0.08 + i * 0.03})`; g.beginPath(); const x = 40 + i * 70; g.moveTo(x, 0); g.lineTo(x + 30, 0); g.lineTo(x - 70, h); g.lineTo(x - 100, h); g.fill(); } blob(g, w * 0.8, h * 0.2, 60, 'rgba(255,120,180,0.12)'); });
+    cell(6, (w, h) => { room(w, h, '#ffffff', '#cfcfcf'); lampGlow(w * 0.7, h * 0.3, 90); g.fillStyle = dark(); for (let i = 0; i < 4; i++) { const x = 30 + i * 60; g.fillRect(x - 14, h * 0.82, 28, h * 0.18); for (let k = 0; k < 6; k++) { g.beginPath(); g.ellipse(x + Math.cos(k) * 16, h * 0.74 - k * 6, 14, 6, k, 0, 7); g.fill(); } } });
+    cell(7, (w, h) => { room(w, h, '#ffffff', '#e0e0e0'); g.fillStyle = 'rgba(80,80,80,0.6)'; g.fillRect(w / 2 - 3, 0, 6, h); g.fillRect(0, h / 2 - 3, w, 6); lampGlow(w * 0.25, h * 0.25, 60); g.fillStyle = 'rgba(40,40,44,0.8)'; g.beginPath(); g.arc(w * 0.72, h * 0.66, 20, 0, 7); g.fill(); g.fillRect(w * 0.62, h * 0.74, 44, h * 0.3); });
+    const shop = (k, fn) => { const x = (k % 2) * 512, y = (2 + Math.floor(k / 2)) * 256; g.save(); g.translate(x, y); g.beginPath(); g.rect(0, 0, 512, 256); g.clip(); fn(512, 256); g.restore(); };
+    const shelves = (w, h, n, x0, x1) => { for (let r = 0; r < n; r++) { const y = 40 + r * ((h - 70) / n); g.fillStyle = 'rgba(90,90,96,0.9)'; g.fillRect(x0, y + 36, x1 - x0, 5); for (let x = x0 + 4; x < x1 - 10; x += 9 + rnd() * 5) { g.fillStyle = `hsl(${Math.floor(rnd() * 360)},${50 + rnd() * 40}%,${45 + rnd() * 25}%)`; const hh = 16 + rnd() * 18; g.fillRect(x, y + 36 - hh, 7 + rnd() * 4, hh); } } };
+    shop(0, (w, h) => { room(w, h, '#ffffff', '#e8e8e8'); for (let x = 40; x < w; x += 110) lampGlow(x, 4, 50); shelves(w, h, 4, 10, w * 0.62); g.fillStyle = 'rgba(200,200,205,1)'; g.fillRect(w * 0.7, h * 0.62, w * 0.3, h * 0.38); g.fillStyle = dark(0.9); g.beginPath(); g.arc(w * 0.82, h * 0.46, 18, 0, 7); g.fill(); g.fillRect(w * 0.77, h * 0.52, 50, 50); });
+    shop(1, (w, h) => { room(w, h, '#f8f0e8', '#a89a8a'); for (const x of [90, 250, 410]) { g.fillStyle = dark(); g.fillRect(x - 1, 0, 2, 50); g.beginPath(); g.arc(x, 56, 16, Math.PI, 0); g.fill(); lampGlow(x, 66, 46); } for (const x of [40, 300]) { g.fillStyle = dark(0.9); g.fillRect(x, 90, 150, 60); g.fillStyle = 'rgba(255,255,255,0.7)'; for (let i = 0; i < 4; i++) g.fillRect(x + 12, 102 + i * 12, 80 + rnd() * 50, 4); } g.fillStyle = dark(); g.fillRect(0, h * 0.72, w, h * 0.28); for (const x of [120, 200, 380]) { g.beginPath(); g.arc(x, h * 0.62, 17, 0, 7); g.fill(); g.fillRect(x - 22, h * 0.66, 44, 30); } });
+    shop(2, (w, h) => { room(w, h, '#ffffff', '#d0d0d0'); for (let x = 30; x < w; x += 120) lampGlow(x + 40, 10, 60); g.fillStyle = 'rgba(90,90,96,0.9)'; g.fillRect(20, 70, w - 40, 4); for (let x = 30; x < w - 30; x += 16 + rnd() * 6) { g.fillStyle = `hsl(${Math.floor(rnd() * 360)},${40 + rnd() * 40}%,${40 + rnd() * 30}%)`; g.fillRect(x, 74, 13, 70 + rnd() * 50); } g.fillStyle = 'rgba(160,160,165,1)'; g.fillRect(0, h * 0.86, w, h * 0.14); });
+    shop(3, (w, h) => { room(w, h, '#3a3236', '#1e1a1c'); blob(g, w / 2, h * 0.35, 260, 'rgba(255,230,200,0.55)'); shelves(w, h, 3, 30, w - 30); g.fillStyle = dark(1); g.fillRect(0, h * 0.7, w, h * 0.3); g.fillStyle = 'rgba(255,220,180,0.6)'; g.fillRect(0, h * 0.7, w, 4); for (const x of [100, 170, 330]) { g.beginPath(); g.arc(x, h * 0.6, 16, 0, 7); g.fill(); } });
+  }, { repeat: false });
   T.puff = canvasTexture(64, 64, (g, w, h) => blob(g, w / 2, h / 2, w / 2, 'rgba(255,255,255,1)'), { repeat: false });
   return T;
 }
 
-export { lighten, setColor };

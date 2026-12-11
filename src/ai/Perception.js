@@ -29,6 +29,7 @@ export class Perception {
   // Visibility test using only geometry: is any of the target's probe points visible?
   canSee(target) {
     if (!target.alive) return false;
+    if (this.self.blindUntil > this.self.time && this.self.blindK > 0.35) return false;   // flashed
     const eye = this.self.eye(this._e.clone());
     const d = Math.hypot(target.pos.x - eye.x, target.pos.z - eye.z);
     if (d > this.cfg.range) return false;
@@ -38,7 +39,7 @@ export class Perception {
     const probes = [h - 0.14, h * 0.62, h * 0.3];
     for (const y of probes) {
       const p = new THREE.Vector3(target.pos.x, target.pos.y + y, target.pos.z);
-      if (this.occ.lineOfSight(eye, p)) return { point: p };
+      if (this.occ.lineOfSight(eye, p) && !this.smoke?.smokeBlocks(eye, p)) return { point: p };
     }
     return false;
   }
@@ -57,6 +58,10 @@ export class Perception {
         const v = newPos.clone().sub(bb.lastKnownPos).divideScalar(Math.max(1e-3, time - bb.lastSeenTime));
         bb.lastKnownVel.lerp(v, 0.35);
       } else bb.lastKnownVel.set(0, 0, 0);
+      // sighting history: the aim reacts to these with a human delay (see AimSkill.trackDelay)
+      if (time - bb.lastSeenTime > 0.3) bb.track.length = 0;
+      bb.track.push({ t: time, x: newPos.x, y: newPos.y, z: newPos.z });
+      while (bb.track.length > 2 && bb.track[0].t < time - 0.8) bb.track.shift();
       bb.lastKnownPos = newPos;
       bb.lastSeenEye = seen.point.clone();
       bb.lastSeenTime = time;

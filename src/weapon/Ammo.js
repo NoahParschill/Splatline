@@ -41,7 +41,7 @@ export class Ammo {
     this.bloom = Math.max(0, this.bloom - 6 * dt);
     if (this.reloading > 0) {
       this.reloading -= dt;
-      if (this.reloading <= 0) {
+      if (this.reloading <= 1e-6) {
         this.reloading = 0;
         const need = this.gun.magSize - this.mag;
         const take = Math.min(need, this.reserve);

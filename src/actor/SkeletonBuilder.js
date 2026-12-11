@@ -50,9 +50,11 @@ function part(geo, boneIndex, color) {
   return g;
 }
 
-export function buildCharacter({ team = 0, material } = {}) {
-  const vest = team === 0 ? 0x2a5bd7 : 0xd02a4f;
-  const pants = 0x2b2f36, skin = 0xd9a47a, mask = 0x111318, lens = team === 0 ? 0x7fd8ff : 0xffb36b, boots = 0x1b1b1b;
+export function buildCharacter({ team = 0, color = null, material } = {}) {
+  // jersey in a darker shade of the character's paint colour, goggle lens in the paint colour
+  const paint = new THREE.Color(color ?? (team === 0 ? 0x2a5bd7 : 0xd02a4f));
+  const vest = paint.clone().multiplyScalar(0.62).getHex();
+  const pants = 0x2b2f36, skin = 0xd9a47a, mask = 0x111318, lens = paint.clone().lerp(new THREE.Color(0xffffff), 0.35).getHex(), boots = 0x1b1b1b;
 
   const bones = [];
   const byName = {};

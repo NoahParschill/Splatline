@@ -6,6 +6,28 @@ export class Occluders {
   constructor() {
     this.boxes = []; // { min: Vector3, max: Vector3, kind, id }
     this.bounds = { minX: -30, maxX: 30, minZ: -20, maxZ: 20 };
+    // Sliding doors (STARSHIP): not in `boxes`, so nobody walks into one and the nav grid runs
+    // through; a closed door stops shots and sight. updateDoors opens each one while a player is near.
+    this.doors = [];
+  }
+
+  addDoor(min, max) {
+    const d = { min: min.clone(), max: max.clone(), kind: 'door', door: true, open: false, id: -1 - this.doors.length,
+      cx: (min.x + max.x) / 2, cz: (min.z + max.z) / 2 };
+    this.doors.push(d);
+    return d;
+  }
+
+  updateDoors(players, range = 3.2) {
+    for (const d of this.doors) {
+      let open = false;
+      for (const p of players) {
+        if (!p.alive) continue;
+        const dx = p.pos.x - d.cx, dz = p.pos.z - d.cz;
+        if (dx * dx + dz * dz < range * range) { open = true; break; }
+      }
+      d.open = open;
+    }
   }
 
   add(min, max, kind = 'bunker') {
@@ -18,10 +40,75 @@ export class Occluders {
     return this.add(new THREE.Vector3(x - sx / 2, 0, z - sz / 2), new THREE.Vector3(x + sx / 2, sy, z + sz / 2), kind);
   }
 
+  // Broad phase for segment queries: a 2 m grid over x/z, each cell lists the boxes over it
+  // (rebuilt when boxes were added). Queries walk only the cells under the segment; the
+  // answers are the same as testing every box.
+  _index() {
+    if (this._gn === this.boxes.length) return this._g;
+    const C = 2, E = 0.02;
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (const b of this.boxes) {
+      x0 = Math.min(x0, b.min.x); z0 = Math.min(z0, b.min.z); x1 = Math.max(x1, b.max.x); z1 = Math.max(z1, b.max.z);
+    }
+    if (!this.boxes.length) { x0 = z0 = 0; x1 = z1 = 1; }
+    x0 -= 1; z0 -= 1;
+    const nx = Math.max(1, Math.ceil((x1 + 1 - x0) / C)), nz = Math.max(1, Math.ceil((z1 + 1 - z0) / C));
+    const cells = Array.from({ length: nx * nz }, () => []);
+    const ci = (v, o, n) => Math.min(n - 1, Math.max(0, Math.floor((v - o) / C)));
+    for (const b of this.boxes) {
+      const i0 = ci(b.min.x - E, x0, nx), i1 = ci(b.max.x + E, x0, nx), j0 = ci(b.min.z - E, z0, nz), j1 = ci(b.max.z + E, z0, nz);
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) cells[j * nx + i].push(b);
+    }
+    this._g = { x0, z0, C, nx, nz, cells };
+    this._gn = this.boxes.length;
+    this._stamp = this._stamp || 0;
+    return this._g;
+  }
+
+  // Calls visit(box, tEnter) once for every box listed in a cell the segment p0 -> p1 crosses
+  // (x/z only), in the order of the cells along the segment. tEnter is where the segment enters
+  // that cell (0..1). Stops when visit returns true.
+  _walk(p0, p1, visit) {
+    const g = this._index(), C = g.C;
+    const ax = (p0.x - g.x0) / C, az = (p0.z - g.z0) / C, dx = (p1.x - p0.x) / C, dz = (p1.z - p0.z) / C;
+    // clip the segment to the grid (Liang-Barsky)
+    let t0 = 0, t1 = 1;
+    for (const [p, q] of [[-dx, ax], [dx, g.nx - ax], [-dz, az], [dz, g.nz - az]]) {
+      if (Math.abs(p) < 1e-12) { if (q < 0) return; continue; }
+      const r = q / p;
+      if (p < 0) { if (r > t1) return; if (r > t0) t0 = r; } else { if (r < t0) return; if (r < t1) t1 = r; }
+    }
+    const clampI = (v, n) => Math.min(n - 1, Math.max(0, Math.floor(v)));
+    let i = clampI(ax + dx * t0, g.nx), j = clampI(az + dz * t0, g.nz);
+    const ei = clampI(ax + dx * t1, g.nx), ej = clampI(az + dz * t1, g.nz);
+    const si = dx > 0 ? 1 : dx < 0 ? -1 : 0, sj = dz > 0 ? 1 : dz < 0 ? -1 : 0;
+    let tx = si ? ((si > 0 ? i + 1 : i) - ax) / dx : Infinity, tz = sj ? ((sj > 0 ? j + 1 : j) - az) / dz : Infinity;
+    const ddx = si ? si / dx : Infinity, ddz = sj ? sj / dz : Infinity;
+    const stamp = ++this._stamp;
+    let tEnter = t0;
+    for (let guard = g.nx + g.nz + 2; guard >= 0; guard--) {
+      for (const b of g.cells[j * g.nx + i]) {
+        if (b._q === stamp) continue;
+        b._q = stamp;
+        if (visit(b, tEnter)) return;
+      }
+      if (i === ei && j === ej) return;
+      if (tx < tz) { i += si; tEnter = tx; tx += ddx; } else { j += sj; tEnter = tz; tz += ddz; }
+      if (i < 0 || j < 0 || i >= g.nx || j >= g.nz) return;
+    }
+  }
+
   // Nearest hit along segment. Returns { t, box, point, normal } or null.
   raycast(p0, p1, out = {}) {
     let best = 2, bestBox = null;
-    for (const b of this.boxes) {
+    this._walk(p0, p1, (b, tEnter) => {
+      if (tEnter > best + 1e-9) return true;   // every box left starts further along than the hit
+      const t = segmentAABB(p0, p1, b.min, b.max);
+      if (t >= 0 && (t < best || (t === best && b.id < bestBox.id))) { best = t; bestBox = b; }
+      return false;
+    });
+    for (const b of this.doors) {
+      if (b.open) continue;
       const t = segmentAABB(p0, p1, b.min, b.max);
       if (t >= 0 && t < best) { best = t; bestBox = b; }
     }
@@ -53,7 +140,15 @@ export class Occluders {
 
   // True if nothing blocks the straight line a -> b.
   lineOfSight(a, b) {
-    for (const box of this.boxes) {
+    let seen = true;
+    this._walk(a, b, (box) => {
+      const t = segmentAABB(a, b, box.min, box.max);
+      if (t >= 0 && t < 0.999) { seen = false; return true; }
+      return false;
+    });
+    if (!seen) return false;
+    for (const box of this.doors) {
+      if (box.open) continue;
       const t = segmentAABB(a, b, box.min, box.max);
       if (t >= 0 && t < 0.999) return false;
     }
@@ -110,8 +205,9 @@ export class Occluders {
     return x > bd.minX + r && x < bd.maxX - r && z > bd.minZ + r && z < bd.maxZ - r;
   }
 
-  // Is the point (x,z) inside a box inflated by r?
-  blocked(x, z, r = 0, maxY = Infinity) {
+  // Is the point (x,z) inside a box inflated by r? Boxes starting above maxY (roofs, archways,
+  // upper containers) leave room to stand underneath and do not count.
+  blocked(x, z, r = 0, maxY = 1.95) {
     for (const b of this.boxes) {
       if (b.min.y > maxY) continue;
       if (x > b.min.x - r && x < b.max.x + r && z > b.min.z - r && z < b.max.z + r) return true;

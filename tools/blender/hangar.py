@@ -45,10 +45,11 @@ def engine(R, name, ex, ey, z0, z1, r, glow_r, fan=True, axis='z'):
     d.done(bevel=0.0)
     if fan:
         f = Part(name + '_fan', 'metal', R)
-        cyl(f, A(0.22), A(0.36), r * 0.22, r * 0.12, seg=20)
-        for k in range(14):
-            ang = k * 2 * math.pi / 14
-            box(f, (ex + math.cos(ang) * r * 0.48, ey + math.sin(ang) * r * 0.48, z0 + 0.3), (r * 0.5, 0.02, 0.1), rot=(0.35, 0, ang))
+        # the fan sits right behind the lip (the collision box starts there)
+        cyl(f, A(-0.02), A(0.14), r * 0.1, r * 0.26, seg=20)
+        for k in range(16):
+            ang = k * 2 * math.pi / 16
+            box(f, (ex + math.cos(ang) * r * 0.48, ey + math.sin(ang) * r * 0.48, z0 + 0.05), (r * 0.62, 0.02, 0.09), rot=(0.4, 0, ang))
         f.done(bevel=0.0)
     g = Part(name + '_glow', 'glow', R)
     cyl(g, A(L + 0.0), A(L + 0.02), glow_r, seg=32)
@@ -59,7 +60,7 @@ def engine(R, name, ex, ey, z0, z1, r, glow_r, fan=True, axis='z'):
 def fighter():
     R = mk.root('hangar_fighter')
     pod = Part('f_pod', 'hull', R)
-    S = [(-3.92, octa(0.12, 1.33, 1.47, 0.04, 0.04)), (-3.8, octa(0.28, 1.1, 1.72, 0.1, 0.1)), (-3.4, octa(0.52, 0.82, 2.0, 0.2, 0.22)),
+    S = [(-3.92, octa(0.12, 1.33, 1.47, 0.04, 0.04)), (-3.8, octa(0.28, 1.1, 1.72, 0.1, 0.1)), (-3.4, octa(0.52, 0.8, 2.0, 0.08, 0.08)),
          (-2.6, octa(0.96, 0.25, 2.3, 0.33, 0.2)), (-2.2, octa(0.98, 0.25, 2.63, 0.34, 0.38)), (1.0, octa(0.99, 0.25, 2.65, 0.34, 0.38)),
          (2.42, octa(0.98, 0.26, 2.62, 0.34, 0.38)), (2.8, octa(0.94, 0.32, 2.32, 0.3, 0.2)), (3.0, octa(0.78, 0.5, 2.1, 0.24, 0.2))]
     loft(pod, S)
@@ -157,7 +158,6 @@ def shuttle():
     ob = fu.done(bevel=0.03, seg=2, angle=25, smooth=30)
     cs = [cbox((0, 1.4, z), (3.2, 3.2, 0.03)) for z in (-1.2, 1.6)]
     cs += [cbox((sx * 1.5, 1.35, 0.6), (0.05, 1.5, 0.035)) for sx in (-1, 1)]
-    cs += [cbox((1.5, 0.75 + i * 0.0, -0.6), (0.06, 0.03, 1.1)) for i in range(1)]
     cut(ob, *cs)
     hatch = Part('s_hatch', 'hull2', R)
     box(hatch, (1.505, 1.45, -0.25), (0.02, 1.3, 1.0))
@@ -179,7 +179,7 @@ def shuttle():
     prism(sk, [(-1.22, 0.0), (1.22, 0.0), (1.22, 0.2), (1.1, 0.3), (-1.1, 0.3), (-1.22, 0.2)], -3.8, 3.8, axis='z')
     sk.done(bevel=0.015, seg=1)
     eb = Part('s_engineblock', 'hull2', R)
-    loft(eb, [(4.15, octa(1.1, 0.2, 2.5, 0.35, 0.35)), (5.45, octa(1.1, 0.2, 2.5, 0.35, 0.35))])
+    loft(eb, [(4.15, octa(1.1, 0.2, 2.5, 0.08, 0.08)), (5.45, octa(1.1, 0.2, 2.5, 0.08, 0.08))])
     eb.done(bevel=0.03, seg=2)
     for sx in (-1, 1):
         engine(R, f's_engine{sx}', sx * 0.55, 1.35, 5.3, 5.75, 0.46, 0.38, fan=False)
@@ -225,10 +225,6 @@ def hauler():
     hz = [(-2.93, 2.92), (2.93, 2.92), (3.37, 3.38), (3.63, 3.83), (3.63, 4.57), (3.37, 5.02), (2.93, 5.43), (-2.93, 5.43), (-3.37, 5.02), (-3.63, 4.57), (-3.63, 3.83), (-3.37, 3.38)]
     hx = [(-7.33, 2.92), (7.33, 2.92), (7.78, 3.38), (8.13, 3.83), (8.13, 4.57), (7.78, 5.02), (7.33, 5.43), (-7.33, 5.43), (-7.78, 5.02), (-8.13, 4.57), (-8.13, 3.83), (-7.78, 3.38)]
     a = Part('h_hull', 'hull', R)
-    prism(a, hz, -8.3, 8.3, axis='x') if False else None
-    # (z, y) section extruded along x
-    import bmesh
-    prism(a, [(z, y) for z, y in hz], -8.3, 8.3, axis='x') if False else None
     loft(a, [(-8.3, hz), (8.3, hz)], axis='x')
     ob = a.done(weighted=False)
     b = Part('h_hullx', 'hull', R)
@@ -256,7 +252,6 @@ def hauler():
     tr.done(bevel=0.0)
     # deck and bridge
     dk = Part('h_deck', 'hull2', R)
-    prism(dk, [(-2.26, 5.38), (2.26, 5.38), (2.26, 5.78), (2.1, 5.93), (-2.1, 5.93), (-2.26, 5.78)], -6.06, 5.06, axis='x') if False else None
     loft(dk, [(-6.06, [(-2.26, 5.38), (2.26, 5.38), (2.26, 5.78), (2.1, 5.93), (-2.1, 5.93), (-2.26, 5.78)]), (5.06, [(-2.26, 5.38), (2.26, 5.38), (2.26, 5.78), (2.1, 5.93), (-2.1, 5.93), (-2.26, 5.78)])], axis='x')
     dk.done(bevel=0.02, seg=1)
     br = Part('h_bridge', 'hull', R)

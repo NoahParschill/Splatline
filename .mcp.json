@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "blender": {
+      "command": "C:\\Users\\Noah\\AppData\\Local\\hermes\\bin\\uvx.exe",
+      "args": ["mcp-for-blender==2.5.2"],
+      "env": { "DISABLE_TELEMETRY": "true" }
+    }
+  }
+}

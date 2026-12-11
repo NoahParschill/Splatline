@@ -26,15 +26,24 @@ export class NavGrid {
   cellOf(x, z) { return [clamp(Math.floor((x - this.x0) / this.cell), 0, this.w - 1), clamp(Math.floor((z - this.z0) / this.cell), 0, this.h - 1)]; }
   isFree(i, j) { return i >= 0 && j >= 0 && i < this.w && j < this.h && !this.blocked[j * this.w + i]; }
 
+  // Nearest free cell that is on the same side of any wall as (x, z): with thin container walls the
+  // closest free cell can be behind the wall, which would send a bot into it.
   nearestFree(x, z) {
     let [ci, cj] = this.cellOf(x, z);
     if (this.isFree(ci, cj)) return [ci, cj];
+    const a = this._na ??= new THREE.Vector3(), b = this._nb ??= new THREE.Vector3();
+    a.set(x, 0.9, z);
+    let fallback = null;
     for (let r = 1; r < 12; r++) {
       for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
         if (Math.max(Math.abs(di), Math.abs(dj)) !== r) continue;
-        if (this.isFree(ci + di, cj + dj)) return [ci + di, cj + dj];
+        if (!this.isFree(ci + di, cj + dj)) continue;
+        const c = this.center(ci + di, cj + dj);
+        if (this.occ.lineOfSight(a, b.set(c.x, 0.9, c.z))) return [ci + di, cj + dj];
+        fallback ??= [ci + di, cj + dj];
       }
     }
+    if (fallback) return fallback;
     return [ci, cj];
   }
 
@@ -46,7 +55,7 @@ export class NavGrid {
       if (!this.isFree(i, j)) continue;
       const { x, z } = this.center(i, j);
       for (const b of this.occ.boxes) {
-        if (b.kind === 'net') continue;
+        if (b.kind === 'net' || b.min.y > 1) continue;   // nets and overhead parts are no cover
         const dx = Math.max(b.min.x - x, 0, x - b.max.x);
         const dz = Math.max(b.min.z - z, 0, z - b.max.z);
         const d = Math.hypot(dx, dz);
@@ -57,7 +66,7 @@ export class NavGrid {
   }
 
   // A* (8-neighbour, octile). costFn(x, z) adds danger cost per cell.
-  findPath(from, to, costFn = null, maxIter = 12000) {
+  findPath(from, to, costFn = null, maxIter = Math.max(12000, this.w * this.h * 3)) {
     const [si, sj] = this.nearestFree(from.x, from.z);
     const [ti, tj] = this.nearestFree(to.x, to.z);
     const W = this.w, N = W * this.h;
@@ -94,7 +103,9 @@ export class NavGrid {
     for (let c = t; c !== -1; c = parent[c]) { cells.push(c); if (c === s) break; }
     cells.reverse();
     const pts = cells.map((c) => { const i = c % W; return this.center(i, (c - i) / W); });
-    pts.push({ x: to.x, z: to.z });
+    // end exactly at the goal only if it can be stood on; otherwise at the free cell next to it
+    const [gi, gj] = this.cellOf(to.x, to.z);
+    if (this.isFree(gi, gj)) pts.push({ x: to.x, z: to.z });
     return { points: this.smooth(pts), cost: g[t] };
   }
 
@@ -253,35 +264,56 @@ export function leadAim(origin, targetPos, targetVel, v) {
   return sol;
 }
 
-// Human-like aim controller: limited turn rate, reaction offset that decays while tracking.
+// Human-like aim controller. What makes it human rather than an aimbot:
+//  - a reaction offset on a new target that shrinks while tracking (flick, then settle),
+//  - tracking works from sightings `trackDelay` old (AIController.delayedView), so a target that
+//    changes direction is led the wrong way for a moment,
+//  - the lead is judged, not computed: off by a per-engagement factor, usually too little,
+//  - a slow, wandering hand drift (not white noise that averages out) that grows while moving and
+//    under fire, and that the bot only partly notices — so it sometimes fires while off target.
 export class AimSkill {
   constructor(rng, skill = 0.7) {
     this.rng = rng;
-    this.skill = skill;
     this.errYaw = 0; this.errPitch = 0;
-    this.turnRate = (240 + 160 * skill) * DEG; // rad/s
+    this.driftYaw = 0; this.driftPitch = 0;
+    this.leadScale = 0.85;
+    this.setSkill(skill);
   }
 
-  // Called when acquiring a new target: start with an offset that shrinks over time.
+  setSkill(skill) {
+    this.skill = skill;
+    this.turnRate = (240 + 160 * skill) * DEG;       // rad/s
+    this.trackDelay = 0.3 - 0.25 * skill;            // s: easy ~0.2, normal 0.15, hard 0.1
+    this.drift = (0.3 + 1.0 * (1 - skill)) * DEG;    // typical hand drift standing still
+  }
+
+  // Called when acquiring a new target: start with an offset that shrinks over time, and judge
+  // this engagement's lead (people tend to lead too little, the less skilled the more so).
   acquire(distance) {
     const base = (2.5 + distance * 0.06) * (1.3 - this.skill) * DEG * 3.5;
     this.errYaw = this.rng.gauss() * base;
     this.errPitch = this.rng.gauss() * base * 0.6;
+    this.leadScale = clamp(0.95 - 0.25 * (1 - this.skill) + this.rng.gauss() * 0.25 * (1.2 - this.skill), 0.35, 1.4);
   }
 
-  update(self, desired, dt, moving) {
+  update(self, desired, dt, moving, { pressure = 0, ads = 0 } = {}) {
     const decay = Math.exp(-dt * (1.4 + 2.2 * this.skill));
     this.errYaw *= decay; this.errPitch *= decay;
-    // micro jitter grows when moving
-    const jit = (moving ? 0.5 : 0.18) * DEG * (1.2 - this.skill);
-    this.errYaw += this.rng.gauss() * jit * dt * 10;
-    this.errPitch += this.rng.gauss() * jit * dt * 6;
-    const ty = desired.yaw + this.errYaw, tp = desired.pitch + this.errPitch;
+    // hand drift: mean-reverting random walk (time constant 0.35 s)
+    const tau = 0.35;
+    const sigma = this.drift * (moving ? 1.9 : 1) * (1 + 1.5 * pressure) * (1 - 0.35 * ads);
+    const kick = sigma * Math.sqrt((2 * dt) / tau);
+    this.driftYaw += -this.driftYaw * (dt / tau) + this.rng.gauss() * kick;
+    this.driftPitch += -this.driftPitch * (dt / tau) + this.rng.gauss() * kick * 0.6;
+    const ty = desired.yaw + this.errYaw + this.driftYaw, tp = desired.pitch + this.errPitch + this.driftPitch;
     const step = this.turnRate * dt;
     const yaw = approachAngle(self.yaw, ty, step);
     const pitch = self.pitch + clamp(tp - self.pitch, -step, step);
-    // error = how far the barrel actually points from the true solution
-    return { yaw, pitch, error: Math.hypot(wrapAngle(desired.yaw - yaw), desired.pitch - pitch) };
+    // error as the bot itself judges it: against what it believes is the target, and noticing
+    // only part of its own drift (that is why it sometimes pulls the trigger slightly off)
+    const ey = wrapAngle(desired.yaw - (yaw - 0.6 * this.driftYaw));
+    const ep = desired.pitch - (pitch - 0.6 * this.driftPitch);
+    return { yaw, pitch, error: Math.hypot(ey, ep) };
   }
 }
 

@@ -10,7 +10,7 @@ const seed = Number(params.get('seed') || 1234);
 if (params.get('headless') === '1') {
   const ticks = Number(params.get('ticks') || 3600);
   const bots = Number(params.get('bots') || 1);
-  const sim = new Sim({ seed, botVsBot: true, bots });
+  const sim = new Sim({ seed, botVsBot: true, bots, map: params.get('map') || 'yard' });
   const t0 = performance.now();
   // run in chunks so the page stays responsive
   let done = 0;
@@ -30,6 +30,9 @@ if (params.get('headless') === '1') {
   document.body.classList.add('headless');
   chunk();
 } else {
+  // Blender-built models (weapons, props); missing ones fall back to the procedural builders
+  const { loadModelLib } = await import('./world/ModelLib.js');
+  await loadModelLib(['assets/models/weapons.glb', 'assets/models/hangar.glb', 'assets/models/props.glb', 'assets/models/cove.glb', 'assets/models/starship.glb']);
   const { Game } = await import('./Game.js');
   const game = new Game(document.getElementById('app'), {
     seed, quality: params.get('quality') || undefined, autostart: params.get('autostart') === '1',

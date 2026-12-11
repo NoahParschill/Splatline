@@ -63,12 +63,12 @@ test('FFA respawn picks a spot out of sight of everybody when one exists', () =>
     const sp = sim.pickFfaSpawn(p);
     for (const q of sim.players) {
       if (q === p || !q.alive) continue;
-      const e = q.eye(), s = sp.pos.clone(); s.y = 1.62;
+      const e = q.pos.clone(), s = sp.pos.clone(); e.y = s.y = 1.62;
       if (sim.occ.lineOfSight(e, s)) seen++;
     }
     run(sim, 30);
   }
-  assert.ok(seen <= 3, `respawns in sight of an enemy: ${seen}/90`);
+  assert.equal(seen, 0, `respawns in sight of an enemy: ${seen}/90`);
 });
 
 test('co-op: up to 4 humans vs 6 bots, distinct colours and spawns', () => {
@@ -178,4 +178,22 @@ test('end to end: two clients see each other move, prediction stays in sync, pai
   for (let i = 0; i < 10; i++) { simA.step(TICK_DT); rooms.step(TICK_DT); }
   assert.equal(simA.players.filter((p) => p && !p.left).length, 4);
   assert.ok(simA.players[simB.meId].left);
+});
+
+// Network with latency, jitter (order kept, like TCP) and the odd 250 ms hiccup.
+import { lagRun } from '../net/lag-harness.mjs';
+
+test('laggy network: own movement never rubber-bands, others move smoothly', () => {
+  const r = lagRun({ latency: 40, jitter: 60, seconds: 12 });
+  assert.equal(r.corrections, 0, 'server agrees with the prediction');
+  assert.ok(r.maxErr < 0.01, `prediction error ${r.maxErr}`);
+  assert.equal(r.jumps, 0, 'no visible teleports of the own player');
+  assert.ok(r.remoteMaxJump < 0.25, `other player jumped ${r.remoteMaxJump} m in one frame`);
+});
+
+test('very bad network: still no rubber-banding of the own player', () => {
+  const r = lagRun({ latency: 80, jitter: 150, seconds: 12, seed: 3 });
+  assert.equal(r.corrections, 0);
+  assert.equal(r.jumps, 0);
+  assert.ok(r.remoteMaxJump < 0.3, `other player jumped ${r.remoteMaxJump} m in one frame`);
 });

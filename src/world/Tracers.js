@@ -30,9 +30,18 @@ export class Tracers {
     // init instance colours
     this.cores.setColorAt(0, new THREE.Color()); this.streaks.setColorAt(0, new THREE.Color());
     this.fading = [];   // { a, b, color, life }
+    this.setStyle('gun');
     this.stats = { coresDrawn: 0, streaksDrawn: 0, fadingCreated: 0 };
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._s = new THREE.Vector3(); this._c = new THREE.Color();
     this._z = new THREE.Vector3(0, 0, 1); this._d = new THREE.Vector3(); this._a = new THREE.Vector3(); this._b = new THREE.Vector3(); this._p = new THREE.Vector3();
+  }
+
+  // 'gun': paintballs; 'spell': bigger glowing bolts with longer, wider trails (wizard map);
+  // 'laser': long thin bolts (sci-fi maps)
+  setStyle(style) {
+    this.style = style;
+    const [core, w, len] = { spell: [0.045, 0.032, 3.4], laser: [0.028, 0.024, 4.6] }[style] || [0.022, 0.012, STREAK_LEN];
+    this.coreSize = core; this.streakW = w; this.streakLen = len;
   }
 
   // Ball finished (hit / splat). If it never got rendered in flight, draw its whole path once.
@@ -82,17 +91,17 @@ export class Tracers {
       const p = this._a.lerpVectors(b.prev, b.pos, alpha);
       // core (slightly larger than a real 17 mm ball so it reads on screen)
       if (p.distanceTo(cam) > 0.6) {
-        this._m.compose(p, this._q.identity(), this._s.setScalar(0.022));
+        this._m.compose(p, this._q.identity(), this._s.setScalar(this.coreSize));
         this.cores.setMatrixAt(nc, this._m);
         this.cores.setColorAt(nc, this._c.set(b.color).multiplyScalar(1.6));
         nc++;
       }
       // streak behind the ball, never longer than the distance travelled
       const speed = b.vel.length();
-      const back = Math.min(STREAK_LEN, speed * 0.03, p.distanceTo(b.origin));
+      const back = Math.min(this.streakLen, speed * 0.03 * (this.streakLen / STREAK_LEN), p.distanceTo(b.origin));
       const a = this._b.copy(b.vel).normalize().multiplyScalar(-back).add(p);
       const bEnd = p.clone();
-      if (ns < MAX_STREAKS && back > 0.05 && this.clip(a, bEnd, cam)) this.setStreak(ns++, a, bEnd, b.color, 0.012);
+      if (ns < MAX_STREAKS && back > 0.05 && this.clip(a, bEnd, cam)) this.setStreak(ns++, a, bEnd, b.color, this.streakW);
       b.renderedOnce = true;
       b.lastDrawn = p.clone();
     }
@@ -103,7 +112,7 @@ export class Tracers {
       const a = f.a.clone(), b = f.b.clone();
       // the streak shrinks toward the impact point while it fades
       a.lerp(b, 1 - k);
-      if (this.clip(a, b, cam) && a.distanceToSquared(b) > 1e-4) this.setStreak(ns++, a, b, f.color, 0.012 * (0.4 + 0.6 * k));
+      if (this.clip(a, b, cam) && a.distanceToSquared(b) > 1e-4) this.setStreak(ns++, a, b, f.color, this.streakW * (0.4 + 0.6 * k));
     }
     this.fading = this.fading.filter((f) => f.life > 0);
     this.cores.count = nc; this.streaks.count = ns;

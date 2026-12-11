@@ -49,3 +49,40 @@ test('touch joystick, look and fire map to the same actions as desktop', () => {
   assert.equal(s2.lookDX, 0);
   assert.equal(s2.fire, true);
 });
+
+// mouse jumps: one absurd movement report must not spin the view; real fast flicks still count
+const feed = (i, moves, t0 = 1000, dt = 7) => { let t = t0; for (const [dx, dy] of moves) { i.mouseMove(dx, dy, t); t += dt; } return t; };
+const yawOf = (i, now) => i.sample(now).lookDX / i.mouseSensitivity;   // px taken
+
+test('mouse: ordinary movement passes through unchanged', () => {
+  const i = new Input();
+  const moves = Array.from({ length: 80 }, (_, k) => [10 + (k % 7) * 5, (k % 3) - 1]);
+  const t = feed(i, moves);
+  assert.ok(Math.abs(yawOf(i, t) - moves.reduce((s, m) => s + m[0], 0)) < 1e-6);
+  assert.equal(i.lookSpikes, 0);
+});
+
+test('mouse: a single jump in the middle of steady movement is dropped', () => {
+  const i = new Input();
+  for (const spike of [[900, 0], [-1400, 30], [0, 700]]) {
+    const t = feed(i, [...Array(20).fill([20, 0]), spike, ...Array(20).fill([20, 0])]);
+    assert.ok(Math.abs(yawOf(i, t) - 800) < 1e-6, `only the 40 normal moves count (spike ${spike})`);
+  }
+  assert.equal(i.lookSpikes, 3);
+});
+
+test('mouse: a lone jump while the mouse rests is dropped once nothing follows', () => {
+  const i = new Input();
+  i.mouseMove(1200, 0, 5000);
+  assert.equal(yawOf(i, 5010), 0);       // still waiting for the next event
+  assert.equal(yawOf(i, 5100), 0);       // nothing came: dropped
+  assert.equal(i.lookSpikes, 1);
+});
+
+test('mouse: a fast flick from rest arrives in full', () => {
+  const i = new Input();
+  const flick = [[40, 0], [320, 10], [560, 15], [610, 5], [430, -5], [210, 0], [70, 0], [15, 0]];
+  const t = feed(i, flick, 9000, 16);
+  assert.ok(Math.abs(yawOf(i, t + 200) - flick.reduce((s, m) => s + m[0], 0)) < 1e-6);
+  assert.equal(i.lookSpikes, 0);
+});

@@ -21,10 +21,10 @@ test.describe('mobile touch controls', () => {
     });
     expect(info.visible).toBe(true);
     for (const b of info.btns) { expect(b.w).toBeGreaterThanOrEqual(48); expect(b.h).toBeGreaterThanOrEqual(48); }
-    expect(info.btns.map((b) => b.a).sort()).toEqual(['aim', 'crouch', 'fire', 'jump', 'nextWeapon', 'reload']);
+    expect(info.btns.map((b) => b.a).sort()).toEqual(['aim', 'climb', 'crouch', 'fire', 'grenade', 'jump', 'nextWeapon', 'reload', 'slide']);
     expect(info.touchAction).toBe('none');
     expect(info.viewport).toContain('user-scalable=no');
-    expect(info.preset).toBe('mobile');
+    expect(info.preset).toBe('high');   // phones start on High as well (Mobile preset selectable in options)
   });
 
   test('joystick move + fire-button look-drag + firing work simultaneously', async ({ page }) => {
@@ -84,5 +84,50 @@ test.describe('mobile touch controls', () => {
     await page.locator('.tc-reload').tap();
     await wait(100);
     expect((await state(page)).player.reloading).toBe(true);
+  });
+
+  test('sprint -> swipe the stick down -> slide while holding FIRE, then keep running', async ({ page }) => {
+    await openGame(page);
+    await api(page, 'setAI', [false]);
+    await api(page, 'teleport', [0, 26, 18, 0]);     // long open lane towards -Z
+    const cdp = await page.context().newCDPSession(page);
+    const fire = await page.locator('.tc-fire').boundingBox();
+    const F = { id: 1, x: fire.x + fire.width / 2, y: fire.y + fire.height / 2 };
+    // left thumb: full forward push -> sprint
+    await touch(cdp, 'touchStart', [{ id: 0, x: 150, y: 300 }]);
+    for (let i = 1; i <= 5; i++) { await touch(cdp, 'touchMove', [{ id: 0, x: 150, y: 300 - 16 * i }]); await wait(16); }
+    await wait(700);
+    const s0 = await state(page);
+    expect(s0.player.sprinting).toBe(true);
+    const stickBefore = await page.locator('.tc-stick').boundingBox();
+    // right thumb holds FIRE, left thumb swipes down quickly
+    await touch(cdp, 'touchStart', [{ id: 0, x: 150, y: 220 }, F]);
+    for (const y of [250, 290, 330]) { await touch(cdp, 'touchMove', [{ id: 0, x: 150, y }, F]); await wait(16); }
+    await wait(120);
+    const s1 = await state(page);
+    expect(s1.player.sliding).toBe(true);
+    await wait(500);
+    const s2 = await state(page);
+    expect(s2.player.shots).toBeGreaterThan(s1.player.shots);          // firing during the slide
+    // the stick itself does not move (it used to walk down the screen with every slide)
+    const stickAfter = await page.locator('.tc-stick').boundingBox();
+    expect(Math.abs(stickAfter.y - stickBefore.y)).toBeLessThan(1);
+    expect(Math.abs(stickAfter.x - stickBefore.x)).toBeLessThan(1);
+    // left thumb stays where the swipe ended: the run continues forward out of the slide
+    await touch(cdp, 'touchMove', [{ id: 0, x: 150, y: 331 }, F]);
+    await wait(900);
+    const s3 = await state(page);
+    expect(s3.player.sliding).toBe(false);
+    expect(s3.player.pos[2]).toBeLessThan(s2.player.pos[2] - 2);
+    expect(s3.player.alive).toBe(true);
+    // thumb back up: normal control again, and a second slide works the same way
+    for (const y of [300, 260, 240]) { await touch(cdp, 'touchMove', [{ id: 0, x: 150, y }, F]); await wait(16); }
+    await wait(300);
+    for (const y of [270, 310, 340]) { await touch(cdp, 'touchMove', [{ id: 0, x: 150, y }, F]); await wait(16); }
+    await wait(100);
+    expect(await page.evaluate(() => window.__game.game.touchUI.slides)).toBe(2);
+    const stickEnd = await page.locator('.tc-stick').boundingBox();
+    expect(Math.abs(stickEnd.y - stickBefore.y)).toBeLessThan(1);
+    await touch(cdp, 'touchEnd', []);
   });
 });

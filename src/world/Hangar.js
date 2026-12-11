@@ -88,103 +88,148 @@ function cart(K, x0, z0, x1, z1, col) {
 // Fighter: cockpit pod in the middle, high wing over it, an engine hanging under each wing tip.
 function fighter(K, cx, cz) {
   const t = K.team, col = t ? 0x9aa0a8 : 0xc8ccd2, trim = TEAM[t];
-  K.solid([cx - 0.9, 0, cz - 2.9], [cx + 0.9, 2.55, cz + 2.9], 'tall');                 // pod
+  // pod: skid, chamfered body, roof (stacked inside the chamfers)
+  K.solid([cx - 0.7, 0, cz - 2.4], [cx + 0.7, 0.7, cz + 2.6], 'tall');
+  K.solid([cx - 0.9, 0.7, cz - 2.55], [cx + 0.9, 2.1, cz + 2.75], 'tall');
+  K.solid([cx - 0.55, 2.1, cz - 2.2], [cx + 0.55, 2.55, cz + 2.4], 'roof');
   K.solid([cx - 5.0, 2.95, cz - 1.1], [cx + 5.0, 3.2, cz + 1.9], 'roof');               // wing
-  for (const s of [-1, 1]) K.solid([cx + s * 4.3 - 0.62, 1.2, cz - 2.0], [cx + s * 4.3 + 0.62, 2.4, cz + 2.8], 'tall');   // engines
-  if (!K.view) return;
-  // pod: chamfered hull on a skid, canopy, nose
-  K.geo('hull', colored(chamfer(1.9, 2.3, 5.4, 0.45).translate(cx, 1.4, cz + 0.1), col));
-  K.geo('metal', colored(boxAt([cx - 0.7, 0, cz - 2.4], [cx + 0.7, 0.3, cz + 2.6]), 0x2a2c30));
-  K.geo('hull', colored(new THREE.ConeGeometry(0.95, 1.6, 8).rotateX(-Math.PI / 2).rotateZ(Math.PI / 8).scale(1, 1.2, 1).translate(cx, 1.4, cz - 3.4), col));
-  K.geo('glass', colored(new THREE.SphereGeometry(0.85, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(0.9, 0.55, 1.6).translate(cx, 2.5, cz - 1.0), 0x2a3a4a));
-  K.geo('hull', colored(boxAt([cx - 0.35, 2.5, cz - 0.2], [cx + 0.35, 3.0, cz + 2.4]), darken(col, 0.1)));       // spine to the wing
-  // wing with team stripes and fins
-  K.geo('hull', colored(boxAt([cx - 5.0, 2.95, cz - 1.1], [cx + 5.0, 3.2, cz + 1.9]), col));
-  for (const s of [-1, 1]) {
-    K.geo('glow', colored(boxAt([cx + s * 2.2 - 0.6, 3.205, cz - 0.9], [cx + s * 2.2 + 0.6, 3.21, cz + 1.7]), trim));
-    K.geo('hull', colored(face([cx + s * 4.9, 3.2, cz + 0.2], [cx + s * 4.9, 3.2, cz + 1.9], [cx + s * 4.9, 4.6, cz + 2.2], [cx + s * 4.9, 4.6, cz + 1.4], [s, 0, 0]), col));
-    K.geo('hull', colored(face([cx + s * 4.9, 3.2, cz + 0.2], [cx + s * 4.9, 3.2, cz + 1.9], [cx + s * 4.9, 4.6, cz + 2.2], [cx + s * 4.9, 4.6, cz + 1.4], [-s, 0, 0]), col));
-    // engine: cylinder, intake ring, glowing exhaust, pylon to the wing
+  for (const s of [-1, 1]) {   // engines: an octagon of boxes round each cylinder, legs below
     const ex = cx + s * 4.3;
-    K.geo('hull', colored(new THREE.CylinderGeometry(0.62, 0.55, 4.8, 14).rotateX(Math.PI / 2).translate(ex, 1.8, cz + 0.4), darken(col, 0.15)));
-    K.geo('metal', colored(new THREE.TorusGeometry(0.62, 0.06, 6, 16).translate(ex, 1.8, cz - 2.0), 0x3a3e44));
-    K.geo('metal', colored(new THREE.CircleGeometry(0.56, 14).rotateY(Math.PI).translate(ex, 1.8, cz - 1.98), 0x15171a));
-    K.geo('glow', colored(new THREE.CircleGeometry(0.42, 14).translate(ex, 1.8, cz + 2.82), ENGINE));
-    K.geo('metal', colored(boxAt([ex - 0.12, 2.4, cz - 0.6], [ex + 0.12, 2.96, cz + 1.4]), 0x3a3e44));
-    lamp(K, ex, 1.8, cz + 3.4, ENGINE, 1.4, 5);
-    K.halos.push([P(K, ex, 1.8, cz + 2.9), ENGINE]);
-    // landing legs (inside the engine hitbox footprint)
-    for (const dz of [-1.4, 2.0]) K.geo('metal', colored(at(new THREE.CylinderGeometry(0.06, 0.08, 1.2, 6), ex, 0.6, cz + dz), 0x4a4e54));
-    for (const dz of [-1.4, 2.0]) K.geo('metal', colored(at(new THREE.CylinderGeometry(0.22, 0.25, 0.08, 10), ex, 0.04, cz + dz), 0x2a2c30));
+    for (const [a, b] of [[0.53, 0.22], [0.22, 0.53], [0.41, 0.41]]) K.solid([ex - a, 1.8 - b, cz - 2.04], [ex + a, 1.8 + b, cz + 2.8], 'tall');
   }
-  // guns on the wing tips
-  for (const s of [-1, 1]) K.geo('metal', colored(new THREE.CylinderGeometry(0.06, 0.06, 2.2, 8).rotateX(Math.PI / 2).translate(cx + s * 5.0, 3.05, cz - 1.9), 0x2a2c30));
+  K.solid([cx - 0.45, 0.86, cz - 3.4], [cx + 0.45, 1.94, cz - 2.6], 'tall');           // nose cone in two steps
+  K.solid([cx - 0.22, 1.14, cz - 3.8], [cx + 0.22, 1.66, cz - 3.4], 'tall');
+  K.solid([cx - 0.35, 2.55, cz - 0.2], [cx + 0.35, 2.95, cz + 2.4], 'roof');          // spine (on the pod, under the wing)
+  if (!K.view) return;
+  const roles = { hull: ['plate', col, 3], hull2: ['plate', darken(col, 0.2), 3], metal: ['metal', 0x3a3e44], dark: ['metal', 0x1c1e22], glass: ['glass', 0x2a3a4a], glow: ['glow', ENGINE], trim: ['glow', trim] };
+  if (!K.model('hangar_fighter', cx, 0, cz, roles)) {
+    // pod: chamfered hull on a skid, canopy, nose
+    K.geo('hull', colored(chamfer(1.9, 2.3, 5.4, 0.45).translate(cx, 1.4, cz + 0.1), col));
+    K.geo('metal', colored(boxAt([cx - 0.7, 0, cz - 2.4], [cx + 0.7, 0.3, cz + 2.6]), 0x2a2c30));
+    K.geo('hull', colored(new THREE.ConeGeometry(0.95, 1.6, 8).rotateX(-Math.PI / 2).rotateZ(Math.PI / 8).scale(1, 1.2, 1).translate(cx, 1.4, cz - 3.4), col));
+    K.geo('glass', colored(new THREE.SphereGeometry(0.85, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(0.9, 0.55, 1.6).translate(cx, 2.5, cz - 1.0), 0x2a3a4a));
+    K.geo('hull', colored(boxAt([cx - 0.35, 2.5, cz - 0.2], [cx + 0.35, 3.0, cz + 2.4]), darken(col, 0.1)));       // spine to the wing
+    // wing with team stripes and fins
+    K.geo('hull', colored(boxAt([cx - 5.0, 2.95, cz - 1.1], [cx + 5.0, 3.2, cz + 1.9]), col));
+    for (const s of [-1, 1]) {
+      K.geo('glow', colored(boxAt([cx + s * 2.2 - 0.6, 3.205, cz - 0.9], [cx + s * 2.2 + 0.6, 3.21, cz + 1.7]), trim));
+      K.geo('hull', colored(face([cx + s * 4.9, 3.2, cz + 0.2], [cx + s * 4.9, 3.2, cz + 1.9], [cx + s * 4.9, 4.6, cz + 2.2], [cx + s * 4.9, 4.6, cz + 1.4], [s, 0, 0]), col));
+      K.geo('hull', colored(face([cx + s * 4.9, 3.2, cz + 0.2], [cx + s * 4.9, 3.2, cz + 1.9], [cx + s * 4.9, 4.6, cz + 2.2], [cx + s * 4.9, 4.6, cz + 1.4], [-s, 0, 0]), col));
+      // engine: cylinder, intake ring, glowing exhaust, pylon to the wing
+      const ex = cx + s * 4.3;
+      K.geo('hull', colored(new THREE.CylinderGeometry(0.62, 0.55, 4.8, 14).rotateX(Math.PI / 2).translate(ex, 1.8, cz + 0.4), darken(col, 0.15)));
+      K.geo('metal', colored(new THREE.TorusGeometry(0.62, 0.06, 6, 16).translate(ex, 1.8, cz - 2.0), 0x3a3e44));
+      K.geo('metal', colored(new THREE.CircleGeometry(0.56, 14).rotateY(Math.PI).translate(ex, 1.8, cz - 1.98), 0x15171a));
+      K.geo('glow', colored(new THREE.CircleGeometry(0.42, 14).translate(ex, 1.8, cz + 2.82), ENGINE));
+      K.geo('metal', colored(boxAt([ex - 0.12, 2.4, cz - 0.6], [ex + 0.12, 2.96, cz + 1.4]), 0x3a3e44));
+      // landing legs (inside the engine hitbox footprint)
+      for (const dz of [-1.4, 2.0]) K.geo('metal', colored(at(new THREE.CylinderGeometry(0.06, 0.08, 1.2, 6), ex, 0.6, cz + dz), 0x4a4e54));
+      for (const dz of [-1.4, 2.0]) K.geo('metal', colored(at(new THREE.CylinderGeometry(0.22, 0.25, 0.08, 10), ex, 0.04, cz + dz), 0x2a2c30));
+    }
+    // guns on the wing tips
+    for (const s of [-1, 1]) K.geo('metal', colored(new THREE.CylinderGeometry(0.06, 0.06, 2.2, 8).rotateX(Math.PI / 2).translate(cx + s * 5.0, 3.05, cz - 1.9), 0x2a2c30));
+  }
+  for (const s of [-1, 1]) {
+    const ex = cx + s * 4.3;
+    lamp(K, ex, 1.8, cz + 3.4, ENGINE, 1.4, 5);
+    K.halos.push([P(K, ex, 1.8, cz + 2.95), ENGINE]);
+  }
 }
 
 // Shuttle with wings folded up: fuselage on skids, cockpit to the field, engine block behind.
 function shuttle(K, cx, cz) {
   const col = 0xd8dce2;
-  K.solid([cx - 1.45, 0, cz - 4.2], [cx + 1.45, 2.9, cz + 4.2], 'tall');
-  K.solid([cx - 1.05, 0, cz + 4.2], [cx + 1.05, 2.5, cz + 5.4], 'tall');
+  // fuselage: chamfered box (stacked boxes inside the chamfers), the slanted nose in two steps
+  K.solid([cx - 1.0, 0, cz - 4.0], [cx + 1.0, 0.65, cz + 4.2], 'tall');
+  K.solid([cx - 1.45, 0.65, cz - 4.0], [cx + 1.45, 1.5, cz + 4.2], 'tall');
+  K.solid([cx - 1.45, 1.5, cz - 3.75], [cx + 1.45, 2.45, cz + 4.2], 'tall');
+  K.solid([cx - 1.0, 2.45, cz - 3.5], [cx + 1.0, 2.85, cz + 4.2], 'tall');
+  K.solid([cx - 1.05, 0.25, cz + 4.2], [cx + 1.05, 2.45, cz + 5.4], 'tall');
+  // folded wings on the roof edges: plates 0.2 thick slanting outward (x = 1.08 + 0.109 (y - 2.9)),
+  // planform z -2.6 .. 3.6 at the root, 0.6 .. 3.2 at the top (tools/blender/hangar.py); eight
+  // steps that stay inside the slanted plate
+  for (const s of [-1, 1]) {
+    for (let k = 0; k < 8; k++) {
+      const y0 = 2.9 + k * 0.6875, y1 = y0 + 0.6875;
+      const xin = 1.08 + 0.109 * (y1 - 2.9), xout = 1.28 + 0.109 * (y0 - 2.9);
+      const zf = -2.6 + (y1 - 2.9) * (3.2 / 5.5), zb = 3.6 - (y1 - 2.9) * (0.4 / 5.5);
+      K.solid([s > 0 ? cx + xin : cx - xout, y0, cz + zf], [s > 0 ? cx + xout : cx - xin, y1, cz + zb], 'roof');
+    }
+  }
   if (!K.view) return;
-  K.geo('hull', colored(chamfer(3.0, 2.6, 8.6, 0.6).translate(cx, 1.55, cz), col));
-  K.geo('metal', colored(boxAt([cx - 1.2, 0, cz - 3.8], [cx + 1.2, 0.3, cz + 3.8]), 0x2a2c30));
-  K.geo('hull', colored(chamfer(2.2, 2.2, 1.3, 0.4).translate(cx, 1.35, cz + 4.85), darken(col, 0.2)));
-  // cockpit windows on the slanted nose
-  K.geo('hull', colored(face([cx - 1.5, 0.3, cz - 4.3], [cx + 1.5, 0.3, cz - 4.3], [cx + 1.2, 2.85, cz - 3.4], [cx - 1.2, 2.85, cz - 3.4], [0, 0.4, -1]), col));
-  K.geo('win', colored(face([cx - 1.0, 1.9, cz - 4.02], [cx + 1.0, 1.9, cz - 4.02], [cx + 0.9, 2.6, cz - 3.62], [cx - 0.9, 2.6, cz - 3.62], [0, 0.4, -1]), 0x9ad8ff));
+  const roles = { hull: ['plate', col, 3], hull2: ['plate', darken(col, 0.22), 3], metal: ['metal', 0x3a3e44], dark: ['metal', 0x1c1e22], glow: ['glow', ENGINE], win: ['glow', 0x7ac0ee], trim: ['glow', TEAM[K.team]] };
+  if (!K.model('hangar_shuttle', cx, 0, cz, roles)) {
+    K.geo('hull', colored(chamfer(3.0, 2.6, 8.6, 0.6).translate(cx, 1.55, cz), col));
+    K.geo('metal', colored(boxAt([cx - 1.2, 0, cz - 3.8], [cx + 1.2, 0.3, cz + 3.8]), 0x2a2c30));
+    K.geo('hull', colored(chamfer(2.2, 2.2, 1.3, 0.4).translate(cx, 1.35, cz + 4.85), darken(col, 0.2)));
+    // cockpit windows on the slanted nose
+    K.geo('hull', colored(face([cx - 1.5, 0.3, cz - 4.3], [cx + 1.5, 0.3, cz - 4.3], [cx + 1.2, 2.85, cz - 3.4], [cx - 1.2, 2.85, cz - 3.4], [0, 0.4, -1]), col));
+    K.geo('win', colored(face([cx - 1.0, 1.9, cz - 4.02], [cx + 1.0, 1.9, cz - 4.02], [cx + 0.9, 2.6, cz - 3.62], [cx - 0.9, 2.6, cz - 3.62], [0, 0.4, -1]), 0x9ad8ff));
+    // folded wings: tall plates rising from the roof edges, team stripe
+    for (const s of [-1, 1]) {
+      const base = [[cx + s * 1.1, 2.9, cz - 2.6], [cx + s * 1.1, 2.9, cz + 3.6], [cx + s * 1.7, 8.4, cz + 3.2], [cx + s * 1.6, 8.4, cz + 0.6]];
+      K.geo('hull', colored(face(...base, [s, 0.15, 0]), col));
+      K.geo('hull', colored(face(...base, [-s, -0.15, 0]), darken(col, 0.15)));
+      K.geo('glow', colored(face([cx + s * 1.36, 5.2, cz - 1.2], [cx + s * 1.36, 5.2, cz + 3.4], [cx + s * 1.42, 5.7, cz + 3.37], [cx + s * 1.42, 5.7, cz - 0.9], [s, 0.15, 0]), TEAM[K.team]));
+    }
+    for (const s of [-1, 1]) {
+      K.geo('glow', colored(new THREE.CircleGeometry(0.4, 14).translate(cx + s * 0.55, 1.35, cz + 5.52), ENGINE));
+    }
+    // boarding steps and a pilot's helmet left on them
+    K.geo('metal', colored(boxAt([cx + 1.45, 0, cz - 1.0], [cx + 1.9, 0.3, cz + 0.4]), 0x3a3e44));
+  }
   lamp(K, cx, 2.3, cz - 4.6, 0x8ac8ff, 0.8, 4);
-  // folded wings: tall plates rising from the roof edges, team stripe
-  for (const s of [-1, 1]) {
-    const base = [[cx + s * 1.1, 2.9, cz - 2.6], [cx + s * 1.1, 2.9, cz + 3.6], [cx + s * 1.7, 8.4, cz + 3.2], [cx + s * 1.6, 8.4, cz + 0.6]];
-    K.geo('hull', colored(face(...base, [s, 0.15, 0]), col));
-    K.geo('hull', colored(face(...base, [-s, -0.15, 0]), darken(col, 0.15)));
-    K.geo('glow', colored(face([cx + s * 1.36, 5.2, cz - 1.2], [cx + s * 1.36, 5.2, cz + 3.4], [cx + s * 1.42, 5.7, cz + 3.37], [cx + s * 1.42, 5.7, cz - 0.9], [s, 0.15, 0]), TEAM[K.team]));
-  }
-  for (const s of [-1, 1]) {
-    K.geo('glow', colored(new THREE.CircleGeometry(0.4, 14).translate(cx + s * 0.55, 1.35, cz + 5.52), ENGINE));
-    K.halos.push([P(K, cx + s * 0.55, 1.35, cz + 5.6), ENGINE]);
-  }
+  for (const s of [-1, 1]) K.halos.push([P(K, cx + s * 0.55, 1.35, cz + 5.8), ENGINE]);
   lamp(K, cx, 1.4, cz + 6.2, ENGINE, 1.6, 6);
-  // boarding steps and a pilot's helmet left on them
-  K.geo('metal', colored(boxAt([cx + 1.45, 0, cz - 1.0], [cx + 1.9, 0.3, cz + 0.4]), 0x3a3e44));
+  // a pilot's helmet left on the boarding step
   K.geo('hull', colored(new THREE.SphereGeometry(0.17, 14, 10).scale(1, 1.1, 1.15).translate(cx + 1.65, 0.46, cz - 0.3), 0xf0f0ea));
   K.geo('glass', colored(new THREE.SphereGeometry(0.172, 12, 6, -0.9, 1.8, 1.0, 0.7).scale(1, 1.1, 1.15).translate(cx + 1.65, 0.46, cz - 0.3), 0x101418));
 }
 
 // Cargo hauler in the middle (drawn once): hull on four struts, you walk under its belly.
 function hauler(K) {
-  K.solid([-8, 2.95, -3.6], [8, 5.4, 3.6], 'roof');
-  for (const [x, z] of [[5.6, 2.5], [-5.6, -2.5], [-5.6, 2.5], [5.6, -2.5]]) K.round(x, z, 0.32, 2.95);
+  // hull: a chamfered box, stacked in layers inside the chamfers
+  for (const [y0, y1, hx, hz] of [[2.95, 3.4, 7.3, 2.9], [3.4, 3.85, 7.75, 3.35], [3.85, 4.55, 8.1, 3.6], [4.55, 5.0, 7.75, 3.35], [5.0, 5.4, 7.3, 2.9]]) K.solid([-hx, y0, -hz], [hx, y1, hz], 'roof');
+  for (const z of [-2.0, 2.0]) for (const [a, b] of [[1.0, 0.42], [0.42, 1.0], [0.75, 0.75]]) K.solid([-10, 4.2 - a, z - b], [-8, 4.2 + a, z + b], 'roof');   // engines
+  K.solid([-6, 5.4, -2.2], [5, 5.9, 2.2], 'roof');             // deck
+  K.solid([3.9, 5.9, -1.5], [6.9, 7.4, 1.5], 'roof');          // bridge
+  for (const [x, z] of [[5.6, 2.5], [-5.6, -2.5], [-5.6, 2.5], [5.6, -2.5]]) K.round(x, z, 0.21, 2.95);
   if (!K.view) return;
   const col = 0xb8b4aa;
-  K.geo('hull', colored(chamfer(7.4, 2.5, 16.4, 0.9).rotateY(Math.PI / 2).translate(0, 4.2, 0), col));
-  K.geo('hull', colored(boxAt([-6, 5.4, -2.2], [5, 5.9, 2.2]), darken(col, 0.12)));
-  // bridge on the front end, windows lit
-  K.geo('hull', colored(chamfer(3.0, 1.6, 3.2, 0.5).rotateY(Math.PI / 2).translate(5.4, 6.6, 0), col));
-  K.geo('win', colored(turn(panel(2.2, 0.45, [0, 0.5, 0.5, 0.7]), 1, 0).translate(7.02, 6.85, 0), 0xffd8a0));
+  const roles = { hull: ['plate', col, 4], hull2: ['plate', darken(col, 0.2), 4], metal: ['metal', 0x4a4e54], dark: ['metal', 0x1c1e22], glow: ['glow', ENGINE], win: ['glow', 0xffd8a0], trim: ['glow', TEAM[0]], trimB: ['glow', TEAM[1]] };
+  if (!K.model('hangar_hauler', 0, 0, 0, roles)) {
+    K.geo('hull', colored(chamfer(7.4, 2.5, 16.4, 0.9).rotateY(Math.PI / 2).translate(0, 4.2, 0), col));
+    K.geo('hull', colored(boxAt([-6, 5.4, -2.2], [5, 5.9, 2.2]), darken(col, 0.12)));
+    // bridge on the front end, windows lit
+    K.geo('hull', colored(chamfer(3.0, 1.6, 3.2, 0.5).rotateY(Math.PI / 2).translate(5.4, 6.6, 0), col));
+    K.geo('win', colored(turn(panel(2.2, 0.45, [0, 0.5, 0.5, 0.7]), 1, 0).translate(7.02, 6.85, 0), 0xffd8a0));
+    // engines at the back end, glowing
+    for (const z of [-2.0, 2.0]) {
+      K.geo('hull', colored(new THREE.CylinderGeometry(1.1, 1.25, 2.4, 16).rotateZ(Math.PI / 2).translate(-8.8, 4.2, z), darken(col, 0.25)));
+      K.geo('glow', colored(new THREE.CircleGeometry(0.95, 16).rotateY(-Math.PI / 2).translate(-10.02, 4.2, z), ENGINE));
+    }
+    // greebles on the top, team bands on the flanks
+    const rnd = lcg(31);
+    for (let i = 0; i < 26; i++) { const x = -6 + rnd() * 11, z = (rnd() - 0.5) * 3.6, w = 0.3 + rnd() * 0.9; K.geo('metal', colored(boxAt([x, 5.9, z], [x + w, 5.9 + 0.1 + rnd() * 0.35, z + 0.3 + rnd() * 0.6]), darken(0x8a8a8a, rnd() * 0.4))); }
+    for (const s of [-1, 1]) K.geo('glow', colored(face([-6, 3.6, s * 3.72], [6, 3.6, s * 3.72], [6, 3.85, s * 3.72], [-6, 3.85, s * 3.72], [0, 0, s]), TEAM[s > 0 ? 0 : 1]));
+    // struts and the belly: cargo door and lights shining down
+    for (const [x, z] of [[5.6, 2.5], [-5.6, -2.5], [-5.6, 2.5], [5.6, -2.5]]) {
+      K.geo('metal', colored(at(new THREE.CylinderGeometry(0.22, 0.3, 2.95, 10), x, 1.47, z), 0x4a4e54));
+      K.geo('metal', colored(at(new THREE.CylinderGeometry(0.55, 0.62, 0.14, 12), x, 0.07, z), 0x2a2c30));
+    }
+    K.geo('metal', colored(boxAt([-3, 2.94, -1.6], [3, 2.96, 1.6]), 0x3a3e44));
+    for (const [x, z] of [[-4, 0], [4, 0], [0, 2.4], [0, -2.4]]) {
+      K.geo('glow', colored(boxAt([x - 0.5, 2.9, z - 0.12], [x + 0.5, 2.93, z + 0.12]), STRIP));
+    }
+  }
   lamp(K, 7.6, 6.8, 0, AMBER, 1.2, 6);
-  // engines at the back end, glowing
-  for (const z of [-2.0, 2.0]) {
-    K.geo('hull', colored(new THREE.CylinderGeometry(1.1, 1.25, 2.4, 16).rotateZ(Math.PI / 2).translate(-8.8, 4.2, z), darken(col, 0.25)));
-    K.geo('glow', colored(new THREE.CircleGeometry(0.95, 16).rotateY(-Math.PI / 2).translate(-10.02, 4.2, z), ENGINE));
-    K.halos.push([new THREE.Vector3(-10.2, 4.2, z), ENGINE, true]);
-  }
+  for (const z of [-2.0, 2.0]) K.halos.push([new THREE.Vector3(-10.3, 4.2, z), ENGINE, true]);
   lamp(K, -11, 4.2, 0, ENGINE, 3, 10);
-  // greebles on the top, team bands on the flanks
-  const rnd = lcg(31);
-  for (let i = 0; i < 26; i++) { const x = -6 + rnd() * 11, z = (rnd() - 0.5) * 3.6, w = 0.3 + rnd() * 0.9; K.geo('metal', colored(boxAt([x, 5.9, z], [x + w, 5.9 + 0.1 + rnd() * 0.35, z + 0.3 + rnd() * 0.6]), darken(0x8a8a8a, rnd() * 0.4))); }
-  for (const s of [-1, 1]) K.geo('glow', colored(face([-6, 3.6, s * 3.72], [6, 3.6, s * 3.72], [6, 3.85, s * 3.72], [-6, 3.85, s * 3.72], [0, 0, s]), TEAM[s > 0 ? 0 : 1]));
-  // struts and the belly: cargo door and lights shining down
-  for (const [x, z] of [[5.6, 2.5], [-5.6, -2.5], [-5.6, 2.5], [5.6, -2.5]]) {
-    K.geo('metal', colored(at(new THREE.CylinderGeometry(0.22, 0.3, 2.95, 10), x, 1.47, z), 0x4a4e54));
-    K.geo('metal', colored(at(new THREE.CylinderGeometry(0.55, 0.62, 0.14, 12), x, 0.07, z), 0x2a2c30));
-  }
-  K.geo('metal', colored(boxAt([-3, 2.94, -1.6], [3, 2.96, 1.6]), 0x3a3e44));
+  // belly lights shining down
   for (const [x, z] of [[-4, 0], [4, 0], [0, 2.4], [0, -2.4]]) {
-    K.geo('glow', colored(boxAt([x - 0.5, 2.9, z - 0.12], [x + 0.5, 2.93, z + 0.12]), STRIP));
+    K.geo('glow', colored(boxAt([x - 0.5, 2.86, z - 0.12], [x + 0.5, 2.88, z + 0.12]), STRIP));
     lamp(K, x, 2.6, z, STRIP, 1.4, 6);
-    K.beams.push({ p: new THREE.Vector3(x, 2.88, z), d: new THREE.Vector3(0, -1, 0), L: 2.9, r0: 0.35, R: 1.3, col: new THREE.Color(STRIP).multiplyScalar(0.12) });
+    K.beams.push({ p: new THREE.Vector3(x, 2.86, z), d: new THREE.Vector3(0, -1, 0), L: 2.86, r0: 0.35, R: 1.3, col: new THREE.Color(STRIP).multiplyScalar(0.12) });
   }
   // a rubber duck sits on the hull (someone lost a bet)
   K.geo('paint', colored(new THREE.SphereGeometry(0.16, 10, 8).scale(1.2, 0.9, 1).translate(1.5, 6.04, 0.8), 0xf8d020));
@@ -214,6 +259,14 @@ function walls(K) {
   lamp(K, 0, 11.5, 18.5, AMBER, 2.4, 12);
   K.geo('label', colored(turn(panel(5.2, 1.4, labelUV(K.team ? LABEL.bravo : LABEL.alpha)), 0, -1).translate(-16, 8, 19.9), 0xffffff));
   K.geo('label', colored(turn(panel(5.2, 1.4, labelUV(LABEL.bay7)), 0, -1).translate(16, 8, 19.9), 0xffffff));
+  // pipe runs along the wall (with valves) and conduits up the pillars
+  for (const [y, r, col] of [[3.4, 0.16, 0x6a5a4a], [3.85, 0.1, 0x5a6470], [12.3, 0.22, 0x5a5048]]) {
+    for (const [x0, x1] of [[-29.5, -7.8], [7.8, 29.5]]) K.geo('metal', colored(new THREE.CylinderGeometry(r, r, x1 - x0, 10).rotateZ(Math.PI / 2).translate((x0 + x1) / 2, y, 19.8 - r), col));
+  }
+  for (const x of [-24, -12, 12, 24]) {
+    K.geo('metal', colored(at(new THREE.CylinderGeometry(0.24, 0.24, 0.3, 10).rotateZ(Math.PI / 2), x, 3.4, 19.62), 0xb84a2a));
+    K.geo('metal', colored(at(new THREE.CylinderGeometry(0.07, 0.07, ROOF - 0.5, 8), x + 1.0, (ROOF - 0.5) / 2, 19.85), 0x3a3e44));
+  }
   // red alarm lights beside the door
   for (const x of [-8.3, 8.3]) { K.geo('glow', colored(at(new THREE.SphereGeometry(0.22, 10, 6), x, 9.2, 19.7), 0xff3020)); K.beacons.push(P(K, x, 9.2, 19.5)); }
   // mouth frames at both short ends: pillars, lintel, hazard edges
@@ -228,9 +281,9 @@ function walls(K) {
     lamp(K, x - s * 2, 4, 9, 0x5ab8ff, 2.2, 10);
   }
   // roof: plates, trusses, light strips with soft beams
-  K.geo('wall', colored(worldUV(face([-31, ROOF, 0], [31, ROOF, 0], [31, ROOF, 21], [-31, ROOF, 21], [0, -1, 0]), 4), 0x5a6068));
-  for (let x = -24; x <= 24; x += 8) K.box([x - 0.25, ROOF - 1.4, 0], [x + 0.25, ROOF, 20], 'metal', 0x3a3e44, { solid: false });
-  for (const z of [4, 12]) K.box([-30, ROOF - 0.9, z - 0.2], [30, ROOF - 0.5, z + 0.2], 'metal', 0x3a3e44, { solid: false });
+  K.geo('ceiling', colored(worldUV(face([-31, ROOF, 0], [31, ROOF, 0], [31, ROOF, 21], [-31, ROOF, 21], [0, -1, 0]), 4), 0x6a7078));
+  for (let x = -24; x <= 24; x += 8) K.box([x - 0.25, ROOF - 1.4, 0], [x + 0.25, ROOF, 20], 'truss', 0x4a4e56, { solid: false });
+  for (const z of [4, 12]) K.box([-30, ROOF - 0.9, z - 0.2], [30, ROOF - 0.5, z + 0.2], 'truss', 0x4a4e56, { solid: false });
   for (const x of [-22, -11, 0, 11, 22]) for (const z of [6, 14]) {
     K.geo('glow', colored(boxAt([x - 2.2, ROOF - 1.55, z - 0.18], [x + 2.2, ROOF - 1.45, z + 0.18]), STRIP));
     lamp(K, x, ROOF - 2.2, z, STRIP, 2.6, 18, { wrap: 0.2 });
@@ -320,9 +373,12 @@ function hangarMaterials() {
   const m = {
     floor: std({ map: T.floor, vertexColors: true, roughness: 0.42, metalness: 0.25 }),
     wall: std({ map: T.wall, vertexColors: true, roughness: 0.6, metalness: 0.3 }),
+    ceiling: std({ map: T.wall, vertexColors: true, roughness: 0.7, metalness: 0.2 }),
+    truss: std({ vertexColors: true, roughness: 0.5, metalness: 0.4 }),
     door: std({ map: T.door, vertexColors: true, roughness: 0.55, metalness: 0.3 }),
-    metal: std({ vertexColors: true, roughness: 0.4, metalness: 0.5 }),
-    hull: std({ map: T.hull, vertexColors: true, roughness: 0.45, metalness: 0.3 }),
+    metal: std({ map: T.grime, vertexColors: true, roughness: 0.55, metalness: 0.3 }),
+    hull: std({ map: T.hull, vertexColors: true, roughness: 0.5, metalness: 0.15 }),
+    plate: std({ map: T.plate, vertexColors: true, roughness: 0.42, metalness: 0.3 }),
     crate: std({ map: T.crate, vertexColors: true, roughness: 0.7 }),
     ribs: std({ map: T.ribs, vertexColors: true, roughness: 0.55, metalness: 0.35 }),
     wood: std({ map: T.wood, vertexColors: true, roughness: 0.85 }),
@@ -360,7 +416,7 @@ export function buildHangarView(arena) {
   ground(K.b);
   const ao = boxAO(scratch.boxes, { floorK: 0.45, roofK: 0.55 });
   buildBuckets(group, K.b, M, { lamps: K.lamps, boxes: scratch.boxes, ao }, {
-    cast: { floor: false, label: false, field: false, stripe: false }, unlit: ['glow', 'win', 'field'], order: { field: 2 },
+    cast: { floor: false, label: false, field: false, stripe: false, ceiling: false, truss: false }, unlit: ['glow', 'win', 'field'], order: { field: 2 },
   });
   group.add(beamMesh(K.beams));
   {   // halos
@@ -414,10 +470,10 @@ export function buildHangarView(arena) {
     planet.rotation.y = t * 0.004;
   };
   const env = {
-    background: 0x04060a, fog: { color: 0x0c1220, near: 40, far: 170 }, exposure: 1.1,
-    hemi: { sky: 0xa8b4c8, ground: 0x2a2a30, intensity: 0.75 },
-    sun: { color: 0xe8f0ff, intensity: 1.7, dir: KEY_DIR, dist: 60, box: [-36, 36, 26, -26], near: 10, far: 120, bias: -0.0005, normalBias: 0.04, needsShadow: true },
-    fill: { color: 0x6a8aff, intensity: 0.3, pos: [-30, 8, 0] },
+    background: 0x04060a, fog: { color: 0x10182a, near: 50, far: 190 }, exposure: 1.55,
+    hemi: { sky: 0xc8d4e8, ground: 0x4a4a52, intensity: 1.35 },
+    sun: { color: 0xeef4ff, intensity: 2.1, dir: KEY_DIR, dist: 60, box: [-36, 36, 26, -26], near: 10, far: 120, bias: -0.0005, normalBias: 0.04, needsShadow: true },
+    fill: { color: 0x8aa8ff, intensity: 0.55, pos: [-30, 8, 0] },
     lamps: [
       { pos: new THREE.Vector3(0, 2.6, 2.4), color: STRIP, intensity: 12, dist: 9 },
       { pos: new THREE.Vector3(0, 2.6, -2.4), color: STRIP, intensity: 12, dist: 9 },
@@ -434,8 +490,8 @@ function ground(B) {
   worldUV(g, 4);
   B.push('floor', colored(g, (c, x, y, z) => {
     const out = Math.abs(x) > 30;
-    c.setHex(out ? 0x5a5e66 : 0x8a9098);
-    if (!out && Math.abs(z) < 4 && Math.abs(x) < 9) c.setHex(0x6a7078);   // darker under the hauler
+    c.setHex(out ? 0x4a4c50 : 0x74777c);
+    if (!out && Math.abs(z) < 4 && Math.abs(x) < 9) c.setHex(0x5e6064);   // darker under the hauler
   }));
 }
 
@@ -445,23 +501,28 @@ function textures() {
   const blob = (g, x, y, r, col) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, col); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); };
   T.floor = canvasTexture(512, 512, (g, w, h) => {
     const rnd = lcg(3);
-    g.fillStyle = '#b8bcc2'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#a8a8a8'; g.fillRect(0, 0, w, h);
     for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) {
-      const v = 175 + rnd() * 30; g.fillStyle = `rgb(${v},${v + 3},${v + 8})`; g.fillRect(c * 256 + 3, r * 256 + 3, 250, 250);
+      const v = 160 + rnd() * 30; g.fillStyle = `rgb(${v},${v},${v + 2})`; g.fillRect(c * 256 + 3, r * 256 + 3, 250, 250);
       g.strokeStyle = 'rgba(40,44,50,0.7)'; g.lineWidth = 3; g.strokeRect(c * 256 + 2, r * 256 + 2, 252, 252);
       for (const [x, y] of [[14, 14], [242, 14], [14, 242], [242, 242]]) { g.fillStyle = '#6a6e74'; g.beginPath(); g.arc(c * 256 + x, r * 256 + y, 4, 0, 7); g.fill(); }
       for (let k = 0; k < 4; k++) { g.fillStyle = 'rgba(60,64,70,0.5)'; g.fillRect(c * 256 + 40 + k * 46, r * 256 + 110, 30, 36); }
     }
     for (let i = 0; i < 40; i++) blob(g, rnd() * w, rnd() * h, 20 + rnd() * 50, 'rgba(40,40,40,0.12)');
+    for (let i = 0; i < 9; i++) blob(g, rnd() * w, rnd() * h, 14 + rnd() * 30, 'rgba(20,16,10,0.35)');   // oil stains
+    for (let i = 0; i < 4; i++) blob(g, rnd() * w, rnd() * h, 40 + rnd() * 40, 'rgba(10,8,6,0.22)');     // scorch marks
     for (let i = 0; i < 30; i++) { g.strokeStyle = `rgba(255,255,255,${rnd() * 0.15})`; g.beginPath(); const x = rnd() * w, y = rnd() * h; g.moveTo(x, y); g.lineTo(x + rnd() * 60 - 30, y + rnd() * 6); g.stroke(); }
   });
   T.wall = canvasTexture(512, 512, (g, w, h) => {
     const rnd = lcg(5);
-    g.fillStyle = '#a8aeb6'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#8a8c90'; g.fillRect(0, 0, w, h);
     for (let r = 0; r < 4; r++) for (let c = 0; c < 2; c++) {
-      const v = 150 + rnd() * 50; g.fillStyle = `rgb(${v},${v + 4},${v + 10})`; g.fillRect(c * 256 + 4, r * 128 + 4, 248, 120);
-      g.fillStyle = 'rgba(30,34,40,0.4)'; g.fillRect(c * 256 + 20, r * 128 + 50, 60, 8); g.fillRect(c * 256 + 180, r * 128 + 20, 50, 80);
+      const v = 120 + rnd() * 45; g.fillStyle = `rgb(${v},${v + 2},${v + 5})`; g.fillRect(c * 256 + 4, r * 128 + 4, 248, 120);
+      g.fillStyle = 'rgba(30,34,40,0.45)'; g.fillRect(c * 256 + 20, r * 128 + 50, 60, 8);
+      for (let k = 0; k < 6; k++) g.fillRect(c * 256 + 180, r * 128 + 22 + k * 12, 50, 5);                 // vent slots
+      g.strokeStyle = 'rgba(20,22,26,0.5)'; g.lineWidth = 2; g.strokeRect(c * 256 + 120, r * 128 + 30, 40, 60);
     }
+    for (let i = 0; i < 26; i++) { const x = rnd() * w, y = rnd() * h * 0.6; const gr = g.createLinearGradient(0, y, 0, y + 140); gr.addColorStop(0, 'rgba(30,24,18,0.3)'); gr.addColorStop(1, 'rgba(30,24,18,0)'); g.fillStyle = gr; g.fillRect(x, y, 4 + rnd() * 10, 140); }
   });
   T.door = canvasTexture(512, 512, (g, w, h) => {
     g.fillStyle = '#6a7078'; g.fillRect(0, 0, w, h);
@@ -470,17 +531,45 @@ function textures() {
     for (let x = -h; x < w; x += 48) { g.fillStyle = '#e8c030'; g.beginPath(); g.moveTo(x, h); g.lineTo(x + 24, h); g.lineTo(x + 24 + 40, h - 40); g.lineTo(x + 40, h - 40); g.fill(); }
     g.fillStyle = '#1a1a1a'; g.fillRect(0, h - 40, w, 2);
   }, { repeat: false });
+  // clean painted panels for the Blender ships: large plates, fine seams with a lit edge, rivets
+  T.plate = canvasTexture(512, 512, (g, w, h) => {
+    const rnd = lcg(19);
+    g.fillStyle = '#d6d6d2'; g.fillRect(0, 0, w, h);
+    const split = (x, y, pw, ph, d) => {
+      if (d > 0 && (pw > 150 || ph > 150) && rnd() < 0.85) {
+        if (pw > ph) { const c = Math.round(pw * (0.35 + rnd() * 0.3)); split(x, y, c, ph, d - 1); split(x + c, y, pw - c, ph, d - 1); }
+        else { const c = Math.round(ph * (0.35 + rnd() * 0.3)); split(x, y, pw, c, d - 1); split(x, y + c, pw, ph - c, d - 1); }
+        return;
+      }
+      const v = 206 + Math.round((rnd() - 0.5) * 14);
+      g.fillStyle = `rgb(${v},${v},${v - 3})`; g.fillRect(x + 1, y + 1, pw - 2, ph - 2);
+      g.fillStyle = 'rgba(40,42,46,0.55)'; g.fillRect(x, y, pw, 1.5); g.fillRect(x, y, 1.5, ph);
+      g.fillStyle = 'rgba(255,255,255,0.35)'; g.fillRect(x + 1.5, y + 1.5, pw - 3, 1); g.fillRect(x + 1.5, y + 1.5, 1, ph - 3);
+      g.fillStyle = 'rgba(60,62,66,0.45)';
+      if (rnd() < 0.6) for (let i = 8; i < pw - 6; i += 14) { g.beginPath(); g.arc(x + i, y + 6, 1.3, 0, 7); g.fill(); g.beginPath(); g.arc(x + i, y + ph - 6, 1.3, 0, 7); g.fill(); }
+      if (rnd() < 0.25) { g.fillStyle = 'rgba(30,32,36,0.18)'; g.fillRect(x + pw * 0.2, y + ph * 0.3, pw * 0.25, 3); }
+    };
+    split(0, 0, w, h, 6);
+  });
   T.hull = canvasTexture(512, 512, (g, w, h) => {
     const rnd = lcg(7);
-    g.fillStyle = '#d8d8d8'; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 60; i++) { const x = rnd() * w, y = rnd() * h, pw = 30 + rnd() * 120, ph = 20 + rnd() * 80, v = 190 + rnd() * 50; g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(x, y, pw, ph); g.strokeStyle = 'rgba(60,60,60,0.35)'; g.strokeRect(x, y, pw, ph); }
-    for (let i = 0; i < 25; i++) blob(g, rnd() * w, rnd() * h, 20 + rnd() * 40, 'rgba(90,80,60,0.15)');
+    g.fillStyle = '#c4c2bc'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 60; i++) { const x = rnd() * w, y = rnd() * h, pw = 30 + rnd() * 120, ph = 20 + rnd() * 80, v = 170 + rnd() * 50; g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(x, y, pw, ph); g.strokeStyle = 'rgba(60,60,60,0.35)'; g.strokeRect(x, y, pw, ph); }
+    for (let i = 0; i < 25; i++) blob(g, rnd() * w, rnd() * h, 20 + rnd() * 40, 'rgba(90,80,60,0.2)');
+    for (let i = 0; i < 8; i++) blob(g, rnd() * w, rnd() * h, 25 + rnd() * 45, 'rgba(20,16,12,0.3)');    // blaster scorch
+    for (let i = 0; i < 40; i++) { const x = rnd() * w, y = rnd() * h; g.strokeStyle = 'rgba(40,36,30,0.25)'; g.beginPath(); g.moveTo(x, y); g.lineTo(x + rnd() * 6 - 3, y + 30 + rnd() * 60); g.stroke(); }
   });
   T.crate = canvasTexture(256, 256, (g, w, h) => {
     g.fillStyle = '#c8c8c8'; g.fillRect(0, 0, w, h);
     g.strokeStyle = 'rgba(40,40,40,0.55)'; g.lineWidth = 8; g.strokeRect(6, 6, w - 12, h - 12);
     g.lineWidth = 5; g.beginPath(); g.moveTo(10, 10); g.lineTo(w - 10, h - 10); g.moveTo(w - 10, 10); g.lineTo(10, h - 10); g.stroke();
-    g.fillStyle = 'rgba(0,0,0,0.08)'; for (let i = 0; i < 300; i++) g.fillRect(Math.random() * w, Math.random() * h, 3, 3);
+    const r = lcg(19); g.fillStyle = 'rgba(0,0,0,0.08)'; for (let i = 0; i < 300; i++) g.fillRect(r() * w, r() * h, 3, 3);
+  });
+  T.grime = canvasTexture(256, 256, (g, w, h) => {
+    const rnd = lcg(29);
+    g.fillStyle = '#d0d0d0'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 30; i++) blob(g, rnd() * w, rnd() * h, 10 + rnd() * 40, `rgba(40,34,28,${0.1 + rnd() * 0.2})`);
+    for (let i = 0; i < 20; i++) { g.fillStyle = `rgba(255,255,255,${rnd() * 0.15})`; g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 20, 1); }
   });
   T.ribs = canvasTexture(256, 256, (g, w, h) => {
     for (let x = 0; x < w; x += 32) { const gr = g.createLinearGradient(x, 0, x + 32, 0); gr.addColorStop(0, '#9a9a9a'); gr.addColorStop(0.5, '#e8e8e8'); gr.addColorStop(1, '#8a8a8a'); g.fillStyle = gr; g.fillRect(x, 0, 32, h); }

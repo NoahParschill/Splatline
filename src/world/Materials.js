@@ -4,9 +4,17 @@
 import * as THREE from 'three';
 
 // Every character owns a paint colour: balls, tracers, splats, character paint and grenade bursts use it.
-export const PAINT_COLORS = { player: 0x1fd3ff, bots: [0xff3b8d, 0xff8a1f, 0xa65bff], neutral: 0xffd23f };
+// Every player paints in its own colour: up to 4 humans (team ALPHA) and up to 6 bots (team BRAVO).
+export const PAINT_COLORS = {
+  player: 0x1fd3ff,
+  humans: [0x1fd3ff, 0x3dff7a, 0xffe14a, 0xf4f4ff],
+  bots: [0xff3b8d, 0xff8a1f, 0xa65bff, 0xff4040, 0xff6fd8, 0x6f5bff],
+  neutral: 0xffd23f,
+};
 PAINT_COLORS.ai = PAINT_COLORS.bots[0];
-export const BOT_NAMES = ['Vex', 'Rook', 'Nova'];
+export const BOT_NAMES = ['Vex', 'Rook', 'Nova', 'Jinx', 'Talon', 'Echo'];
+export const MAX_HUMANS = 4;
+export const MAX_BOTS = 6;
 
 function lcg(seed) { let s = seed >>> 0; return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296); }
 
@@ -142,8 +150,32 @@ export function createMaterials(maxAniso = 8) {
     noise(g, w, h, 500, rnd, () => '#777', 0.6, 2);
   });
 
+  // props: straw bales, burlap sandbags, pallet wood
+  const hay = canvasTexture(256, 256, (g, w, h) => {
+    g.fillStyle = '#c7a24c'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 2600; i++) {
+      const x = rnd() * w, y = rnd() * h, l = 6 + rnd() * 16, a = (rnd() - 0.5) * 0.9;
+      g.strokeStyle = rnd() > 0.5 ? `rgba(240,212,120,${0.3 + rnd() * 0.5})` : `rgba(120,88,30,${0.2 + rnd() * 0.4})`;
+      g.lineWidth = 1 + rnd(); g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
+    }
+    g.fillStyle = 'rgba(70,45,20,0.85)';
+    for (const x of [0.3, 0.7]) g.fillRect(x * w - 3, 0, 6, h);
+  });
+  const burlap = canvasTexture(128, 128, (g, w, h) => {
+    g.fillStyle = '#a89268'; g.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y += 3) { g.fillStyle = `rgba(80,64,40,${0.12 + rnd() * 0.12})`; g.fillRect(0, y, w, 1); }
+    for (let x = 0; x < w; x += 3) { g.fillStyle = `rgba(200,180,140,${0.1 + rnd() * 0.12})`; g.fillRect(x, 0, 1, h); }
+    stains(g, w, h, 5, rnd, '70,55,35', 30, 0.25);
+  });
+  const wood = canvasTexture(256, 64, (g, w, h) => {
+    g.fillStyle = '#b38b5a'; g.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y += 2) { g.fillStyle = `rgba(100,66,34,${0.06 + rnd() * 0.14})`; g.fillRect(0, y, w, 1 + rnd() * 1.5); }
+    stains(g, w, h, 4, rnd, '90,60,30', 20, 0.25);
+    noise(g, w, h, 300, rnd, () => '#5a3d1e', 0.4, 1.5);
+  });
+
   const sky = skyTexture();
-  [asphalt, steel, concrete, crate, drum, fence, markings].forEach((t) => { if (t) t.anisotropy = Math.min(8, maxAniso); });
+  [asphalt, steel, concrete, crate, drum, fence, markings, hay, burlap, wood].forEach((t) => { if (t) t.anisotropy = Math.min(8, maxAniso); });
 
   return {
     ground: new THREE.MeshStandardMaterial({ color: 0xffffff, map: asphalt, roughness: 0.92, metalness: 0 }),
@@ -154,6 +186,12 @@ export function createMaterials(maxAniso = 8) {
     drum: new THREE.MeshStandardMaterial({ map: drum, vertexColors: true, roughness: 0.5, metalness: 0.45 }),
     fence: new THREE.MeshStandardMaterial({ color: 0xb8c0c8, map: fence, transparent: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.6 }),
     post: new THREE.MeshStandardMaterial({ color: 0x6a7078, roughness: 0.5, metalness: 0.6 }),
+    rubber: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 }),
+    plastic: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0 }),
+    metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.4 }),
+    hay: new THREE.MeshStandardMaterial({ map: hay, vertexColors: true, roughness: 0.95 }),
+    burlap: new THREE.MeshStandardMaterial({ map: burlap, vertexColors: true, roughness: 0.95 }),
+    wood: new THREE.MeshStandardMaterial({ map: wood, vertexColors: true, roughness: 0.85 }),
     signs: new THREE.MeshStandardMaterial({ map: signAtlas(), transparent: true, alphaTest: 0.3, roughness: 0.7, emissive: 0xffffff, emissiveIntensity: 0.06, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
     lampHead: new THREE.MeshBasicMaterial({ color: 0xffd9a0 }),
     sky: new THREE.MeshBasicMaterial({ map: sky, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false }),

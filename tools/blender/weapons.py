@@ -228,10 +228,10 @@ def build_pump():
     fe.done(bevel=0.0, smooth=45)
     # classic wooden stock: wrist, comb, butt plate
     st = Part('pump_stock', 'wood', R)
-    prism(st, [(0.105, 0.058), (0.15, 0.052), (0.3, 0.05), (0.305, 0.046), (0.305, -0.06), (0.28, -0.062), (0.17, -0.03), (0.13, -0.012), (0.105, 0.002)], -0.019, 0.019)
+    prism(st, [(0.105, 0.05), (0.14, 0.036), (0.3, 0.03), (0.305, 0.026), (0.305, -0.06), (0.28, -0.062), (0.17, -0.03), (0.13, -0.012), (0.105, 0.002)], -0.019, 0.019)
     st.done(bevel=0.005, seg=3)
     bp = Part('pump_buttplate', 'grip', R)
-    prism(bp, [(0.305, 0.05), (0.316, 0.049), (0.317, -0.006), (0.316, -0.06), (0.305, -0.062)], -0.02, 0.02)
+    prism(bp, [(0.305, 0.03), (0.316, 0.029), (0.317, -0.016), (0.316, -0.06), (0.305, -0.062)], -0.02, 0.02)
     bp.done(bevel=0.003, seg=2)
     # rear sight riser on the receiver (the notch itself is in the game code at y 0.081 .. 0.102)
     rs = Part('pump_rearmount', 'metal', R)
@@ -301,7 +301,182 @@ def build_auto():
     return R
 
 
-roots = [build_spring(), build_pump(), build_auto()]
+# ---------------------------------------------------------------- SCI-FI KITS (hangar / starship)
+# Sights as in SciFiModels.js: blaster spring scope axis y 0.105, eye lens z 0.021, objective -0.12;
+# blaster auto holo axis 0.085 window 0.036 x 0.026 at z -0.08; pulse holo axis 0.075 window
+# 0.03 x 0.022 at z -0.07. Muzzle glows (tips) and the blade beam stay in the game code.
+def holo_frame(R, name, ax, z0, w, h, role='dark', base_y=None):
+    p = Part(name, role, R)
+    ow, oh = w / 2 + 0.0045, h / 2 + 0.0045
+    prism(p, [(-ow, ax - oh), (ow, ax - oh), (ow, ax + oh - 0.003), (ow - 0.003, ax + oh), (-ow + 0.003, ax + oh), (-ow, ax + oh - 0.003)], z0 - 0.004, z0 + 0.008, axis='z')
+    ob = p.done(bevel=0.0008, seg=1)
+    cut(ob, cutter_box((0, ax, z0), (w + 0.0005, h + 0.0005, 0.05)))
+    m = Part(name + '_mount', role, R)
+    by = base_y if base_y is not None else ax - oh - 0.012
+    prism(m, [(-ow, by), (ow, by), (ow, ax - oh + 0.001), (-ow, ax - oh + 0.001)], z0 - 0.006, z0 + 0.032, axis='z')
+    m.done(bevel=0.0012, seg=1)
+
+
+def build_blaster_spring():
+    R = mk.root('blaster_spring')
+    grip(R, 'bls_grip', x=0.015)
+    trigger(R, 'bls', z0=-0.06, role='steel')
+    rc = Part('bls_receiver', 'dark', R)
+    prism(rc, [(-0.025, -0.006), (0.025, -0.006), (0.027, 0.048), (0.019, 0.068), (-0.019, 0.068), (-0.027, 0.048)], -0.235, 0.075, axis='z')
+    ob = rc.done(bevel=0.0016, seg=2)
+    cut(ob, *[cutter_box((0, 0.05, -0.2 + i * 0.022), (0.07, 0.012, 0.009)) for i in range(5)])
+    sr = Part('bls_rails', 'steel', R)
+    for sx in (-1, 1):
+        box(sr, (sx * 0.027, 0.022, -0.09), (0.004, 0.01, 0.2))
+    box(sr, (0, 0.07, -0.05), (0.022, 0.004, 0.22))
+    sr.done(bevel=0.0006, seg=1)
+    # skeleton stock
+    st = Part('bls_stock', 'steel', R)
+    tube_path(st, [(0, 0.045, 0.07), (0, 0.045, 0.3)], 0.0065, seg=10)
+    tube_path(st, [(0, -0.005, 0.07), (0, 0.005, 0.2), (0, -0.02, 0.3)], 0.0065, seg=10)
+    st.done(bevel=0.0)
+    bp = Part('bls_butt', 'dark', R)
+    prism(bp, [(0.296, 0.062), (0.318, 0.058), (0.322, 0.0), (0.316, -0.045), (0.296, -0.042)], -0.02, 0.02)
+    bp.done(bevel=0.003, seg=2)
+    # perforated shroud, bare barrel with heat-sink rings, four-prong flash hider
+    sh = Part('bls_shroud', 'dark', R)
+    lathe(sh, [(0.0145, 0), (0.0205, 0), (0.0215, 0.006), (0.0215, 0.25), (0.0195, 0.26), (0.0145, 0.26)], (0, 0.035, -0.23), (0, 0.035, -0.49), seg=24, closed=True)
+    ob = sh.done(bevel=0.0, smooth=50)
+    cs = []
+    for i in range(7):
+        z = -0.26 - i * 0.03
+        cs.append(cutter_cyl((-0.04, 0.035, z), (0.04, 0.035, z), 0.0055, seg=12))
+        cs.append(cutter_cyl((0, -0.01, z - 0.015), (0, 0.08, z - 0.015), 0.0055, seg=12))
+    cut(ob, *cs)
+    br = Part('bls_barrel', 'steel', R)
+    prof = [(0.0, 0), (0.0108, 0)]
+    for i in range(5):
+        t = 0.02 + i * 0.022
+        prof += [(0.0108, t), (0.0155, t + 0.002), (0.0155, t + 0.008), (0.0108, t + 0.01)]
+    prof += [(0.0108, 0.22), (0.0, 0.22)]
+    lathe(br, prof, (0, 0.035, -0.47), (0, 0.035, -0.69), seg=20)
+    br.done(bevel=0.0, smooth=50)
+    fh = Part('bls_hider', 'dark', R)
+    lathe(fh, [(0.0075, 0), (0.0165, 0), (0.0165, 0.016), (0.0075, 0.016)], (0, 0.035, -0.68), (0, 0.035, -0.696), seg=20, closed=True)
+    for i in range(4):
+        a = i * math.pi / 2 + math.pi / 4
+        box(fh, (math.cos(a) * 0.0125, 0.035 + math.sin(a) * 0.0125, -0.718), (0.006, 0.006, 0.046), rot=(0, 0, a))
+    fh.done(bevel=0.0008, seg=1)
+    # power cell on the left with a glowing window
+    pc = Part('bls_cell', 'accent', R)
+    lathe(pc, [(0.0, 0), (0.0135, 0), (0.0165, 0.006), (0.0165, 0.154), (0.0135, 0.16), (0.0, 0.16)], (-0.037, 0.008, -0.04), (-0.037, 0.008, -0.2), seg=20)
+    pc.done(bevel=0.0, smooth=40)
+    cw = Part('bls_cellglow', 'cell', R)
+    box(cw, (-0.0528, 0.008, -0.12), (0.004, 0.01, 0.1))
+    cw.done(bevel=0.0)
+    # sci-fi scope: hexagonal body around the lens (lens at z 0.021, radius 0.0195)
+    ax = 0.105
+    sc = Part('bls_scope', 'dark', R)
+    lathe(sc, [(0.0199, 0), (0.0238, 0), (0.0238, 0.14), (0.0272, 0.15), (0.0272, 0.165), (0.0214, 0.165), (0.0199, 0.15)], (0, ax, 0.024), (0, ax, -0.141), seg=8, closed=True)
+    prism(sc, [(-0.009, 0.072), (0.009, 0.072), (0.007, 0.088), (-0.007, 0.088)], -0.1, 0.0, axis='z')
+    cyl(sc, (0.02, ax, -0.06), (0.03, ax, -0.06), 0.0075, seg=8)
+    sc.done(bevel=0.0009, seg=1, angle=25)
+    sg = Part('bls_scopeglow', 'cell', R)
+    box(sg, (0, ax + 0.0215, -0.06), (0.004, 0.003, 0.08))
+    sg.done(bevel=0.0)
+    gl = Part('bls_objective', 'glass', R)
+    cyl(gl, (0, ax, -0.126), (0, ax, -0.1262), 0.0214, seg=24)
+    gl.done(bevel=0.0)
+    return R
+
+
+def build_blaster_pump():
+    R = mk.root('blaster_pump')
+    h = Part('blp_hilt', 'steel', R)
+    prof = [(0.0, 0), (0.019, 0), (0.0215, 0.004), (0.0215, 0.016), (0.017, 0.022)]
+    for i in range(7):
+        t = 0.03 + i * 0.022
+        prof += [(0.017, t), (0.0195, t + 0.003), (0.0195, t + 0.012), (0.017, t + 0.015)]
+    prof += [(0.017, 0.2), (0.0195, 0.206), (0.024, 0.212), (0.0245, 0.255), (0.021, 0.262), (0.0, 0.262)]
+    lathe(h, prof, (0, 0, 0.13), (0, 0, -0.132), seg=28)
+    ob = h.done(bevel=0.0, smooth=40)
+    cut(ob, *[cutter_box((0, 0, -0.112), (0.06, 0.006, 0.022), rot=(0, 0, i * math.pi / 3)) for i in range(3)])
+    g = Part('blp_grips', 'grip', R)
+    for i in range(7):
+        t = 0.13 - (0.033 + i * 0.022)
+        lathe(g, [(0.0168, 0), (0.0196, 0.001), (0.0196, 0.008), (0.0168, 0.009)], (0, 0, t), (0, 0, t - 0.009), seg=28, closed=True)
+    g.done(bevel=0.0)
+    ft = Part('blp_fittings', 'dark', R)
+    box(ft, (0, 0.019, -0.05), (0.008, 0.008, 0.03))
+    box(ft, (0, 0.022, -0.085), (0.012, 0.006, 0.04))
+    prism(ft, [(0.02, 0.03), (0.02, 0.08), (0.03, 0.085), (0.03, 0.03)], -0.008, 0.008, axis='y')
+    ft.done(bevel=0.001, seg=1)
+    clip = Part('blp_clip', 'steel', R)
+    box(clip, (0.021, 0, 0.06), (0.004, 0.026, 0.05))
+    clip.done(bevel=0.001, seg=1)
+    sw = Part('blp_switch', 'cell', R)
+    box(sw, (0, 0.0235, -0.05), (0.005, 0.003, 0.018))
+    sw.done(bevel=0.0)
+    return R
+
+
+def build_blaster_auto():
+    R = mk.root('blaster_auto')
+    gp = Part('bla_grip', 'grip', R)
+    prism(gp, [(0.012, -0.002), (0.056, -0.002), (0.066, -0.06), (0.074, -0.098), (0.05, -0.102), (0.036, -0.06), (0.03, -0.03), (0.016, -0.012)], -0.016, 0.016)
+    gp.done(bevel=0.0035, seg=2)
+    trigger(R, 'bla', z0=-0.05, z1=0.012, role='steel')
+    fr = Part('bla_frame', 'dark', R)
+    prism(fr, [(-0.0225, -0.004), (0.0225, -0.004), (0.0235, 0.045), (0.016, 0.064), (-0.016, 0.064), (-0.0235, 0.045)], -0.16, 0.042, axis='z')
+    ob = fr.done(bevel=0.0015, seg=2)
+    cut(ob, *[cutter_box((0, 0.052, -0.13 + i * 0.02), (0.06, 0.01, 0.008)) for i in range(4)])
+    br = Part('bla_barrel', 'steel', R)
+    lathe(br, [(0.0, 0), (0.0148, 0), (0.0148, 0.22), (0.0, 0.22)], (0, 0.035, -0.14), (0, 0.035, -0.36), seg=24)
+    br.done(bevel=0.0, smooth=50)
+    rg = Part('bla_rings', 'dark', R)
+    for i in range(6):
+        t = -0.175 - i * 0.022
+        lathe(rg, [(0.0145, 0), (0.0205, 0.0015), (0.0212, 0.005), (0.0205, 0.0085), (0.0145, 0.01)], (0, 0.035, t), (0, 0.035, t - 0.01), seg=24, closed=True)
+    lathe(rg, [(0.0085, 0), (0.0185, 0), (0.0185, 0.04), (0.0085, 0.04)], (0, 0.035, -0.35), (0, 0.035, -0.39), seg=24, closed=True)
+    rg.done(bevel=0.0)
+    fn = Part('bla_fins', 'dark', R)
+    for i in range(3):
+        a = i * math.pi / 3
+        box(fn, (0, 0.035, -0.378), (0.004, 0.05, 0.03), rot=(0, 0, a))
+    ob = fn.done(bevel=0.0007, seg=1)
+    pc = Part('bla_cell', 'accent', R)
+    box(pc, (0, -0.008, -0.17), (0.028, 0.028, 0.11))
+    pc.done(bevel=0.003, seg=2)
+    cg = Part('bla_cellglow', 'cell', R)
+    for sx in (-1, 1):
+        box(cg, (sx * 0.0142, -0.008, -0.17), (0.002, 0.01, 0.07))
+    cg.done(bevel=0.0)
+    holo_frame(R, 'bla_holo', 0.085, -0.08, 0.036, 0.026, base_y=0.062)
+    return R
+
+
+def build_pulse():
+    R = mk.root('pulse')
+    b = Part('pul_body', 'white', R)
+    pts = [(0.04, -0.12), (0.065, -0.115), (0.05, -0.02), (0.03, 0.01), (-0.2, 0.012)]
+    for i in range(1, 6):
+        a = i / 6 * math.pi / 2
+        pts.append((-0.2 - 0.035 * math.sin(a), 0.012 - 0.027 * (1 - math.cos(a))))
+    pts += [(-0.235, -0.015), (-0.2, -0.03), (-0.02, -0.03), (0.0, -0.12)]
+    prism(b, [(x, y + 0.03) for x, y in pts], -0.016, 0.016)     # shape x -> game z (as in SciFiModels)
+    ob = b.done(bevel=0.004, seg=3, angle=25)
+    cut(ob, *[cutter_box((sx * 0.0165, 0.026, -0.11), (0.004, 0.0022, 0.17)) for sx in (-1, 1)])
+    trigger(R, 'pul', z0=-0.064, z1=-0.016, y0=0.001, role='dark')
+    gp = Part('pul_grip', 'grip', R)
+    prism(gp, [(-0.012, -0.004), (0.046, 0.0), (0.06, -0.074), (0.004, -0.08)], -0.0178, 0.0178)
+    gp.done(bevel=0.003, seg=2)
+    em = Part('pul_emitter', 'steel', R)
+    lathe(em, [(0.0, 0), (0.016, 0), (0.0165, 0.006), (0.014, 0.012), (0.014, 0.022), (0.012, 0.03), (0.0, 0.03)], (0, 0.03, -0.225), (0, 0.03, -0.255), seg=24)
+    em.done(bevel=0.0, smooth=40)
+    tp = Part('pul_top', 'dark', R)
+    prism(tp, [(-0.018, 0.04), (0.018, 0.04), (0.016, 0.05), (-0.016, 0.05)], -0.18, -0.06, axis='z')
+    tp.done(bevel=0.001, seg=1)
+    holo_frame(R, 'pul_holo', 0.075, -0.07, 0.03, 0.022, base_y=0.049)
+    return R
+
+
+
+roots = [build_spring(), build_pump(), build_auto(), build_blaster_spring(), build_blaster_pump(), build_blaster_auto(), build_pulse()]
 mk.finish_and_export(os.path.abspath(OUT), roots)
 if PREV:
     mk.render_preview(PREV, roots, [(90, 0), (35, 20)])

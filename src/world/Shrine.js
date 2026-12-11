@@ -113,14 +113,15 @@ function lantern(K, x, z, glow = true) {
 }
 
 function rock(K, x, z, r, h, seed) {
-  K.disc(x, z, r * 0.82, h * 0.78, 'can');
+  K.disc(x, z, r * 0.78, h * 0.5, 'can');
+  K.disc(x, z, r * 0.5, h * 0.25, 'can', h * 0.5);
   if (!K.view) return;
   const g = new THREE.IcosahedronGeometry(1, 2);
   const p = g.attributes.position, rnd = lcg(seed);
   const bumps = [rnd() * 6, rnd() * 6, rnd() * 6];
   for (let i = 0; i < p.count; i++) {
     const vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
-    const k = 1 + 0.12 * Math.sin(vx * 3 + bumps[0]) + 0.1 * Math.sin(vz * 4 + bumps[1]) + 0.08 * Math.sin(vy * 5 + bumps[2]);
+    const k = 1 + 0.08 * Math.sin(vx * 3 + bumps[0]) + 0.06 * Math.sin(vz * 4 + bumps[1]) + 0.05 * Math.sin(vy * 5 + bumps[2]);
     p.setXYZ(i, vx * k * r, Math.max(-0.1, vy) * k * h, vz * k * r);
   }
   g.computeVertexNormals();
@@ -128,7 +129,7 @@ function rock(K, x, z, r, h, seed) {
 }
 
 function maple(K, x, z, s = 1, solid = true, seed = 1) {
-  if (solid) K.round(x, z, 0.2 * s, 3.2 * s);
+  if (solid) K.round(x, z, 0.13 * s, 3.2 * s);
   if (!K.view) return;
   K.geo('bark', colored(at(new THREE.CylinderGeometry(0.17 * s, 0.26 * s, 3.4 * s, 8), x, 1.7 * s, z), 0x4a3426));
   const rnd = lcg(seed);
@@ -145,7 +146,7 @@ function pagoda(K, cx, cz) {
   const tiers = [[2.2, 0, 3.0, 3.3], [1.7, 3.5, 5.6, 2.7], [1.2, 6.0, 7.8, 2.1]];
   for (const [hw, y0, y1, ew] of tiers) {
     K.solid([cx - hw, y0, cz - hw], [cx + hw, y1, cz + hw], y0 ? 'roof' : 'tall');
-    K.solid([cx - ew, y1, cz - ew], [cx + ew, y1 + 0.45, cz + ew], 'roof');
+    K.solid([cx - ew, y1, cz - ew], [cx + ew, y1 + 0.25, cz + ew], 'roof');
   }
   if (!K.view) return;
   K.box([cx - 2.6, 0, cz - 2.6], [cx + 2.6, 0.3, cz + 2.6], 'stone', STONE, { solid: false, uv: 1.5 });
@@ -171,7 +172,8 @@ function pagoda(K, cx, cz) {
 function bellPavilion(K, cx, cz) {
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) K.round(cx + sx * 1.6, cz + sz * 1.6, 0.15, 3.4);
   K.solid([cx - 2.3, 3.4, cz - 2.3], [cx + 2.3, 3.85, cz + 2.3], 'roof');
-  K.disc(cx, cz, 0.6, 1.5, 'can', 1.3);
+  K.disc(cx, cz, 0.56, 0.6, 'can', 1.3);
+  K.disc(cx, cz, 0.42, 0.85, 'can', 1.9);
   if (!K.view) return;
   K.box([cx - 2.2, 0, cz - 2.2], [cx + 2.2, 0.06, cz + 2.2], 'stone', STONE, { solid: false, uv: 1.5 });
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) K.geo('lacquer', colored(at(new THREE.CylinderGeometry(0.18, 0.2, 3.4, 10), cx + sx * 1.6, 1.7, cz + sz * 1.6), LACQUER));
@@ -194,8 +196,8 @@ function plasterWall(K, x0, z0, x1, z1, h = 1.5) {
   const alongX = x1 - x0 > z1 - z0;
   const cap = alongX ? [[x0 - 0.1, h, z0 - 0.18], [x1 + 0.1, h + 0.12, z1 + 0.18]] : [[x0 - 0.18, h, z0 - 0.1], [x1 + 0.18, h + 0.12, z1 + 0.1]];
   K.geo('tile', colored(boxAt(cap[0], cap[1]), TILE));
-  const L = alongX ? x1 - x0 : z1 - z0;
-  K.geo('tile', colored(new THREE.CylinderGeometry(0.02, (alongX ? z1 - z0 : x1 - x0) / 2 + 0.2, 0.22, 4, 1).rotateY(Math.PI / 4).scale(alongX ? L / (z1 - z0 + 0.4) : 1, 1, alongX ? 1 : L / (x1 - x0 + 0.4)).translate((x0 + x1) / 2, h + 0.23, (z0 + z1) / 2), darken(TILE, 0.15)));
+  const ridge = alongX ? [[x0 - 0.1, h + 0.12, z0 + 0.02], [x1 + 0.1, h + 0.24, z1 - 0.02]] : [[x0 + 0.02, h + 0.12, z0 - 0.1], [x1 - 0.02, h + 0.24, z1 + 0.1]];
+  K.geo('tile', colored(boxAt(ridge[0], ridge[1]), darken(TILE, 0.2)));
 }
 
 function bambooFence(K, x0, z0, x1, z1, h = 1.8) {
@@ -280,7 +282,10 @@ function layout(K) {
     // the garden wall round the field, trees and bamboo beyond it
     K.solid([-28.6, 0, 20.2], [28.6, 2.4, 20.8], 'tall');
     K.solid([28.2, 0, 0], [28.8, 2.4, 20.8], 'tall');
+    K.solid([-28.8, 0, 0], [-28.2, 2.4, 20.8], 'tall');
     if (K.view) {
+      K.box([-28.8, 0, -0.01], [-28.2, 2.4, 20.8], 'plaster', PLASTER, { solid: false, uv: 2 });
+      K.geo('tile', colored(boxAt([-29.0, 2.4, 0], [-28.0, 2.55, 21.0]), TILE));
       K.box([-28.6, 0, 20.2], [28.6, 2.4, 20.8], 'plaster', PLASTER, { solid: false, uv: 2 });
       K.geo('tile', colored(boxAt([-28.8, 2.4, 20.0], [28.8, 2.55, 21.0]), TILE));
       K.box([28.2, 0, -0.01], [28.8, 2.4, 20.8], 'plaster', PLASTER, { solid: false, uv: 2 });
@@ -429,8 +434,6 @@ export function buildShrineView(arena) {
 function ground(B) {
   const g = new THREE.PlaneGeometry(76, 56, 152, 112).rotateX(-Math.PI / 2);
   worldUV(g, 4);
-  const rnd = lcg(5);
-  void rnd;
   B.push('ground', colored(g, (c, x, y, z) => {
     const ax = Math.abs(x), az = Math.abs(z);
     const litter = 0.5 + 0.5 * Math.sin(x * 0.7 + z * 0.3) * Math.sin(z * 0.9 - x * 0.2);

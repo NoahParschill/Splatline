@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { Occluders } from './Occluders.js';
 import { boxAt, worldUV, canvasTexture, lcg } from './ViewKit.js';
 import { bakedMaterial } from './BakedLight.js';
-import { Kit, darken, lighten, at, cyl, colored, panel, face, turn, boxAO, buildBuckets, skyDome } from './MapKit.js';
+import { Kit, darken, at, cyl, colored, panel, face, tri, turn, boxAO, buildBuckets, skyDome, mergeGeos as merge, beamMesh } from './MapKit.js';
 
 const HX = 30, HZ = 20;
 const MOON_DIR = new THREE.Vector3(0.5, 0.58, -0.64).normalize();
@@ -31,10 +31,16 @@ function lamp(K, x, y, z, color, power, range, o = {}) {
 const P = (K, x, y, z) => new THREE.Vector3(x * K.s, y, z * K.s);   // a point in world coordinates
 function halo(K, x, y, z, col, big = false) { if (K.view) (big ? K.halosBig : K.halos).push([P(K, x, y, z), col]); }
 // a light beam (volumetric look): from p along dir, length L, end radius R
-function beam(K, p, dir, L, R, col, k) {
+function beam(K, p, dir, L, R, col, k, r0 = 0.07) {
   if (!K.view) return;
   const d = new THREE.Vector3(dir[0] * K.s, dir[1], dir[2] * K.s).normalize();
-  K.beams.push({ p: P(K, ...p), d, L, R, col: new THREE.Color(col).multiplyScalar(k) });
+  K.beams.push({ p: P(K, ...p), d, L, R, r0, col: new THREE.Color(col).multiplyScalar(k) });
+}
+// moonlight falling between the trees onto (x, z) (same world direction on both halves)
+function moonShaft(K, x, z) {
+  if (!K.view) return;
+  const L = 30, p = P(K, x, 0, z).addScaledVector(MOON_DIR, L);
+  K.beams.push({ p, d: MOON_DIR.clone().negate(), L, R: 2.0, r0: 1.5, col: new THREE.Color(0x9ab4ff).multiplyScalar(0.1) });
 }
 // pine tree (visual): trunk + jittered cone layers; `low` = lowest branches
 function pine(K, x, z, h, r, seed, low = 2.6) {
@@ -45,13 +51,12 @@ function pine(K, x, z, h, r, seed, low = 2.6) {
   const y0 = Math.max(low, h * 0.22), n = 4 + Math.floor(h / 4.5), tint = 0.85 + rnd() * 0.3;
   for (let i = 0; i < n; i++) {
     const t = i / n, rr = r * (1 - t * 0.78) * (0.9 + rnd() * 0.2), hh = (h - y0) / n * 2.1, yc = y0 + (h - y0) * t + hh * 0.42;
-    const g = new THREE.ConeGeometry(rr, hh, 9, 2).translate(0, 0, 0);
-    const p = g.attributes.position;
-    for (let k = 0; k < p.count; k++) {
-      const px = p.getX(k), py = p.getY(k), pz = p.getZ(k), rad = Math.hypot(px, pz);
-      if (rad < 0.01) continue;
-      const j = 1 + (rnd() - 0.5) * 0.36;
-      p.setXYZ(k, px * j, py - (py < -hh * 0.4 ? rnd() * 0.25 * rr : 0), pz * j);
+    const g = new THREE.ConeGeometry(rr, hh, 9, 2, true);
+    const p = g.attributes.position, s1 = rnd() * 6.3, s2 = rnd() * 6.3;
+    for (let k = 0; k < p.count; k++) {   // ragged outline and drooping tips, continuous across the uv seam
+      const px = p.getX(k), py = p.getY(k), pz = p.getZ(k), an = Math.atan2(pz, px);
+      const j = 1 + 0.16 * Math.sin(an * 3 + s1) + 0.09 * Math.sin(an * 7 + s2);
+      p.setXYZ(k, px * j, py - (py < -hh * 0.4 ? (0.12 + 0.1 * Math.sin(an * 5 + s2)) * rr : 0), pz * j);
     }
     g.computeVertexNormals();
     g.rotateY(rnd() * 6.28).translate(x, yc, z);
@@ -88,7 +93,8 @@ function lantern(K, x, y, z, power = 1.6, range = 7) {
 
 // ------------------------------------------------------------------ pieces (north half)
 function campfire(K, x, z) {
-  K.round(x, z, 0.8, 0.42);
+  K.disc(x, z, 0.84, 0.2);          // the stone ring, the teepee of logs in the middle
+  K.round(x, z, 0.22, 0.65);
   if (!K.view) return;
   const rnd = lcg(5);
   for (let i = 0; i < 12; i++) {
@@ -121,21 +127,23 @@ function teamCamp(K) {
     K.geo('glow', colored(at(new THREE.CylinderGeometry(0.03, 0.03, 0.06, 6).rotateX(0.9), -1.36, 0.95, 11.05), 0xfff0d8));
     // folding chairs
     for (const [x, z, a] of [[-1.4, 13.3, 0.4], [1.6, 13.4, -0.5]]) {
-      const g = new THREE.Group();
       const parts = [boxAt([-0.25, 0.42, -0.22], [0.25, 0.46, 0.22]), boxAt([-0.25, 0.46, 0.2], [0.25, 0.92, 0.24])];
       for (const p of parts) K.geo('tent', colored(p.rotateY(a).translate(x, 0, z), K.team ? 0x3a5a3a : 0x2a4a6a));
       for (const [dx, dz] of [[-0.24, -0.2], [0.24, -0.2], [-0.24, 0.2], [0.24, 0.2]]) K.geo('metal', colored(new THREE.CylinderGeometry(0.012, 0.012, 0.44, 4).translate(dx, 0.22, dz).rotateY(a).translate(x, 0, z), 0x9a9a9a));
-      g.clear();
     }
   }
   // dome tent (lit from inside by a flashlight), A-frame tent with a lantern in it
-  K.solid([-7.8, 0, 12.2], [-5.2, 1.35, 14.8], 'net');
-  K.solid([6.2, 0, 11.8], [8.6, 1.7, 14.4], 'net');
+  // dome: stacked octagons inside the half sphere; A-frame: slices that narrow toward the ridge
+  for (const [y0, y1, r] of [[0, 0.6, 1.24], [0.6, 1.0, 1.0], [1.0, 1.28, 0.66]]) K.disc(-6.5, 13.5, r, y1 - y0, 'net', y0);
+  for (const [y0, y1, w] of [[0, 0.5, 0.99], [0.5, 1.0, 0.64], [1.0, 1.4, 0.33], [1.4, 1.65, 0.1]]) K.solid([7.4 - w, y0, 11.8], [7.4 + w, y1, 14.4], 'net');
   if (!K.view) return;
-  const dome = new THREE.SphereGeometry(1.3, 16, 7, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 1.04, 1).translate(-6.5, 0, 13.5);
-  K.geo('tent', colored(dome, K.team ? 0x2a8a8a : 0xd8762a));
+  const dome = (p0, pl, t0, tl) => new THREE.SphereGeometry(1.3, 16, 7, p0, pl, t0, tl).scale(1, 1.04, 1).translate(-6.5, 0, 13.5);
+  const D0 = Math.PI * 1.5 - 0.45, DW = 0.9, DT = Math.PI / 2 - 0.85;   // the door faces the field (-z)
+  const tc = K.team ? 0x2a8a8a : 0xd8762a;
+  K.geo('tent', colored(dome(D0 + DW, Math.PI * 2 - DW, 0, Math.PI / 2), tc));
+  K.geo('tent', colored(dome(D0, DW, 0, DT), tc));
+  K.geo('tentlit', colored(dome(D0, DW, DT, 0.85), (c, px, py) => c.setRGB(1, 0.75, 0.48).multiplyScalar(0.5 + 0.5 * (1 - py / 1.3))));
   for (const a of [Math.PI / 4, -Math.PI / 4]) K.geo('metal', colored(new THREE.TorusGeometry(1.31, 0.018, 4, 20, Math.PI).rotateY(a).translate(-6.5, 0, 13.5), 0x2a2a2a));
-  K.geo('tentlit', colored(turn(panel(0.9, 0.95, [0, 0, 1, 1]), 0, -1).translate(-6.5, 0.5, 12.24), 0xffc890));    // door, glowing
   lamp(K, -6.5, 0.6, 13.5, WARM, 1.3, 4.5, { wrap: 0.55 });
   // A-frame
   const s = new THREE.Shape(); s.moveTo(-1.2, 0); s.lineTo(1.2, 0); s.lineTo(0, 1.7); s.closePath();
@@ -177,7 +185,7 @@ function truck(K) {
     K.geo('glow', colored(turn(panel(0.25, 0.14), 0, 1).translate(x, 0.82, 15.82), 0xc81a10));
     halo(K, x, 0.82, 9.7, 0xfff0d0, true);
     lamp(K, x, 0.85, 9.6, 0xfff0d8, 9, 24, { dir: [0, -0.1, -1], cone: [21, 8], los: true, wrap: 0, k: 0.12 });
-    beam(K, [x, 0.82, 9.75], [0, -0.06, -1], 15, 2.6, 0xfff0d0, 0.16);
+    beam(K, [x, 0.82, 9.75], [0, -0.06, -1], 16, 2.6, 0xfff0d0, 0.55);
   }
   lamp(K, xm, 1.6, 12.8, 0x6a8aff, 0.4, 2.2);      // dash glow
 }
@@ -185,7 +193,8 @@ function truck(K) {
 function camper(K) {
   // vintage camper trailer, door side to the field, awning with string lights, TV on inside
   K.solid([17.6, 0, 8.7], [23.2, 2.65, 11.0], 'tall');
-  K.round(19.6, 12.0, 0.3, 0.9);               // barbecue
+  K.round(19.6, 12.0, 0.03, 0.62);             // barbecue: the leg, the kettle
+  K.disc(19.6, 12.0, 0.27, 0.46, 'can', 0.62);
   if (!K.view) return;
   const s = new THREE.Shape();
   s.moveTo(0, 0.3); s.lineTo(5.4, 0.3); s.quadraticCurveTo(5.6, 0.3, 5.6, 0.6); s.lineTo(5.6, 2.0); s.quadraticCurveTo(5.6, 2.62, 4.8, 2.62);
@@ -201,7 +210,6 @@ function camper(K) {
   K.geo('win', colored(turn(panel(0.4, 0.35, [0, 0.4, 0.5, 0.8]), 0, -1).translate(20.5, 1.85, 8.58), 0xffffff));
   lamp(K, 18.6, 1.75, 8.2, WARM, 1.4, 5);
   lamp(K, 22.2, 1.75, 8.2, 0x7aa0ff, 0.9, 4.5);
-  K.tvLight = P(K, 22.2, 1.75, 8.3);
   // awning (striped, overhead only visually) and its poles
   K.geo('stripes', colored(face([18.2, 2.5, 8.62], [22.8, 2.5, 8.62], [22.8, 2.38, 7.0], [18.2, 2.38, 7.0], [0, -1, 0]), 0xffffff));
   K.geo('stripes', colored(face([18.2, 2.5, 8.62], [22.8, 2.5, 8.62], [22.8, 2.38, 7.0], [18.2, 2.38, 7.0], [0, 1, 0]), 0xffffff));
@@ -235,7 +243,7 @@ function outhouse(K) {
 }
 
 function woodpile(K) {
-  K.solid([-12.8, 0, 16.4], [-10.2, 1.05, 17.4], 'low');
+  for (const [x0, x1, y0, y1] of [[-12.75, -10.21, 0, 0.3], [-12.59, -10.37, 0.3, 0.57], [-12.43, -10.53, 0.57, 0.84], [-12.27, -10.69, 0.84, 1.08]]) K.solid([x0, y0, 16.42], [x1, y1, 17.38], 'low');   // the log pyramid in steps
   K.round(-9.3, 15.6, 0.38, 0.55);
   if (!K.view) return;
   for (let r = 0; r < 4; r++) for (let i = 0; i < 8 - r; i++) {
@@ -251,20 +259,21 @@ function woodpile(K) {
 }
 
 function noticeBoard(K) {
-  K.solid([9.6, 0, 12.85], [11.6, 2.3, 13.15], 'tall');
+  for (const x of [9.65, 11.55]) K.solid([x - 0.06, 0, 12.92], [x + 0.06, 2.4, 13.08], 'tall');   // posts, then the board
+  K.solid([9.71, 0.9, 12.95], [11.49, 2.15, 13.12], 'tall');
   if (!K.view) return;
   for (const x of [9.65, 11.55]) K.box([x - 0.06, 0, 12.92], [x + 0.06, 2.4, 13.08], 'wood', 0x5a4432, { solid: false });
   K.box([9.6, 0.9, 12.95], [11.6, 2.15, 13.12], 'wood', 0x7a5a3a, { solid: false });
   const roof = new THREE.BoxGeometry(2.4, 0.06, 0.7).rotateX(0.35).translate(10.6, 2.45, 13.05);
   K.geo('wood', colored(worldUV(roof, 1.2), 0x4a3a2a));
   K.geo('board', colored(turn(panel(0.95, 0.55, boardUV(BOARD.map)), 0, -1).translate(10.1, 1.6, 12.93), 0xffffff));
-  K.geo('board', colored(turn(panel(0.5, 0.62, [0.5, 0.5, 0.75, 1]), 0, -1).translate(11.1, 1.6, 12.93), 0xffffff));   // missing poster
+  K.geo('board', colored(turn(panel(0.5, 0.55, [0, 0, 0.25, 0.5]), 0, -1).translate(11.1, 1.6, 12.93), 0xffffff));   // missing poster
   K.geo('board', colored(turn(panel(0.95, 0.4, boardUV(BOARD.bears)), 0, -1).translate(10.6, 1.12, 12.93), 0xffffff));
   lantern(K, 11.85, 1.9, 12.8, 1.4, 6);
 }
 
 function lanternPost(K, x, z) {
-  K.round(x, z, 0.09, 1.9);
+  K.round(x, z, 0.035, 2.2);
   if (!K.view) return;
   K.geo('metal', colored(at(new THREE.CylinderGeometry(0.03, 0.035, 2.2, 6), x, 1.1, z), 0x1a1a1a));
   K.geo('metal', colored(new THREE.TorusGeometry(0.2, 0.02, 4, 10, Math.PI).translate(x + 0.2, 2.2, z), 0x1a1a1a));
@@ -273,7 +282,7 @@ function lanternPost(K, x, z) {
 
 function fallenTree(K) {
   K.solid([-13.6, 0, 5.0], [-6.2, 1.0, 6.1], 'low');
-  K.solid([-14.7, 0, 4.0], [-13.6, 2.5, 7.1], 'tall');
+  for (const [a, b] of [[0.92, 0.38], [0.38, 0.92], [0.7, 0.7]]) K.solid([-14.6, Math.max(0, 1.25 - a * 1.32), 5.55 - b * 1.32], [-13.7, 1.25 + a * 1.32, 5.55 + b * 1.32], 'tall');   // root plate (a disc on its side)
   if (!K.view) return;
   log(K, -13.7, -6.2, 0.5, 5.55, 0.52);
   const plate = new THREE.CylinderGeometry(1.45, 1.35, 1.0, 12, 1).rotateZ(Math.PI / 2).translate(-14.15, 1.25, 5.55);
@@ -288,10 +297,15 @@ function fallenTree(K) {
 }
 
 function boulder(K, x0, z0, x1, z1, h, seed, kind) {
-  K.solid([x0, 0, z0], [x1, h, z1], kind);
+  // the rock is a jittered ellipsoid (centre 0.38h, half height 0.62h): stacked elliptic octagons inside it
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, ax = (x1 - x0) / 2 * 1.08 * 0.86, az = (z1 - z0) / 2 * 1.08 * 0.86;
+  for (const [f0, f1] of [[0, 0.3], [0.3, 0.62], [0.62, 0.84], [0.84, 0.96]]) {
+    const ym = h * (f0 + f1) / 2, e = Math.sqrt(Math.max(0, 1 - ((ym - 0.38 * h) / (0.62 * h)) ** 2));
+    for (const [a, b] of [[0.92, 0.38], [0.38, 0.92], [0.7, 0.7]]) K.solid([cx - a * ax * e, f0 * h, cz - b * az * e], [cx + a * ax * e, f1 * h, cz + b * az * e], kind);
+  }
   if (!K.view) return;
   const rnd = lcg(seed);
-  const g = new THREE.DodecahedronGeometry(1, 1).toNonIndexed();
+  const g = new THREE.DodecahedronGeometry(1, 1);   // already non-indexed: flat faces
   const p = g.attributes.position, key = (v) => `${v.x.toFixed(3)},${v.y.toFixed(3)},${v.z.toFixed(3)}`, off = new Map(), v = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const k = key(v); if (!off.has(k)) off.set(k, 0.82 + rnd() * 0.3); const s = off.get(k); p.setXYZ(i, v.x * s, v.y * s, v.z * s); }
   g.scale((x1 - x0) / 2 * 1.08, h * 0.62, (z1 - z0) / 2 * 1.08).translate((x0 + x1) / 2, h * 0.38, (z0 + z1) / 2);
@@ -300,7 +314,10 @@ function boulder(K, x0, z0, x1, z1, h, seed, kind) {
 }
 
 function canoe(K) {
-  K.solid([-22.6, 0, 0.4], [-18.6, 1.05, 1.3], 'low');
+  // upside down on two trestles: the hull in two slices, the trestle legs below (shots pass between)
+  K.solid([-22.5, 0.62, 0.44], [-18.7, 0.85, 1.26], 'low');
+  K.solid([-21.83, 0.85, 0.59], [-19.37, 1.0, 1.11], 'low');
+  for (const x of [-21.8, -19.4]) for (const z of [0.42, 1.28]) K.solid([x - 0.05, 0, z - 0.12], [x + 0.05, 0.62, z + 0.12], 'low');
   if (!K.view) return;
   const hull = new THREE.SphereGeometry(1, 18, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(2.05, 0.36, 0.44).translate(-20.6, 0.66, 0.85);
   K.geo('paint', colored(hull, K.team ? 0x2a6a3a : 0xb83a2a));
@@ -320,14 +337,21 @@ function flashlight(K) {
   K.geo('metal', colored(new THREE.CylinderGeometry(0.035, 0.03, 0.26, 8).translate(0, -0.13, 0).applyQuaternion(q).translate(p.x, p.y, p.z), 0x2a2a2a));
   K.geo('glow', colored(new THREE.CircleGeometry(0.034, 8).rotateX(-Math.PI / 2).applyQuaternion(q).translate(p.x + d.x * 0.002, p.y + d.y * 0.002, p.z + d.z * 0.002), 0xfffbe8));
   lamp(K, p.x, p.y + 0.05, p.z, 0xfff6e0, 5, 9, { dir: d.toArray(), cone: [14, 6], wrap: 0, k: 0.2 });
-  beam(K, p.toArray(), d.toArray(), 5.2, 0.9, 0xfff6e0, 0.12);
+  beam(K, p.toArray(), d.toArray(), 5.2, 0.9, 0xfff6e0, 0.45);
   halo(K, p.x, p.y + 0.03, p.z, 0xfff6e0);
+}
+
+// a pine trunk tapers from tr at the ground to 0.45 tr at 0.9 h (see pine()): two octagons inside it
+function trunk(K, x, z, h) {
+  const tr = 0.14 + h * 0.018, r = (y) => tr * (1 - 0.55 * y / (0.9 * h));
+  K.disc(x, z, r(1.2), 2, 'can');
+  K.disc(x, z, r(3.2), 2, 'can', 2);
 }
 
 function fieldTrees(K) {
   const T = [[-22.5, 3.2, 0.42, 15], [-9.8, 2.2, 0.36, 12], [14.6, 3.8, 0.45, 16], [24.8, 6.6, 0.42, 14], [4.8, 8.8, 0.34, 11], [-26, 12.5, 0.48, 17], [26.5, 15.5, 0.46, 15], [-4.5, 18.6, 0.36, 12]];
   T.forEach(([x, z, r, h], i) => {
-    K.round(x, z, r, 4);
+    trunk(K, x, z, h);
     pine(K, x, z, h, 2.2 + h * 0.08, 40 + i + K.team * 20, 3.1);
   });
 }
@@ -342,7 +366,7 @@ function trees(K) {
     if (out < 1.6 || (out > 14 && rnd() < 0.55)) continue;
     if (Math.abs(x) < HX + 1.6 && z < HZ + 1.6) continue;
     const h = 11 + rnd() * 10;
-    if (out < 6 && solids < 16) { K.round(x, z, 0.2 + h * 0.018, 4); solids++; }
+    if (out < 6 && solids < 16) { trunk(K, x, z, h); solids++; }
     pine(K, x, z, h, 2.4 + rnd() * 1.4, 1000 + i, 1.6 + rnd() * 1.5);
   }
   if (!K.view) return;
@@ -384,15 +408,21 @@ function pavilion(K) {
   // centre piece, drawn once (it is point-symmetric by itself)
   for (const [x, z] of [[3.9, 2.3], [-3.9, 2.3], [3.9, -2.3], [-3.9, -2.3]]) K.round(x, z, 0.15, 2.95);
   K.solid([-4.4, 2.95, -2.8], [4.4, 3.25, 2.8], 'roof');
-  K.solid([-3.0, 0, 0.15], [-0.6, 0.78, 1.65], 'low');
-  K.solid([0.6, 0, -1.65], [3.0, 0.78, -0.15], 'low');
+  for (const [cx, cz] of [[-1.8, 0.9], [1.8, -0.9]]) {   // picnic tables: top, benches, A-frame legs
+    K.solid([cx - 1.2, 0.72, cz - 0.4], [cx + 1.2, 0.78, cz + 0.4], 'low');
+    for (const dz of [-0.7, 0.7]) K.solid([cx - 1.2, 0.42, cz + dz - 0.13], [cx + 1.2, 0.46, cz + dz + 0.13], 'low');
+    for (const dx of [-0.9, 0.9]) {
+      K.solid([cx + dx - 0.045, 0, cz - 0.55], [cx + dx + 0.045, 0.42, cz + 0.55], 'low');
+      K.solid([cx + dx - 0.045, 0.42, cz - 0.3], [cx + dx + 0.045, 0.72, cz + 0.3], 'low');
+    }
+  }
   if (!K.view) return;
   for (const [x, z] of [[3.9, 2.3], [-3.9, 2.3], [3.9, -2.3], [-3.9, -2.3]]) K.geo('wood', colored(at(boxAt([-0.13, 0, -0.13], [0.13, 2.95, 0.13]), x, 0, z), 0x6a5440));
   K.box([-4.4, 2.95, -2.8], [4.4, 3.25, 2.8], 'wood', 0x5a4432, { solid: false, uv: 1.5 });
   for (const s of [-1, 1]) {
     K.geo('shingle', colored(face([-4.7, 3.2, s * 3.1], [4.7, 3.2, s * 3.1], [4.7, 4.35, 0], [-4.7, 4.35, 0], [0, 1, s * 0.9]), 0x4a3e36));
     K.geo('wood', colored(face([-4.7, 3.2, s * 3.1], [4.7, 3.2, s * 3.1], [4.7, 4.35, 0], [-4.7, 4.35, 0], [0, -1, -s * 0.9]), 0x5a4a3a));
-    K.geo('wood', colored(face([s * 4.4, 3.25, -2.8], [s * 4.4, 3.25, 2.8], [s * 4.4, 4.3, 0], [s * 4.4, 4.3, 0.001], [s, 0, 0]), 0x6a5440));
+    K.geo('wood', colored(tri([s * 4.4, 3.25, -2.8], [s * 4.4, 3.25, 2.8], [s * 4.4, 4.3, 0], [s, 0, 0]), 0x6a5440));
   }
   const table = (cx, cz) => {
     K.box([cx - 1.2, 0.72, cz - 0.4], [cx + 1.2, 0.78, cz + 0.4], 'wood', 0x9a7a50, { solid: false, uv: 1 });
@@ -419,7 +449,7 @@ function layout(K) {
     boulder(K, -3.9, 6.5, -2.3, 7.7, 0.95, 10, 'low');
     boulder(K, 17.2, 1.2, 18.6, 2.4, 1.2, 11, 'medium');
     // moonlight falling between the pines
-    for (const [x, z] of [[-17, 4], [21, 13.5], [-27, 9], [6, 18.5]]) beam(K, [x - MOON_DIR.x * 26, 26, z - MOON_DIR.z * 26 * 0.99], [-MOON_DIR.x, -MOON_DIR.y, -MOON_DIR.z], 30, 2.2, 0x9ab4ff, 0.045);
+    for (const [x, z] of [[-17, 4], [21, 13.5], [-27, 9], [6, 18.5]]) moonShaft(K, x, z);
   }
   K.s = 1;
   pavilion(K);
@@ -449,12 +479,12 @@ function forestMaterials() {
   const T = textures();
   const std = (o) => bakedMaterial(new THREE.MeshStandardMaterial(o));
   const add = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false };
-  const mist = (k) => { const t = T.mist ? T.mist.clone() : null; if (t) { t.needsUpdate = true; t.repeat.set(3 + k, 3 + k); } return new THREE.MeshBasicMaterial({ map: t, color: 0x8a98b0, transparent: true, opacity: [0.2, 0.15, 0.09][k], depthWrite: false }); };
+  const mist = (k) => { const t = T.mist ? T.mist.clone() : null; if (t) { t.needsUpdate = true; t.repeat.set(3 + k, 3 + k); } return new THREE.MeshBasicMaterial({ map: t, color: 0x9aa8c2, transparent: true, opacity: [0.32, 0.22, 0.13][k], depthWrite: false }); };
   const m = {
     ground: std({ map: T.floor, vertexColors: true, roughness: 1 }),
     dirt: std({ map: T.floor, vertexColors: true, roughness: 1 }),
     bark: std({ map: T.bark, vertexColors: true, roughness: 0.95 }),
-    pine: std({ map: T.needles, vertexColors: true, roughness: 0.95 }),
+    pine: std({ map: T.needles, vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }),
     fern: std({ map: T.fern, vertexColors: true, roughness: 0.9, alphaTest: 0.45, side: THREE.DoubleSide }),
     rock: std({ map: T.rock, vertexColors: true, roughness: 0.9, flatShading: true }),
     wood: std({ map: T.planks, vertexColors: true, roughness: 0.85 }),
@@ -480,11 +510,6 @@ function forestMaterials() {
     fly: new THREE.PointsMaterial({ map: T.dot, size: 0.14, vertexColors: true, ...add, fog: false }),
     eyes: new THREE.PointsMaterial({ map: T.dot, size: 0.16, vertexColors: true, ...add, fog: false }),
     figure: new THREE.MeshBasicMaterial({ color: 0x07090c }),
-    beam: new THREE.ShaderMaterial({
-      vertexShader: 'varying float vT; varying vec3 vN; varying vec3 vV; varying vec3 vC;\nvoid main() { vT = uv.y; vC = color; vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
-      fragmentShader: 'varying float vT; varying vec3 vN; varying vec3 vV; varying vec3 vC;\nvoid main() { float e = abs(dot(vN, vV)); float a = pow(vT, 1.6) * pow(e, 2.2); gl_FragColor = vec4(vC * a, 1.0); }',
-      vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
-    }),
   };
   MATS.set(forestMaterials, m);
   return m;
@@ -506,21 +531,8 @@ export function buildForestView(arena) {
   const sky = skyDome(M.sky);
   group.add(sky);
 
-  // light beams (headlights, flashlight, moon shafts): open cones with soft edges, one draw call
-  const beamGeos = K.beams.map(({ p, d, L, R, col }) => {
-    const g = new THREE.CylinderGeometry(R, 0.06, L, 18, 1, true).translate(0, -L / 2, 0);   // uv.y = 1 at the lamp
-    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -1, 0), d)).translate(p.x, p.y, p.z);
-    return colored(g.toNonIndexed(), col.getHex());
-  });
-  const merge = (geos) => {
-    let n = 0; for (const g of geos) n += g.attributes.position.count;
-    const out = new THREE.BufferGeometry(), A = { position: 3, normal: 3, uv: 2, color: 3 };
-    for (const [k, w] of Object.entries(A)) { const arr = new Float32Array(n * w); let o = 0; for (const g of geos) { arr.set(g.attributes[k].array, o); o += g.attributes[k].array.length; } out.setAttribute(k, new THREE.BufferAttribute(arr, w)); }
-    return out;
-  };
-  const beams = new THREE.Mesh(merge(beamGeos), M.beam);
-  beams.renderOrder = 3; beams.frustumCulled = false;
-  group.add(beams);
+  // light beams (headlights, flashlight, moon shafts)
+  group.add(beamMesh(K.beams));
   // halos round every lamp
   const points = (list, mat) => {
     const g = new THREE.BufferGeometry(), c = new THREE.Color();
@@ -635,9 +647,9 @@ export function buildForestView(arena) {
     figure.visible = figT > 1.5;
   };
   const env = {
-    background: 0x111824, fog: { color: 0x182131, near: 4, far: 58 }, exposure: 1.4,
-    hemi: { sky: 0x40507a, ground: 0x1a140e, intensity: 0.62 },
-    sun: { color: 0xa8bcf2, intensity: 0.85, dir: MOON_DIR, dist: 70, box: [-46, 46, 40, -40], near: 10, far: 160, bias: -0.0006, normalBias: 0.05, needsShadow: true },
+    background: 0x151d2b, fog: { color: 0x1d2738, near: 4, far: 60 }, exposure: 1.55,
+    hemi: { sky: 0x4a5a8a, ground: 0x221a12, intensity: 1.0 },
+    sun: { color: 0xa8bcf2, intensity: 1.35, dir: MOON_DIR, dist: 70, box: [-46, 46, 40, -40], near: 10, far: 160, bias: -0.0006, normalBias: 0.05, needsShadow: true },
     fill: { color: 0xff8a40, intensity: 0, pos: [0, 10, 0] },
     lamps: [
       ...K.fires.map((p) => ({ pos: new THREE.Vector3(p.x, 1.0, p.z), color: 0xff8a3a, intensity: 24, dist: 13 })),
@@ -783,7 +795,7 @@ function textures() {
     g.fillStyle = '#1a1a1a'; g.textAlign = 'center'; g.font = 'bold 34px Arial'; g.fillText('HAVE YOU', 128, 290); g.fillText('SEEN HIM?', 128, 326);
     g.fillStyle = '#6a6a6a'; g.fillRect(48, 344, 160, 120);
     g.fillStyle = '#2a2a2a'; g.beginPath(); g.ellipse(128, 384, 22, 26, 0, 0, 7); g.fill(); g.beginPath(); g.ellipse(128, 450, 46, 50, 0, Math.PI, 0); g.fill();
-    g.fillStyle = 'rgba(255,255,255,0.25)'; for (let i = 0; i < 40; i++) g.fillRect(48 + Math.random() * 160, 344 + Math.random() * 120, 2, 2);
+    g.fillStyle = 'rgba(255,255,255,0.25)'; { const r = lcg(23); for (let i = 0; i < 40; i++) g.fillRect(48 + r() * 160, 344 + r() * 120, 2, 2); }
     g.fillStyle = '#1a1a1a'; g.font = '16px Arial'; g.fillText('LAST SEEN NEAR THE LAKE', 128, 485);
     g.fillStyle = '#fff8d8'; g.fillRect(268, 268, 232, 232);
     g.fillStyle = '#2a2a2a'; g.font = 'bold 28px Arial'; g.fillText('LOST CAT', 384, 300);
@@ -808,7 +820,7 @@ function textures() {
   }, { repeat: false });
   T.sky = canvasTexture(1024, 512, (g, w, h) => {
     const gr = g.createLinearGradient(0, 0, 0, h);
-    gr.addColorStop(0, '#04060c'); gr.addColorStop(0.32, '#0b1220'); gr.addColorStop(0.47, '#182131'); gr.addColorStop(1, '#182131');
+    gr.addColorStop(0, '#05070e'); gr.addColorStop(0.32, '#0e1626'); gr.addColorStop(0.47, '#1d2738'); gr.addColorStop(1, '#1d2738');
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
     const rnd = lcg(19);
     for (let i = 0; i < 500; i++) { const y = rnd() * h * 0.42; g.fillStyle = `rgba(220,230,255,${(0.2 + rnd() * 0.6) * (1 - y / (h * 0.42))})`; g.fillRect(rnd() * w, y, rnd() < 0.1 ? 2 : 1, 1); }

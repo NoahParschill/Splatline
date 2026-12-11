@@ -85,14 +85,36 @@ test.describe('presentation and match flow', () => {
     expect((await state(page)).player.sliding).toBe(true);
     for (const a of ['forward', 'sprint', 'crouch']) await api(page, 'release', [a]);
     await wait(900);
-    await api(page, 'teleport', [0, 4, 5.4, 0]);
+    await api(page, 'teleport', [0, 4.8, 7.4, 0]);   // in front of the fort's climbing crate (1.2 m)
     await api(page, 'press', ['forward']);
     await wait(400);
     await expect(page.locator('[data-hud="prompt"]')).toContainText(/CLIMB|VAULT/);
     await api(page, 'tap', ['jump']);
+    await wait(60);
+    await api(page, 'release', ['forward']);   // keep standing on the crate (it is only 1.2 m deep)
     await wait(900);
-    await api(page, 'release', ['forward']);
     const s = await state(page);
     expect(s.player.pos[1]).toBeGreaterThan(0.9);
   });
+});
+
+test('enemy paint flying past shows a direction arc pointing at the shooter', async ({ page }) => {
+  await openGame(page);
+  await api(page, 'setAI', [false]);
+  await api(page, 'teleport', [0, 20, 10, 0]);       // looking down -Z
+  await api(page, 'teleport', [1, 25, 10, 0]);       // bot 5 m to the right
+  await wait(100);
+  // the bot fires a ball that passes 0.8 m in front of the player's face
+  await page.evaluate(() => {
+    const g = window.__game, bot = g.players[1], me = g.players[0];
+    const o = bot.eye(), t = me.eye().clone(); t.z -= 0.8;
+    const dir = t.sub(o).normalize();
+    g.sim.ballistics.spawn(bot, o, dir, 90, bot.color);
+  });
+  await wait(400);
+  const s = await state(page);
+  expect(s.dmgIndicators).toBeGreaterThan(0);
+  expect(s.lastDir).toBeGreaterThan(1.2);              // about +90 degrees: to the right
+  expect(s.lastDir).toBeLessThan(1.9);
+  expect(s.player.alive).toBe(true);
 });

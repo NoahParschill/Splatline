@@ -108,11 +108,12 @@ def forklift():
     gt = Part('fl_roof', 'dark', R)
     box(gt, (0, 2.175, -0.05), (1.12, 0.06, 1.37))
     ob = gt.done(bevel=0.01, seg=1)
-    cut(ob, *[cbox((0, 2.175, -0.5 + i * 0.18), (0.9, 0.2, 0.09)) for i in range(6)])
+    cut(ob, *[cbox((0, 2.205, -0.5 + i * 0.18), (0.9, 0.03, 0.09)) for i in range(6)])
     ms = Part('fl_mast', 'mast', R)
     for sx in (-1, 1):
-        x = sx * 0.36
-        prism(ms, [(x - 0.06, 0.95), (x + 0.06, 0.95), (x + 0.06, 0.975), (x + sx * -0.015 + 0.0, 0.975), (x + sx * -0.015, 1.125), (x + 0.06, 1.125), (x + 0.06, 1.15), (x - 0.06, 1.15)], 0.0, 2.31, axis='y')
+        xo, xi = sx * 0.42, sx * 0.3
+        xw = xo - sx * 0.03
+        prism(ms, [(xi, 0.95), (xo, 0.95), (xo, 0.975), (xw, 0.975), (xw, 1.125), (xo, 1.125), (xo, 1.15), (xi, 1.15)], 0.0, 2.31, axis='y')
     box(ms, (0, 2.24, 1.05), (0.84, 0.1, 0.14))
     box(ms, (0, 0.6, 1.05), (0.72, 0.08, 0.1))
     ms.done(bevel=0.008, seg=1)
@@ -122,11 +123,13 @@ def forklift():
     hy.done(bevel=0.0)
     cp = Part('fl_carriage', 'dark', R)
     box(cp, (0, 0.7, 1.14), (0.86, 1.22, 0.07))
-    for sx in (-1, 1):
-        box(cp, (sx * 0.25, 0.45, 1.2), (0.13, 0.8, 0.06))
-        box(cp, (sx * 0.25, 0.05, 1.73), (0.13, 0.06, 1.1))
     ob = cp.done(bevel=0.008, seg=1)
-    cut(ob, *[cbox((0, 0.5 + i * 0.3, 1.14), (0.6, 0.12, 0.2)) for i in range(3)])
+    cut(ob, *[cbox((0, 0.55 + i * 0.3, 1.19), (0.3, 0.1, 0.05)) for i in range(3)])
+    fk = Part('fl_forks', 'dark', R)
+    for sx in (-1, 1):
+        box(fk, (sx * 0.25, 0.45, 1.2), (0.13, 0.8, 0.06))
+        box(fk, (sx * 0.25, 0.05, 1.73), (0.13, 0.06, 1.1))
+    fk.done(bevel=0.008, seg=1)
     sw = Part('fl_steer', 'seat', R)
     tube_path(sw, [(0, 1.0, 0.42), (0, 1.25, 0.25)], 0.03, seg=8)
     torus(sw, (0, 1.27, 0.24), 0.16, 0.022, axis=(0, 0.9, -0.42), seg=24, rseg=8)
@@ -144,9 +147,16 @@ def forklift():
 def tyre():
     R = mk.root('prop_tire')
     t = Part('tyre', 'tire', R)
-    lathe(t, [(0.2, 0.012), (0.3, 0.0), (0.41, 0.012), (0.44, 0.05), (0.44, 0.2), (0.41, 0.238), (0.3, 0.25), (0.2, 0.238), (0.185, 0.125)], (0, 0, 0), (0, 1, 0), seg=40, closed=True)
-    ob = t.done(bevel=0.0, smooth=35)
-    cut(ob, *[cbox((math.cos(a) * 0.445, 0.125, math.sin(a) * 0.445), (0.02, 0.16, 0.05), rot=(0, -a, 0.0)) for a in [k * 2 * math.pi / 22 for k in range(22)]])
+    # sidewalls and a tread with two grooves round it; tread blocks stand on the shoulders
+    lathe(t, [(0.2, 0.012), (0.3, 0.0), (0.405, 0.012), (0.432, 0.05), (0.432, 0.115), (0.422, 0.12), (0.422, 0.13), (0.432, 0.135),
+              (0.432, 0.2), (0.405, 0.238), (0.3, 0.25), (0.2, 0.238), (0.185, 0.125)], (0, 0, 0), (0, 1, 0), seg=32, closed=True)
+    t.done(bevel=0.0, smooth=35)
+    tb = Part('tyre_tread', 'tire', R)
+    for k in range(20):
+        a = (k + 0.5) * 2 * math.pi / 20
+        for y in (0.08, 0.17):
+            box(tb, (math.cos(a) * 0.433, y, math.sin(a) * 0.433), (0.014, 0.04, 0.07), rot=(0, -a, 0.3 if y < 0.1 else -0.3))
+    tb.done(bevel=0.0)
     return R
 
 
@@ -158,7 +168,6 @@ def bale():
     b.done(bevel=0.06, seg=3)
     tw = Part('bale_twine', 'twine', R)
     for x in (-0.3, 0.3):
-        pts = [(x, 0.0, -0.36), (x, 0.0, 0.36), (x, 0.605, 0.36), (x, 0.605, -0.36)]
         tube_path(tw, [(x, 0.03, -0.362), (x, 0.03, 0.362), (x, 0.57, 0.362), (x, 0.607, 0.33), (x, 0.607, -0.33), (x, 0.57, -0.362)], 0.008, seg=6, closed=True)
     tw.done(bevel=0.0)
     return R
@@ -253,11 +262,11 @@ def spool():
     for y0 in (0.0, 0.83):
         cyl(f, (0, y0, 0), (0, y0 + 0.07, 0), 0.81, seg=40)
     ob = f.done(bevel=0.008, seg=1)
-    cut(ob, *[cbox((0, y + 0.035, 0), (1.8, 0.1, 0.01), rot=(0, a, 0)) for y in (0.0, 0.83) for a in (0.0, 0.6, 1.2)] if False else [cbox((x, y + 0.07, 0), (0.008, 0.012, 1.8)) for y in (0.0, 0.83) for x in (-0.48, -0.24, 0.0, 0.24, 0.48)])
+    cut(ob, *[cbox((x, y + 0.07, 0), (0.008, 0.012, 1.8)) for y in (0.0, 0.83) for x in (-0.48, -0.24, 0.0, 0.24, 0.48)])   # plank seams
     cb = Part('sp_cable', 'cable', R)
     cyl(cb, (0, 0.07, 0), (0, 0.83, 0), 0.6, seg=36)
     for i in range(12):
-        torus(cb, (0, 0.1 + i * 0.0625, 0), 0.6, 0.032, axis=(0, 1, 0), seg=36, rseg=6)
+        torus(cb, (0, 0.1 + i * 0.0625, 0), 0.6, 0.032, axis=(0, 1, 0), seg=28, rseg=5)
     cb.done(bevel=0.0, smooth=60)
     bl = Part('sp_bolts', 'bolt', R)
     for y in (-0.005, 0.905):
@@ -324,7 +333,7 @@ def crate():
     pn = Part('crate_panels', 'panel', R)
     box(pn, (0, 0.4, 0), (0.78, 0.78, 0.78))
     ob = pn.done(bevel=0.004, seg=1)
-    cut(ob, *[cbox((0, 0.4, z), (0.9, 0.006, 0.9)) for z in (0,)] if False else [cbox((0, y, 0), (0.9, 0.006, 0.9)) for y in (0.21, 0.4, 0.59)])
+    cut(ob, *[cbox((0, y, 0), (0.9, 0.006, 0.9)) for y in (0.21, 0.4, 0.59)])   # plank seams
     fr = Part('crate_frame', 'frame', R)
     e, t = 0.4, 0.06
     for sx in (-1, 1):

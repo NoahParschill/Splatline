@@ -12,10 +12,27 @@ import { Occluders } from './Occluders.js';
 import { boxAt, worldUV, canvasTexture, lcg } from './ViewKit.js';
 import { bakedMaterial } from './BakedLight.js';
 import { Kit, darken, at, colored, face, boxAO, buildBuckets, skyDome } from './MapKit.js';
+import { modelGroup } from './ModelLib.js';
 
 const HX = 30, HZ = 23, SEA = 25;
 const SUN_DIR = new THREE.Vector3(-0.86, 0.24, 0.3).normalize();
 const PLANK = 0x7a5a3a, ROCK = 0x8a7a6a, SAND = 0xe8d0a0;
+
+// Blender models (assets/models/cove.glb): role -> [material key, colour, uv tile metres]
+const WRECK = {
+  hull: ['planks', 0xffffff, 2.5], algae: ['planks', 0x8aa07a, 2.5], hullTop: ['planks', 0x8a6a50, 2.5], stripe: ['paint', 0xb88a3a],
+  timber: ['wood', 0x5a3a22, 1.5], dark: ['paint', 0x1a1008], metal: ['metal', 0x2a2a2a], bulk: ['wood', 0xb89a7a, 1.5],
+  deck: ['wood', 0x9a7a5a, 1.2], mast: ['wood', 0x6a4a2a, 1.5], rope: ['paint', 0x9a8060], sail: ['sail', 0xd8ccb0],
+  gold: ['gold', 0xd8a840], castle: ['wood', 0x6a4a30, 1.2], win: ['fire', 0xffc060],
+  nest: ['wood', 0x5a3a22, 1.0], sailStripe: ['sail', 0xa04030],
+};
+const BOAT = { boatPaint: ['paint', 0x2f6f80], boatHull: ['planks', 0xc0a080, 2], timber: ['wood', 0x5a3a22, 1.5] };
+const CANNON = { timber: ['wood', 0x5a3a22, 1], wheel: ['wood', 0x4a2a1a, 1], metal: ['metal', 0x2a2a2e], dark: ['paint', 0x0a0806], iron: ['metal', 0x1a1a1a] };
+const BARREL = { staves: ['wood', 0x7a5232, 1.0], hoops: ['metal', 0x3a3a3a], lid: ['wood', 0x6a4528, 1] };
+const PALM = {
+  bark: ['bark', 0x7a6a4a], barkDark: ['bark', 0x685838], coconut: ['paint', 0x6a4a1a],
+  frondA: ['frond', 0x4a8a3a], frondB: ['frond', 0x5a9a3a], frondDry: ['frond', 0x9a8a4a], frondStem: ['frond', 0x5a7a2a],
+};
 
 function lamp(K, x, y, z, color, power, range) {
   if (!K.view) return;
@@ -39,7 +56,7 @@ function rock(K, x, z, r, h, seed, col = ROCK) {
 }
 
 // a rugged rock face standing on the plane z = z0 (facing -z), pushed only toward the field
-function cliffFace(K, x0, x1, z0, h, seed) {
+function cliffFace(K, x0, x1, z0, h, seed, y0 = 0) {
   if (!K.view) return;
   const nx = Math.max(2, Math.round((x1 - x0) / 0.8)), ny = Math.max(2, Math.round(h / 0.8));
   const g = new THREE.PlaneGeometry(x1 - x0, h, nx, ny).rotateY(Math.PI);
@@ -52,9 +69,27 @@ function cliffFace(K, x0, x1, z0, h, seed) {
     p.setXYZ(i, x, y, -Math.max(0, d));
   }
   g.computeVertexNormals();
-  g.translate((x0 + x1) / 2, 0, z0);
+  g.translate((x0 + x1) / 2, y0, z0);
   worldUV(g, 3);
   K.geo('rock', colored(g, (c, px, py) => c.setHex(py < 0.6 ? 0x6a5a4a : py > h - 1 ? 0x7a8a4a : darken(ROCK, 0.1 * Math.sin(py * 2 + px)))));
+}
+
+// a flat quad split into ~0.6 m cells, facing `want`
+function grid(o, u, v, want, cell = 0.6) {
+  const U = new THREE.Vector3(...u), V = new THREE.Vector3(...v), O = new THREE.Vector3(...o);
+  const nu = Math.max(1, Math.round(U.length() / cell)), nv = Math.max(1, Math.round(V.length() / cell));
+  const pos = [], idx = [];
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) { const p = O.clone().addScaledVector(U, i / nu).addScaledVector(V, j / nv); pos.push(p.x, p.y, p.z); }
+  const flip = U.clone().cross(V).dot(new THREE.Vector3(...want)) < 0;
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+    const a = j * (nu + 1) + i, b = a + 1, c = a + nu + 2, d = a + nu + 1;
+    if (flip) idx.push(a, c, b, a, d, c); else idx.push(a, b, c, a, c, d);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
 }
 
 // ------------------------------------------------------------------ pieces
@@ -69,12 +104,13 @@ function cliff(K) {
   cliffFace(K, -26, -6, 20, 7, 1);
   cliffFace(K, 6, 26, 20, 7, 2);
   // cave: side walls, back, the roof from below, a rocky arch over the mouth
-  K.geo('rock', colored(worldUV(face([-6, 0, 20], [-6, 0, 23], [-6, 3.6, 23], [-6, 3.6, 20], [1, 0, 0]), 3), 0x5a4a3a));
-  K.geo('rock', colored(worldUV(face([6, 0, 20], [6, 0, 23], [6, 3.6, 23], [6, 3.6, 20], [-1, 0, 0]), 3), 0x5a4a3a));
-  K.geo('rock', colored(worldUV(face([-6, 0, 23], [6, 0, 23], [6, 3.6, 23], [-6, 3.6, 23], [0, 0, -1]), 3), 0x4a3e32));
-  K.geo('rock', colored(worldUV(face([-6, 3.6, 19.4], [6, 3.6, 19.4], [6, 3.6, 23], [-6, 3.6, 23], [0, -1, 0]), 3), 0x4a3e32));
-  cliffFace(K, -6, 6, 19.4, 3.4, 3);
-  K.b.groups.get('rock')?.at(-1)?.translate(0, 3.6, 0);
+  // (fine grids: the lamps are baked per vertex)
+  K.geo('rock', colored(worldUV(grid([-6, 0, 20], [0, 0, 3], [0, 3.6, 0], [1, 0, 0]), 3), 0x6a5a4a));
+  K.geo('rock', colored(worldUV(grid([6, 0, 20], [0, 0, 3], [0, 3.6, 0], [-1, 0, 0]), 3), 0x6a5a4a));
+  K.geo('rock', colored(worldUV(grid([-6, 0, 23], [12, 0, 0], [0, 3.6, 0], [0, 0, -1]), 3), 0x5a4c3e));
+  K.geo('rock', colored(worldUV(grid([-6, 3.6, 19.4], [12, 0, 0], [0, 0, 3.6], [0, -1, 0]), 3), 0x5a4c3e));
+  cliffFace(K, -6, 6, 19.4, 3.4, 3, 3.6);
+  for (const s of [-1, 1]) K.geo('rock', colored(worldUV(face([s * 26, 0, 20], [s * 26, 0, 24], [s * 26, 7, 24], [s * 26, 7, 20], [s, 0, 0]), 3), 0x7a6a5a));
   // treasure: coins heaped between the chests, lanterns in the cave
   const rnd = lcg(5);
   for (let i = 0; i < 80; i++) {
@@ -82,13 +118,13 @@ function cliff(K) {
     K.geo('gold', colored(new THREE.CylinderGeometry(0.06, 0.06, 0.015, 8).rotateX(rnd() * 0.6).translate(x, 0.02 + (1.6 - r) * 0.12 * rnd(), z), 0xf0c040));
   }
   K.geo('gold', colored(new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.6, 0.35, 0.5).translate(0, 0, 22.6), 0xe0b030));
+  lamp(K, 0, 1.0, 21.6, 0xffc860, 1.6, 6);
   for (const x of [-3, 3]) {
     K.geo('metal', colored(at(new THREE.CylinderGeometry(0.012, 0.012, 0.8, 4), x, 3.2, 21.2), 0x2a2a2a));
     K.geo('fire', colored(at(new THREE.CylinderGeometry(0.12, 0.14, 0.28, 8), x, 2.7, 21.2), 0xffb050));
-    lamp(K, x, 2.6, 21.2, 0xffa040, 1.6, 7);
+    lamp(K, x, 2.6, 21.2, 0xffa040, 3.2, 9);
   }
   K.geo('glow', colored(boxAt([-0.5, 2.2, 22.97], [0.5, 2.9, 22.99]), 0xffffff));   // the jolly flag on the cave wall
-  K.flagAt = [0, 2.55, 22.96];
 }
 
 function chest(K, x0, z0, x1, z1) {
@@ -102,32 +138,60 @@ function chest(K, x0, z0, x1, z1) {
 
 // One half of the broken ship (the bow for ALPHA's side, the stern for BRAVO's). Lies along x.
 function wreckHalf(K) {
-  const steps = [[1.2, 6.0, 2.2, 2.9], [6.0, 7.4, 1.7, 2.7], [7.4, 8.4, 1.0, 2.5], [8.4, 9.0, 0.4, 2.3]];
-  for (const [x0, x1, w, h] of steps) K.solid([x0, 0, -w], [x1, h, w], 'tall');
-  if (!K.view) return;
+  // the hull rounds in toward the keel: three stacked boxes per step stay inside it
   const W = (x) => (x <= 6 ? 2.2 : 2.2 * Math.sqrt(Math.max(0, 1 - ((x - 6) / 3.35) ** 2)));
-  const H = (x) => 3.0 - Math.max(0, x - 6) * 0.15;
-  const n = 28, X0 = 1.2, X1 = 9.33;
+  // steps follow the taper of the bow: each box as wide as the hull at its narrow end
+  const cuts = [1.2, 6.0, 6.6, 7.2, 7.7, 8.2, 8.6, 8.95, 9.2];
+  const steps = cuts.slice(0, -1).map((x0, i) => [x0, cuts[i + 1], W(cuts[i + 1]) - 0.03, 2.9]);
+  for (const [x0, x1, w, h] of steps) {
+    K.solid([x0, 0, -w * 0.68], [x1, 0.45, w * 0.68], 'tall');
+    K.solid([x0, 0.45, -w * 0.88], [x1, 1.1, w * 0.88], 'tall');
+    K.solid([x0, 1.1, -w], [x1, h, w], 'tall');
+  }
+  K.disc(4.2, 0, 0.26, 2.3, 'can', 2.9);                        // broken mast stump on the deck
+  if (K.team === 1) K.solid([4.6, 2.9, -1.75], [7.6, 4.2, 1.75], 'tall');   // the stern castle
+  if (!K.view) return;
+  if (K.model(K.team === 0 ? 'cove_bow' : 'cove_stern', 0, 0, 0, WRECK)) {
+    if (K.team === 1) lamp(K, 8.1, 3.7, 0, 0xffa040, 1.2, 6);
+    return;
+  }
+  const H = (x) => 2.95 + Math.max(0, x - 5) * 0.12;            // the sheer rises toward the bow
+  const HW = (t) => (t < 0.4 ? 1 - 0.32 * (1 - t / 0.4) ** 2 : 1 + 0.03 * Math.sin(((t - 0.4) / 0.6) * Math.PI));
+  const n = 28, X0 = 1.2, X1 = 9.33, R = 8;
   const xs = Array.from({ length: n + 1 }, (_, i) => X0 + (X1 - X0) * (i / n));
-  for (const side of [-1, 1]) {   // hull planks: bulge at mid height
+  for (const side of [-1, 1]) {   // hull planks
     const pos = [], uv = [];
-    const prof = [0, 0.4, 1.2, 2.2, 1];
-    for (let i = 0; i < n; i++) for (let j = 0; j < 4; j++) {
-      const P = (xi, jj) => { const x = xs[xi], t = jj / 4, y = t * H(x), bulge = 0.85 + 0.15 * Math.sin(t * Math.PI); return [x, y, side * W(x) * bulge * (jj === 0 ? 0.82 : 1)]; };
+    for (let i = 0; i < n; i++) for (let j = 0; j < R; j++) {
+      const P = (xi, jj) => { const x = xs[xi], t = jj / R; return [x, t * H(x), side * (W(x) * HW(t) + 0.02)]; };
       const a = P(i, j), b = P(i + 1, j), c = P(i + 1, j + 1), d = P(i, j + 1);
       if (side > 0) pos.push(...a, ...c, ...b, ...a, ...d, ...c); else pos.push(...a, ...b, ...c, ...a, ...c, ...d);
-      const u0 = xs[i] / 2, u1 = xs[i + 1] / 2, v0 = j / 4 * 1.5, v1 = (j + 1) / 4 * 1.5;
+      const u0 = xs[i] / 2, u1 = xs[i + 1] / 2, v0 = (j / R) * 1.5, v1 = ((j + 1) / R) * 1.5;
       if (side > 0) uv.push(u0, v0, u1, v1, u1, v0, u0, v0, u0, v1, u1, v1); else uv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
     }
-    void prof;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.computeVertexNormals();
-    K.geo('hull', colored(g, (c, px, py) => c.setHex(py < 0.5 ? 0x3a4a3a : py > 2.6 ? 0x4a2a1a : 0xffffff)));
+    K.geo('hull', colored(g, (c, px, py) => c.setHex(py < 0.45 ? 0x4a5a42 : py > 1.55 && py < 1.82 ? 0xd8a850 : py > 2.55 ? 0x5a3420 : 0xffffff)));
   }
+  // mast stump with a splintered top and a tattered rag of sail
+  K.geo('wood', colored(at(new THREE.CylinderGeometry(0.3, 0.32, 2.3, 10), 4.2, 4.05, 0), 0x6a4a2a));
+  for (let i = 0; i < 6; i++) K.geo('wood', colored(new THREE.ConeGeometry(0.09, 0.5, 4).translate(4.2 + Math.cos(i) * 0.18, 5.35 + (i % 3) * 0.08, Math.sin(i) * 0.18), 0x7a5a3a));
+  K.geo('sail', colored(new THREE.PlaneGeometry(1.4, 1.6, 3, 3).translate(0.7, -0.8, 0).rotateY(0.4).translate(4.5, 4.9, 0.1), 0xd8ccb0));
   // deck (tilted planks), the broken end with ribs, the rail
-  K.geo('wood', colored(worldUV(new THREE.BoxGeometry(X1 - X0 - 1.2, 0.12, 4.0).translate((X0 + X1) / 2 - 0.6, 2.85, 0), 1.2), 0x8a6a4a));
+  K.geo('wood', colored(worldUV(boxAt([1.2, 2.79, -2.2], [6.4, 2.91, 2.2]), 1.2), 0x8a6a4a));
+  const deck = [];   // the deck of the bow follows the hull
+  for (let x = 6.2; x <= 9.31; x += 0.1) deck.push(new THREE.Vector2(x, W(x)));
+  for (let x = 9.3; x >= 6.19; x -= 0.1) deck.push(new THREE.Vector2(x, -W(x)));
+  K.geo('wood', colored(worldUV(new THREE.ShapeGeometry(new THREE.Shape(deck)).rotateX(-Math.PI / 2).translate(0, 2.88, 0), 1.2), 0x8a6a4a));
+  // the broken end: splintered planks across the hull
+  const outline = [];
+  for (let j = 0; j <= R; j++) outline.push(new THREE.Vector2(W(1.2) * HW(j / R) + 0.02, (j / R) * H(1.2)));
+  for (let j = R; j >= 0; j--) outline.push(new THREE.Vector2(-(W(1.2) * HW(j / R) + 0.02), (j / R) * H(1.2)));
+  const end = new THREE.ShapeGeometry(new THREE.Shape(outline)).rotateY(-Math.PI / 2).translate(1.2, 0, 0);
+  worldUV(end, 1.5);
+  K.geo('hull', colored(end, 0xb89a7a));
+  for (let i = 0; i < 9; i++) { const z = -2.1 + i * 0.5, hh = 2.9 + ((i * 5) % 3) * 0.15; K.geo('wood', colored(new THREE.ConeGeometry(0.12, 0.4, 4).translate(1.18, hh, z), 0x6a4a2a)); }
   for (let i = 0; i < 6; i++) {
     const x = 1.3 + i * 0.12, hh = 1.2 + ((i * 7) % 5) * 0.35;
     K.geo('wood', colored(boxAt([x, 0, -2.0 + i * 0.05], [x + 0.14, hh, 2.0 - i * 0.07]), 0x5a3a22));
@@ -155,21 +219,23 @@ function wreckHalf(K) {
 // fallen mast lying on the sand (two stacked boxes for the round log), crow's nest at the end
 function mast(K) {
   const x = -3.5;
-  K.solid([x - 0.38, 0, 3.0], [x + 0.38, 0.55, 10.0], 'low');
-  K.solid([x - 0.26, 0.55, 3.0], [x + 0.26, 0.76, 10.0], 'low');
-  K.disc(x, 10.7, 0.6, 1.0);
+  K.solid([x - 0.38, 0, 3.6], [x + 0.38, 0.55, 10.6], 'low');
+  K.solid([x - 0.2, 0.55, 3.6], [x + 0.2, 0.74, 10.6], 'low');
+  K.disc(x, 11.3, 0.6, 1.0);
   if (!K.view) return;
-  K.geo('wood', colored(new THREE.CylinderGeometry(0.36, 0.4, 7.4, 12).rotateX(Math.PI / 2).translate(x, 0.4, 6.4), 0x6a4a2a));
-  K.geo('wood', colored(at(new THREE.CylinderGeometry(0.66, 0.6, 1.0, 14, 1, true), x, 0.5, 10.7), 0x5a3a22));
-  K.geo('wood', colored(at(new THREE.CylinderGeometry(0.6, 0.6, 0.1, 14), x, 0.06, 10.7), 0x4a3020));
-  K.geo('wood', colored(new THREE.CylinderGeometry(0.12, 0.12, 5.0, 8).rotateZ(Math.PI / 2).translate(x, 0.45, 7.6), 0x5a3a22));   // yard
-  K.geo('sail', colored(new THREE.PlaneGeometry(4.6, 3.0, 8, 4).rotateX(-Math.PI / 2 + 0.12).translate(x + 1.0, 0.25, 5.4), 0xe8dcc0));
-  K.parrot = new THREE.Vector3(x * K.s, 1.05, 10.7 * K.s);
+  if (K.team === 0) K.parrot = new THREE.Vector3(x, 1.08, 11.3);
+  if (K.model('cove_mast', 0, 0, 0, WRECK)) return;
+  K.geo('wood', colored(new THREE.CylinderGeometry(0.36, 0.4, 7.4, 12).rotateX(Math.PI / 2).translate(x, 0.4, 7.0), 0x6a4a2a));
+  K.geo('wood', colored(at(new THREE.CylinderGeometry(0.66, 0.6, 1.0, 14, 1, true), x, 0.5, 11.3), 0x5a3a22));
+  K.geo('wood', colored(at(new THREE.CylinderGeometry(0.6, 0.6, 0.1, 14), x, 0.06, 11.3), 0x4a3020));
+  K.geo('wood', colored(new THREE.CylinderGeometry(0.12, 0.12, 5.0, 8).rotateZ(Math.PI / 2).translate(x, 0.45, 8.2), 0x5a3a22));   // yard
+  K.geo('sail', colored(new THREE.PlaneGeometry(4.6, 3.0, 8, 4).rotateX(-Math.PI / 2 + 0.12).translate(x + 1.0, 0.25, 6.0), 0xe8dcc0));
 }
 
 function palm(K, x, z, lean, seed, solid = true) {
-  if (solid) K.round(x, z, 0.14, 2.0);
+  if (solid) K.round(x, z, 0.12, 1.5);
   if (!K.view) return;
+  if (K.model(seed % 2 ? 'cove_palm_a' : 'cove_palm_b', x, 0, z, PALM, -lean)) return;
   const rnd = lcg(seed);
   const pts = [];
   for (let i = 0; i <= 10; i++) { const t = i / 10; pts.push(new THREE.Vector3(x + Math.cos(lean) * t * t * 2.2, t * 6.2, z + Math.sin(lean) * t * t * 2.2)); }
@@ -180,8 +246,8 @@ function palm(K, x, z, lean, seed, solid = true) {
     const a = i * 0.785 + rnd() * 0.3, L = 2.6 + rnd() * 0.8;
     const g = new THREE.PlaneGeometry(L, 0.5, 6, 1).translate(L / 2, 0, 0);
     const p = g.attributes.position;
-    for (let k = 0; k < p.count; k++) { const u = p.getX(k) / L; p.setY(k, p.getY(k) * (1 - u * 0.7)); p.setZ(k, -u * u * 1.3); }
-    g.rotateX(Math.PI / 2).rotateZ(0).rotateY(-a);
+    for (let k = 0; k < p.count; k++) { const u = p.getX(k) / L; p.setY(k, p.getY(k) * (1 - u * 0.7)); p.setZ(k, u * u * 1.3); }
+    g.rotateX(Math.PI / 2).rotateY(-a);
     g.computeVertexNormals();
     K.geo('frond', colored(g.translate(top.x, top.y, top.z), rnd() < 0.5 ? 0x4a8a3a : 0x5a9a3a));
   }
@@ -190,8 +256,9 @@ function palm(K, x, z, lean, seed, solid = true) {
 
 function cannon(K, x, z) {
   K.solid([x - 0.6, 0, z - 0.7], [x + 0.6, 0.6, z + 0.7], 'low');
-  K.solid([x - 0.2, 0.6, z - 1.15], [x + 0.2, 0.98, z + 0.7], 'low');
+  for (const [a, b] of [[0.184, 0.076], [0.076, 0.184], [0.14, 0.14]]) K.solid([x - a, 0.8 - b, z - 1.15], [x + a, 0.8 + b, z + 0.7], 'low');
   if (!K.view) return;
+  if (K.model('cove_cannon', x, 0, z, CANNON)) return;
   K.box([x - 0.6, 0.15, z - 0.7], [x + 0.6, 0.6, z + 0.7], 'wood', 0x5a3a22, { solid: false });
   for (const sx of [-1, 1]) for (const dz of [-0.5, 0.5]) K.geo('wood', colored(new THREE.CylinderGeometry(0.24, 0.24, 0.1, 12).rotateZ(Math.PI / 2).translate(x + sx * 0.62, 0.24, z + dz), 0x4a2a1a));
   K.geo('metal', colored(new THREE.CylinderGeometry(0.17, 0.24, 1.9, 14).rotateX(Math.PI / 2).translate(x, 0.8, z - 0.25), 0x2a2a2e));
@@ -203,6 +270,7 @@ function barrels(K, list) {
   for (const [x, z] of list) {
     K.disc(x, z, 0.38, 1.0);
     if (!K.view) continue;
+    if (K.model('cove_barrel', x, 0, z, BARREL, x * 1.3 + z)) continue;
     K.geo('wood', colored(new THREE.CylinderGeometry(0.36, 0.36, 1.0, 14).scale(1, 1, 1).translate(x, 0.5, z), 0x7a5232));
     K.geo('wood', colored(new THREE.CylinderGeometry(0.41, 0.41, 0.5, 14).translate(x, 0.5, z), 0x8a6240));
     for (const y of [0.12, 0.88]) K.geo('metal', colored(new THREE.TorusGeometry(0.39, 0.025, 4, 14).rotateX(Math.PI / 2).translate(x, y, z), 0x3a3a3a));
@@ -215,9 +283,12 @@ function crates(K, x0, z0, x1, z1, h) {
   K.box([x0, 0, z0], [x1, h, z1], 'crate', 0xc8a878, { solid: false, uv: 1.2 });
 }
 
-function rowboat(K, x0, z0, x1, z1) {   // upside down
-  K.solid([x0, 0, z0], [x1, 0.72, z1], 'low');
+function rowboat(K, x0, z0, x1, z1) {   // upside down; two stacked boxes inside the rounded hull
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, hx = (x1 - x0) / 2, hz = (z1 - z0) / 2;
+  K.solid([cx - 1.25, 0, cz - 0.447], [cx + 1.25, 0.35, cz + 0.447], 'low');
+  K.solid([cx - 0.85, 0.35, cz - 0.335], [cx + 0.85, 0.6, cz + 0.335], 'low');
   if (!K.view) return;
+  if (K.model('cove_rowboat', cx, 0, cz, BOAT)) return;
   const L = x1 - x0, Wd = z1 - z0;
   const g = new THREE.SphereGeometry(1, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(L / 2 + 0.12, 0.82, Wd / 2 + 0.1);
   K.geo('hull', colored(g.translate((x0 + x1) / 2, 0, (z0 + z1) / 2), 0xffffff));
@@ -227,7 +298,7 @@ function rowboat(K, x0, z0, x1, z1) {   // upside down
 function campfire(K, x, z) {
   K.disc(x, z, 0.6, 0.35);
   if (!K.view) return;
-  for (let i = 0; i < 9; i++) { const a = i * 0.7; K.geo('rock', colored(new THREE.IcosahedronGeometry(0.16, 0).translate(x + Math.cos(a) * 0.62, 0.1, z + Math.sin(a) * 0.62), 0x5a5048)); }
+  for (let i = 0; i < 14; i++) { const a = i * 0.449; K.geo('rock', colored(new THREE.IcosahedronGeometry(0.18, 0).scale(1, 1.25, 1).rotateY(i).translate(x + Math.cos(a) * 0.6, 0.13, z + Math.sin(a) * 0.6), i % 3 ? 0x5a5048 : 0x6a6058)); }
   for (let i = 0; i < 4; i++) K.geo('wood', colored(new THREE.CylinderGeometry(0.06, 0.07, 0.9, 6).rotateZ(Math.PI / 2 - 0.4).rotateY(i * 0.8).translate(x, 0.22, z), 0x3a2a1a));
   K.flames.push(new THREE.Vector3(x * K.s, 0.2, z * K.s));
   lamp(K, x, 0.7, z, 0xff9040, 2.4, 8);
@@ -249,6 +320,8 @@ function pier(K) {   // east sea side, north half
   K.solid([23.0, 0, 5.0], [29.9, 0.55, 7.0], 'low');
   if (!K.view) return;
   K.geo('wood', colored(worldUV(boxAt([23.0, 0.42, 5.0], [31.5, 0.55, 7.0]), 1), PLANK));
+  for (const z of [5.0, 6.94]) K.geo('wood', colored(worldUV(boxAt([23.0, 0, z], [31.5, 0.42, z + 0.06]), 1), darken(PLANK, 0.25)));
+  K.geo('wood', colored(worldUV(boxAt([23.0, 0, 5.0], [23.06, 0.42, 7.0]), 1), darken(PLANK, 0.25)));
   for (let x = 23.4; x < 31.5; x += 1.6) for (const z of [5.1, 6.9]) K.geo('wood', colored(at(new THREE.CylinderGeometry(0.1, 0.1, 1.4, 6), x, 0.0, z), 0x4a3020));
   K.geo('wood', colored(new THREE.CylinderGeometry(0.1, 0.1, 9, 6).rotateZ(Math.PI / 2).translate(27.2, 1.15, 6.95), 0x5a3a22));
   for (let x = 23.4; x < 31.5; x += 1.6) K.geo('wood', colored(at(new THREE.CylinderGeometry(0.06, 0.06, 0.7, 6), x, 0.85, 6.95), 0x5a3a22));
@@ -277,9 +350,9 @@ function hammock(K) {   // between two palms near ALPHA's cliff; a skeleton naps
 
 function xMarks(K) {
   if (!K.view || K.team !== 1) return;
-  for (const r of [0.6, -0.6]) K.geo('mud', colored(new THREE.PlaneGeometry(1.6, 0.18).rotateX(-Math.PI / 2).rotateY(r).translate(-14, 0.012, -12), 0x8a6a4a));
-  K.geo('wood', colored(new THREE.CylinderGeometry(0.025, 0.025, 1.1, 5).rotateZ(0.25).translate(-13.5, 0.6, -12.3), 0x6a4a2a));
-  K.geo('metal', colored(new THREE.BoxGeometry(0.22, 0.28, 0.02).rotateZ(0.25).translate(-13.62, 0.08, -12.3), 0x5a5a5a));
+  for (const r of [0.6, -0.6]) K.geo('mud', colored(new THREE.PlaneGeometry(1.6, 0.18).rotateX(-Math.PI / 2).rotateY(r).translate(13.5, 0.012, 7.5), 0x8a6a4a));
+  K.geo('wood', colored(new THREE.CylinderGeometry(0.025, 0.025, 1.1, 5).rotateZ(0.25).translate(14.0, 0.6, 7.2), 0x6a4a2a));
+  K.geo('metal', colored(new THREE.BoxGeometry(0.22, 0.28, 0.02).rotateZ(0.25).translate(13.88, 0.08, 7.2), 0x5a5a5a));
 }
 
 function layout(K) {
@@ -340,6 +413,7 @@ function coveMaterials() {
     rock: std({ map: T.rock, vertexColors: true, roughness: 0.9 }),
     wood: std({ map: T.wood, vertexColors: true, roughness: 0.8 }),
     hull: std({ map: T.hull, vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }),
+    planks: std({ map: T.grain, vertexColors: true, roughness: 0.82 }),
     crate: std({ map: T.crate, vertexColors: true, roughness: 0.8 }),
     bark: std({ vertexColors: true, roughness: 0.9 }),
     frond: std({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }),
@@ -361,7 +435,7 @@ function coveMaterials() {
     beak: new THREE.MeshStandardMaterial({ color: 0xf0d050, roughness: 0.5 }),
     crab: new THREE.MeshStandardMaterial({ color: 0xd8502a, roughness: 0.5 }),
     bottle: new THREE.MeshStandardMaterial({ color: 0x5a9a6a, roughness: 0.1, transparent: true, opacity: 0.7 }),
-    ghost: new THREE.MeshBasicMaterial({ color: 0x8affc8, transparent: true, opacity: 0.0, fog: false, depthWrite: false }),
+    ghost: new THREE.MeshBasicMaterial({ color: 0x8affc8, transparent: true, opacity: 0.0, fog: false, depthWrite: false, side: THREE.DoubleSide }),
   };
   MATS.set(coveMaterials, m);
   return m;
@@ -417,8 +491,10 @@ export function buildCoveView(arena) {
   group.add(bottle);
   // ghost ship far out at sea
   const ghost = new THREE.Group();
-  ghost.add(new THREE.Mesh(new THREE.BoxGeometry(18, 4, 4).translate(0, 2, 0), M.ghost));
-  for (const [x, h] of [[-5, 16], [0, 20], [5, 15]]) {
+  const ghostModel = modelGroup('cove_ghost', () => M.ghost);
+  if (ghostModel) { ghostModel.rotation.y = Math.PI; ghost.add(ghostModel); }   // bow ahead as it sails
+  else ghost.add(new THREE.Mesh(new THREE.BoxGeometry(18, 4, 4).translate(0, 2, 0), M.ghost));
+  if (!ghostModel) for (const [x, h] of [[-5, 16], [0, 20], [5, 15]]) {
     ghost.add(new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, h, 6).translate(x, h / 2 + 3, 0), M.ghost));
     ghost.add(new THREE.Mesh(new THREE.PlaneGeometry(7, h * 0.55).translate(x, h * 0.55 + 3, 0.4), M.ghost));
   }
@@ -498,6 +574,14 @@ function textures() {
     g.fillStyle = '#c8a882'; g.fillRect(0, 0, w, h);
     for (let y = 0; y < h; y += 2) { g.fillStyle = `rgba(80,50,30,${0.05 + rnd() * 0.15})`; g.fillRect(0, y, w, 1); }
     for (let y = 0; y < h; y += 32) { g.fillStyle = 'rgba(40,24,14,0.5)'; g.fillRect(0, y, w, 2); }
+  });
+  T.grain = canvasTexture(256, 256, (g, w, h) => {   // weathered planking along u, no seams (the strakes are modelled)
+    const rnd = lcg(13);
+    g.fillStyle = '#a4825e'; g.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y++) { g.fillStyle = `rgba(70,45,25,${0.04 + rnd() * 0.12})`; g.fillRect(0, y, w, 1); }
+    for (let i = 0; i < 140; i++) { const y = rnd() * h, x = rnd() * w; g.fillStyle = `rgba(60,38,20,${0.2 + rnd() * 0.3})`; g.fillRect(x, y, 20 + rnd() * 60, 1); }
+    for (let i = 0; i < 10; i++) { const x = rnd() * w, y = rnd() * h; g.strokeStyle = 'rgba(50,30,15,0.5)'; g.beginPath(); g.ellipse(x, y, 6, 2.5, 0, 0, 7); g.stroke(); }
+    for (let i = 0; i < 26; i++) blob(g, rnd() * w, rnd() * h, 12 + rnd() * 30, rnd() < 0.5 ? 'rgba(70,100,70,0.22)' : 'rgba(230,220,200,0.16)');
   });
   T.hull = canvasTexture(256, 256, (g, w, h) => {
     const rnd = lcg(9);

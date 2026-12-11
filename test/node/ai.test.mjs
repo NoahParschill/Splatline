@@ -12,9 +12,9 @@ test('perception: walls block sight, open lanes do not, FOV is respected', () =>
   const sim = new Sim({ seed: 1 });
   const [human, bot] = sim.players;
   const per = sim.ai[0].perception;
-  // behind the centre tower
+  // on opposite sides of the container fort in the middle (two container rows in between)
   bot.pos.set(0, 0, -6); bot.yaw = Math.PI; human.pos.set(0, 0, 6);
-  assert.equal(!!per.canSee(human), false, 'tower must block sight');
+  assert.equal(!!per.canSee(human), false, 'the fort must block sight');
   // open lane on the right side
   bot.pos.set(26, 0, -5); bot.yaw = Math.PI; human.pos.set(26, 0, 9);
   assert.equal(!!per.canSee(human), true, 'clear lane in FOV must be visible');
@@ -60,7 +60,7 @@ test('AI flanks a hidden enemy it cannot see and reaches the flank cover', () =>
   human.pos.set(-6, 0, 13.2); human.prevPos.copy(human.pos);
   sim.humanCmd.crouch = true;
   // bot sits in front of the wall and has just lost sight of the human there
-  bot.pos.set(-6, 0, 2); bot.prevPos.copy(bot.pos); bot.yaw = 0;
+  bot.pos.set(-6, 0, 6.2); bot.prevPos.copy(bot.pos); bot.yaw = 0;
   ctrl.bb.lastKnownPos = human.pos.clone();
   ctrl.bb.lastSeenTime = 0; ctrl.bb.lostSightAt = 0; ctrl.bb.time = 0;
   let flankAt = -1, reached = false, sawAgain = false;

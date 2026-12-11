@@ -98,24 +98,6 @@ def cyl(p, a, b, r0, r1=None, seg=24, caps=True):
 
 def lathe(p, profile, a, b, seg=24, closed=False):
     """Surface of revolution. profile = [(radius, t)], t in metres from a toward b."""
-    a, b = Vector(a), Vector(b)
-    d = (b - a).normalized()
-    vs = [p.bm.verts.new((r, 0, t)) for r, t in profile]
-    edges = [p.bm.edges.new((vs[i], vs[i + 1])) for i in range(len(vs) - 1)]
-    if closed:
-        edges.append(p.bm.edges.new((vs[-1], vs[0])))
-    geom = vs + edges
-    res = bmesh.ops.spin(p.bm, geom=geom, cent=(0, 0, 0), axis=(0, 0, 1), angle=2 * math.pi, steps=seg, use_merge=True, use_duplicate=False)
-    allv = list({v for v in p.bm.verts if v.is_valid})
-    new = [v for v in allv]
-    bmesh.ops.remove_doubles(p.bm, verts=new, dist=1e-7)
-    q = Vector((0, 0, 1)).rotation_difference(d)
-    # only transform the verts of this lathe: track by building in a temp bmesh instead
-    return q, a
-
-
-def lathe_part(p, profile, a, b, seg=24, closed=False):
-    """Lathe into the part (built in its own bmesh, then merged)."""
     tmp = bmesh.new()
     a, b = Vector(a), Vector(b)
     d = (b - a).normalized()
@@ -217,12 +199,7 @@ def cut(ob, *cutters):
     for c in cutters:
         m = ob.modifiers.new('cut', 'BOOLEAN')
         m.operation, m.solver, m.object = 'DIFFERENCE', 'EXACT', c
-        # booleans must run before bevel / weighted normal
-        while ob.modifiers[0] != m:
-            bpy.context.view_layer.objects.active = ob
-            ob.modifiers.move(len(ob.modifiers) - 1, 0)
-            break
-    apply_all(ob, only='BOOLEAN')
+    apply_all(ob, only='BOOLEAN')     # booleans first; bevel / weighted normal are added back after
     for c in cutters:
         bpy.data.objects.remove(c, do_unlink=True)
     return ob
@@ -316,3 +293,65 @@ def render_preview(path, roots, views, size=(900, 520), spacing=None):
             bpy.ops.render.render(write_still=True)
             out.append(f)
     return out
+
+
+def octa(w, y0, y1, cb, ct, xb=None):
+    """Chamfered rectangle section (x, y): half width w, bottom chamfer cb, top chamfer ct.
+    Points start at the bottom left, counter-clockwise seen from +z."""
+    return [(-w + cb, y0), (w - cb, y0), (w, y0 + cb), (w, y1 - ct), (w - ct, y1), (-w + ct, y1), (-w, y1 - ct), (-w, y0 + cb)]
+
+
+def loft(p, sections, axis='z', caps=True):
+    """Skin through cross-sections with the same point count. axis 'z': sections = [(z, [(x, y)...])];
+    axis 'x': sections = [(x, [(z, y)...])]."""
+    tmp = bmesh.new()
+    rings = []
+    for t, pts in sections:
+        if axis == 'z':
+            rings.append([tmp.verts.new((x, y, t)) for x, y in pts])
+        else:
+            rings.append([tmp.verts.new((t, y, z)) for z, y in pts])
+    n = len(rings[0])
+    for A, B in zip(rings, rings[1:]):
+        for k in range(n):
+            tmp.faces.new((A[k], A[(k + 1) % n], B[(k + 1) % n], B[k]))
+    if caps:
+        tmp.faces.new(rings[0])
+        tmp.faces.new(list(reversed(rings[-1])))
+    bmesh.ops.remove_doubles(tmp, verts=tmp.verts, dist=1e-6)
+    bmesh.ops.recalc_face_normals(tmp, faces=tmp.faces)
+    _merge(p, tmp)
+
+
+def boolean(ob, other, op='INTERSECT', keep=False):
+    m = ob.modifiers.new('bool', 'BOOLEAN')
+    m.operation, m.solver, m.object = op, 'EXACT', other
+    apply_all(ob, only='BOOLEAN')
+    if not keep:
+        bpy.data.objects.remove(other, do_unlink=True)
+    return ob
+
+
+def xform(p, m):
+    """Apply a 4x4 matrix to everything built in the part so far."""
+    bmesh.ops.transform(p.bm, matrix=m, verts=p.bm.verts)
+
+
+def shear_x_by_y(m, y0):
+    """x' = x + m (y - y0)."""
+    return Matrix(((1, m, 0, -m * y0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)))
+
+
+def rings_loft(p, rings, caps=True):
+    """Skin through rings of game points (same count each); caps close the ends."""
+    tmp = bmesh.new()
+    R = [[tmp.verts.new(v) for v in ring] for ring in rings]
+    n = len(R[0])
+    for A, B in zip(R, R[1:]):
+        for k in range(n):
+            tmp.faces.new((A[k], A[(k + 1) % n], B[(k + 1) % n], B[k]))
+    if caps:
+        tmp.faces.new(R[0])
+        tmp.faces.new(list(reversed(R[-1])))
+    bmesh.ops.recalc_face_normals(tmp, faces=tmp.faces)
+    _merge(p, tmp)

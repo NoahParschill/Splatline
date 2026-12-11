@@ -12,6 +12,7 @@ export class Blackboard {
     this.lastKnownPos = null;       // Vector3 feet position
     this.lastKnownVel = new THREE.Vector3();
     this.lastSeenEye = null;
+    this.track = [];                // recent sightings { t, x, y, z } (aim works from these, delayed)
     this.heardPos = null;           // noisy estimate from sound
     this.heardTime = -1e9;
     this.pressure = 0;              // 0..1, from near misses / splats around me

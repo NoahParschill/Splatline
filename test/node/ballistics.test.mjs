@@ -11,6 +11,7 @@ function setup() {
   sim.ai[0].frozen = true;
   sim.bounceChance = 0; // deterministic hit registration for these tests
   const [me, bot] = sim.players;
+  me.shieldUntil = -1; bot.shieldUntil = -1; // no spawn protection for these tests
   return { sim, me, bot };
 }
 
@@ -49,7 +50,7 @@ test('ball hits a target volume in the open and registers points + elimination',
 
 test('ball is stopped by a bunker and never hits a target behind it', () => {
   const { sim, me, bot } = setup();
-  // centre tower is at (0,0) 2.2 x 2.6 x 2.2
+  // the fort's container row: outer wall at z 4.48..4.6 (solid at x = 0), 2.8 m high
   me.pos.set(0, 0, 8); bot.pos.set(0, 0, -4);
   me.prevPos.copy(me.pos); bot.prevPos.copy(bot.pos);
   const eye = me.eye();
@@ -61,7 +62,7 @@ test('ball is stopped by a bunker and never hits a target behind it', () => {
   for (let i = 0; i < 60; i++) sim.step(TICK_DT);
   assert.equal(hit, null);
   assert.ok(splat && splat.box, 'paint should splat on the bunker');
-  assert.ok(Math.abs(splat.point.z - 1.1) < 0.05, 'splat on the tower face');
+  assert.ok(Math.abs(splat.point.z - 4.6) < 0.05, 'splat on the container wall');
   assert.equal(bot.alive, true);
 });
 

@@ -12,10 +12,10 @@ import { emptyCmd } from '../core/Sim.js';
 import { createArena } from '../world/Arena.js';
 import { Actor } from '../actor/Actor.js';
 import { Ballistics } from '../weapon/Ballistics.js';
-import { Grenades } from '../weapon/Grenades.js';
+import { Grenades, NADES, applyNadeEffects } from '../weapon/Grenades.js';
 import { GUN_ORDER } from '../weapon/Guns.js';
 import { Points } from '../ui/Points.js';
-import { NET, P, packCmd, vec } from './Protocol.js';
+import { NET, P, applyCmd, packCmd, vec, unpackNades } from './Protocol.js';
 
 export function netUrl(loc = globalThis.location) {
   return `${loc.protocol === 'https:' ? 'wss' : 'ws'}://${loc.host}/net`;
@@ -66,6 +66,8 @@ export class NetClient {
   close() { this.open = false; clearInterval(this._ping); try { this.ws?.close(); } catch { /* */ } }
 }
 
+const ammoOf = (me) => ({ weapon: me.weaponId, mag: me.ammo.mag, reserve: me.ammo.reserve, reloading: me.ammo.isReloading });
+
 export class NetSim {
   constructor(client, welcome) {
     this.client = client;
@@ -76,7 +78,8 @@ export class NetSim {
     this.mode = welcome.mode;
     this.botsSetting = welcome.bots;
     this.difficulty = welcome.difficulty;
-    this.arena = createArena();
+    this.arena = createArena(welcome.map);
+    this.map = this.arena.map;
     this.occ = this.arena.occluders;
     this.events = new Events();
     this.ballistics = new Ballistics(this.occ, this.events);
@@ -89,10 +92,11 @@ export class NetSim {
     this.roundStartTime = 0;
     this.humanCmd = emptyCmd();
     this.seq = 0;
-    this.history = [];         // { seq, pos } predicted positions of the local player
-    this.offset = null;        // server time - local time
+    this.history = [];         // { seq, pos, c } local player after each command (+ the command)
+    this.pending = new THREE.Vector3();   // correction still to be blended into the view
     this.forceSpawn = true;
-    this.stats = { snaps: 0, corrections: 0, snapsDropped: 0 };
+    this.stats = { snaps: 0, corrections: 0, snaps2: 0, maxErr: 0, ammoFixes: 0 };
+    this.ammoFixSeq = 0;
     client.on('host', () => { this.isHost = true; });
     this.applyRoster(welcome.roster);
     this.applySnap(welcome.snap);
@@ -105,7 +109,7 @@ export class NetSim {
     for (const r of roster) {
       let a = this.players[r.id];
       if (!a) {
-        a = new Actor({ id: r.id, team: r.team, name: r.name, color: r.color, rng: new Rng(1000 + r.id) });
+        a = new Actor({ id: r.id, team: r.team, name: r.name, color: r.color, rng: new Rng(1000 + r.id), kit: this.arena.kit });
         a.netBuf = [];
         a.alive = false;
         this.players[r.id] = a;
@@ -122,40 +126,58 @@ export class NetSim {
   leave() { this.client.close(); }
 
   step(dt) {
+    if (this.occ?.doors?.length) this.occ.updateDoors(this.players);
     this.time += dt;
     this.tick++;
     while (this.client.inbox.length) this.applySnap(this.client.inbox.shift());
     const me = this.me;
 
-    // 1. local prediction
-    if (me && me.alive) {
-      const shot = me.tick(this.humanCmd, dt, this.occ, this.time);
-      if (shot) {
-        const ball = this.ballistics.spawn(me, shot.origin, shot.dir, shot.speed, me.color);
-        this.events.emit('shot', { actor: me, origin: shot.origin, dir: shot.dir, ball });
-      }
-    } else if (me) { me.yaw = this.humanCmd.yaw; me.pitch = this.humanCmd.pitch; }
-    this.seq++;
-    this.client.send({ t: 'cmd', s: this.seq, c: packCmd(this.humanCmd) });
-    if (me) { this.history.push({ seq: this.seq, pos: me.pos.clone() }); if (this.history.length > 180) this.history.shift(); }
+    // 1. local prediction. The command is quantised exactly like the server receives it, so the
+    //    same Actor code gives the same result on both sides. While out, only the view is sent.
     const h = this.humanCmd;
-    h.jump = false; h.reload = false; h.nextWeapon = false; h.weaponSlot = -1; h.grenade = false; h.slide = false;
+    const c = me && me.alive ? packCmd(h) : packCmd({ yaw: h.yaw, pitch: h.pitch });
+    if (me && me.alive) {
+      const shot = me.tick(this.cmdOf(c), dt, this.occ, this.time);
+      if (shot && shot.melee) this.events.emit('swing', { actor: me, hit: false, blocked: false, local: true });
+      else if (shot) {
+        const ball = this.ballistics.spawn(me, shot.origin, shot.dir, shot.speed, me.color);
+        const extra = shot.pellets ? shot.pellets.map((dir) => ({ dir, ball: this.ballistics.spawn(me, shot.origin, dir, shot.speed, me.color) })) : null;
+        this.events.emit('shot', { actor: me, origin: shot.origin, dir: shot.dir, ball, extra });
+      }
+    } else if (me) { me.yaw = h.yaw; me.pitch = h.pitch; }
+    this.seq++;
+    // while the trigger is held, tell the server which moment of every other player we are
+    // showing, so its hit test matches what we aimed at (lag compensation)
+    if (c[4] & 1) this.client.send({ t: 'cmd', s: this.seq, c, v: this.viewTimes() });
+    else this.client.send({ t: 'cmd', s: this.seq, c });
+    if (me) {
+      this.history.push({ seq: this.seq, pos: me.pos.clone().add(this.pending), c, ammo: ammoOf(me) });
+      if (this.history.length > 240) this.history.shift();
+      // blend outstanding corrections into the view over a few frames (no snapping)
+      if (this.pending.lengthSq() > 1e-8) {
+        const k = this.pending.length() > 0.6 ? 0.3 : 0.15;
+        const step = this.pending.clone().multiplyScalar(k);
+        if (this.pending.lengthSq() < 1e-6) step.copy(this.pending);
+        me.pos.add(step); me.prevPos.add(step);
+        this.pending.sub(step);
+      }
+    }
+    h.jump = false; h.reload = false; h.nextWeapon = false; h.weaponSlot = -1; h.grenade = false; h.nadeType = -1; h.slide = false;
 
     // 2. remote players
-    if (this.offset !== null) this.interpolate(this.time + this.offset - NET.interpDelay);
+    this.interpolate(dt);
 
     // 3. cosmetic paint
     this.ballistics.step(dt, this.players);
     this.grenades.step(dt, this.players, (ev) => {
       for (const s of ev.splats) this.events.emit('splat', { ball: null, point: s.point, normal: s.normal, box: s.box, color: ev.color, grenade: true });
+      applyNadeEffects(ev, this.time);   // flash and freeze show at once here (the server decides the rest)
     });
   }
 
   applySnap(s) {
     this.stats.snaps++;
     if (s.roster) this.applyRoster(s.roster);
-    const off = s.time - this.time;
-    this.offset = this.offset === null || Math.abs(off - this.offset) > 0.5 ? off : this.offset + (off - this.offset) * 0.05;
     // events first: they happened before this state
     for (const e of s.ev || []) this.applyEvent(e);
     const pts = this.points;
@@ -167,7 +189,7 @@ export class NetSim {
       const a = this.players[row[P.id]];
       if (!a) continue;
       if (a === this.me) this.reconcile(row, s.acks ? s.acks[this.meId] : undefined);
-      else { a.netBuf.push({ t: s.time, row }); if (a.netBuf.length > 30) a.netBuf.shift(); }
+      else this.receive(a, row);
     }
   }
 
@@ -179,8 +201,23 @@ export class NetSim {
         const a = A(e.o); if (!a) return;
         const origin = vec(e.p), dir = vec(e.d);
         const ball = this.ballistics.spawn(a, origin, dir, e.s, a.color);
+        const extra = e.x ? e.x.map((d) => { const pd = vec(d); return { dir: pd, ball: this.ballistics.spawn(a, origin, pd, e.s, a.color) }; }) : null;
         a.lastShotTime = this.time;
-        this.events.emit('shot', { actor: a, origin, dir, ball, remote: true });
+        this.events.emit('shot', { actor: a, origin, dir, ball, extra, remote: true });
+        return;
+      }
+      case 'swing': {
+        if (e.o === this.meId) return;               // shown locally already
+        const a = A(e.o); if (!a) return;
+        a.lastShotTime = this.time;
+        this.events.emit('swing', { actor: a, hit: !!e.h, blocked: !!e.b, remote: true });
+        return;
+      }
+      case 'deflect': {
+        const a = A(e.o); if (!a) return;
+        const point = vec(e.p), dir = vec(e.d);
+        const ball = e.s > 0 ? this.ballistics.spawn(a, point.clone().addScaledVector(dir, 0.2), dir, e.s, a.color) : null;
+        this.events.emit('deflect', { actor: a, point, dir, speed: e.s, ball, clash: !!e.c, remote: true });
         return;
       }
       case 'elimination': {
@@ -205,10 +242,22 @@ export class NetSim {
       case 'roundEnd': this.events.emit('roundEnd', { winner: e.winner, timeout: e.timeout }); return;
       case 'matchEnd': this.events.emit('matchEnd', { winner: A(e.winner), kills: e.kills }); return;
       case 'respawn': if (e.id === this.meId) this.forceSpawn = true; return;
-      case 'grenadeThrow': { const a = A(e.o); if (a) this.grenades.spawn(a, vec(e.p), vec(e.v)); return; }
+      case 'grenadeThrow': { const a = A(e.o); if (a) this.grenades.spawn(a, vec(e.p), vec(e.v), NADES[e.ty] || 'splat'); return; }
       default:
     }
   }
+
+  // [[id, time on that player's own timeline currently shown], ...] for the remote players.
+  viewTimes() {
+    const out = [];
+    for (const a of this.players) {
+      if (!a || a === this.me || a.left || a.netView === undefined) continue;
+      out.push([a.id, Math.round((this.time + a.netView) * 1000) / 1000]);
+    }
+    return out;
+  }
+
+  cmdOf(c) { const cmd = emptyCmd(); applyCmd(cmd, c); return cmd; }
 
   // Local player: server is right about life, position (for the acked command) and inventory.
   reconcile(row, ack) {
@@ -216,43 +265,100 @@ export class NetSim {
     const alive = !!(row[P.flags] & 1);
     const spos = new THREE.Vector3(row[P.x], row[P.y], row[P.z]);
     if (alive && (!me.alive || this.forceSpawn)) {
+      // (re)spawn where the server has us after `ack`, then replay what we sent since (movement
+      // only) so we stand exactly where the server will have us once those commands arrive
       me.spawn({ pos: spos, yaw: row[P.yaw], index: -1 }, this.time);
+      me.vel.set(row[P.vx], row[P.vy], row[P.vz]);
       me.weaponId = GUN_ORDER[row[P.weapon]] || me.weaponId;
+      this.pending.set(0, 0, 0);
+      const replay = ack === undefined ? [] : this.history.filter((h) => h.seq > ack);
       this.history.length = 0;
+      for (const h of replay) {
+        const cmd = this.cmdOf(h.c);
+        cmd.fire = false; cmd.grenade = false; cmd.reload = false;
+        me.tick(cmd, 1 / 60, this.occ, this.time);
+        this.history.push({ seq: h.seq, pos: me.pos.clone(), c: h.c, ammo: ammoOf(me) });
+      }
+      me.prevPos.copy(me.pos);
       this.forceSpawn = false;
       this.humanCmd.yaw = me.yaw; this.humanCmd.pitch = 0;
       this.events.emit('respawn', { actor: me });
     } else if (!alive && me.alive) {
       me.bench(this.time);
+      this.pending.set(0, 0, 0);
     } else if (alive && ack !== undefined) {
       const i = this.history.findIndex((h) => h.seq === ack);
       if (i >= 0) {
+        this.reconcileAmmo(row, ack, this.history[i].ammo);
         const err = spos.clone().sub(this.history[i].pos);
         this.history.splice(0, i + 1);
         const len = err.length();
-        if (len > 2.5) { me.pos.add(err); me.prevPos.copy(me.pos); this.stats.corrections++; }
-        else if (len > 0.03) {
-          err.multiplyScalar(0.35);
-          me.pos.add(err);
+        this.stats.maxErr = Math.max(this.stats.maxErr, len);
+        if (len > 3) {
+          // far off (e.g. pushed through a wall edge differently): jump, but only then
+          me.pos.add(err).add(this.pending); me.prevPos.copy(me.pos);
+          this.pending.set(0, 0, 0);
           for (const h of this.history) h.pos.add(err);
           this.stats.corrections++;
+        } else if (len > 0.005) {
+          this.pending.add(err);
+          for (const h of this.history) h.pos.add(err);
+          if (len > 0.05) this.stats.corrections++;
         }
       }
     }
     me.shieldUntil = this.time + row[P.shield];
-    me.grenades = row[P.grenades];
+    unpackNades(row[P.grenades], me);   // the selected kind stays this client's own choice
+    if (row[P.frozen] > 0) me.slowUntil = Math.max(me.slowUntil, this.time + row[P.frozen]);
     me.joining = !!(row[P.flags] & 8);
     me.respawnAt = row[P.respawnIn] >= 0 ? this.time + row[P.respawnIn] : 0;
     me.stats.eliminations = row[P.elims]; me.stats.deaths = row[P.deaths];
-    const a = me.ammo;
-    if (!a.isReloading && row[P.reload] === 0 && Math.abs(a.mag - row[P.mag]) > 3) { a.mag = row[P.mag]; a.reserve = row[P.reserve]; }
   }
 
-  interpolate(t) {
+  // The server's magazine after command `ack` against what we predicted after that same command
+  // (never against the current one: with the auto marker a dozen predicted shots can be under way).
+  // Only when neither side was reloading there; a difference is added to the current magazine.
+  // Predictions made before a fix are stale, so the next check waits for one made after it.
+  reconcileAmmo(row, ack, then) {
+    if (!then || ack <= this.ammoFixSeq || then.reloading || row[P.reload] !== 0) return;
+    const me = this.me, a = me.ammo;
+    if (GUN_ORDER[row[P.weapon]] !== then.weapon || then.weapon !== me.weaponId) return;
+    const dm = row[P.mag] - then.mag, dr = row[P.reserve] - then.reserve;
+    if (!dm && !dr) return;
+    a.mag = Math.min(a.gun.magSize, Math.max(0, a.mag + dm));
+    a.reserve = Math.max(0, a.reserve + dr);
+    this.ammoFixSeq = this.seq;
+    this.stats.ammoFixes++;
+  }
+
+  // Each remote player has their own clock (see Protocol snapshot 'ts'). Per player we track
+  // the offset to our clock for the fastest recent arrivals, how much later the rest typically
+  // arrive (jitter), and show them that far in the past, so two states are always at hand.
+  receive(a, row) {
+    const ts = row[P.ts], buf = a.netBuf;
+    const off = ts - this.time;
+    if (a.netOff === undefined || Math.abs(off - a.netOff) > 1) { a.netOff = off; a.netJit = 0.02; a.netView = undefined; buf.length = 0; }
+    else a.netOff = Math.max(off, a.netOff - 0.0004);
+    a.netJit += ((a.netOff - off) - a.netJit) * 0.05;
+    const last = buf[buf.length - 1];
+    if (last && ts <= last.t) { last.row = row; return; }   // no new movement: newest state wins
+    buf.push({ t: ts, row });
+    if (buf.length > 40) buf.shift();
+  }
+
+  interpolate(dt) {
     for (const a of this.players) {
-      if (!a || a === this.me) continue;
+      if (!a || a === this.me || a.netOff === undefined) continue;
+      const delay = Math.min(0.4, Math.max(NET.interpDelay, 1 / NET.snapHz + 2.5 * a.netJit));
+      const target = a.netOff - delay;
+      // the shown clock may run at most 6 % fast/slow while it adapts, so it never jumps
       const buf = a.netBuf;
       if (!buf.length) continue;
+      const starving = this.time + (a.netView ?? 0) > buf[buf.length - 1].t;
+      const rate = starving ? 0.3 : 0.06;        // out of data: fall back faster
+      if (a.netView === undefined || Math.abs(target - a.netView) > 0.5) a.netView = target;
+      else a.netView += Math.max(-rate * dt, Math.min(0.06 * dt, target - a.netView));
+      const t = this.time + a.netView;
       while (buf.length > 2 && buf[1].t <= t) buf.shift();
       let A = buf[0], B = buf[1] || buf[0];
       let k = B.t > A.t ? (t - A.t) / (B.t - A.t) : 1;
@@ -261,7 +367,20 @@ export class NetSim {
       a.prevPos.copy(a.pos);
       const alive = !!(rb[P.flags] & 1);
       const wasAlive = a.alive;
-      a.pos.set(ra[P.x] + (rb[P.x] - ra[P.x]) * k, ra[P.y] + (rb[P.y] - ra[P.y]) * k, ra[P.z] + (rb[P.z] - ra[P.z]) * k);
+      const goal = this._goal || (this._goal = new THREE.Vector3());
+      goal.set(ra[P.x] + (rb[P.x] - ra[P.x]) * k, ra[P.y] + (rb[P.y] - ra[P.y]) * k, ra[P.z] + (rb[P.z] - ra[P.z]) * k);
+      // ran out of snapshots (late packet): keep moving along the last velocity for a moment
+      const over = Math.min(0.1, t - B.t);
+      if (over > 0 && alive && (ra[P.flags] & 1)) goal.set(rb[P.x] + rb[P.vx] * over, rb[P.y], rb[P.z] + rb[P.vz] * over);
+      // follow the target position; small differences (a guess that was a bit off) are eased
+      // out over a few frames instead of popping, real teleports (respawn) are taken directly
+      const d = goal.distanceTo(a.pos);
+      if (!alive || !wasAlive || d > 2) a.pos.copy(goal);
+      else {
+        const expect = a.vel.length() * dt;
+        if (d > expect + 0.02) a.pos.lerp(goal, Math.min(1, (expect + Math.min(0.08, 0.4 * (d - expect))) / d));
+        else a.pos.copy(goal);
+      }
       if (alive && !wasAlive) { a.prevPos.copy(a.pos); a.splats.length = 0; a.states.state = 'idle'; }
       let dy = rb[P.yaw] - ra[P.yaw];
       dy = Math.atan2(Math.sin(dy), Math.cos(dy));
@@ -282,7 +401,8 @@ export class NetSim {
       a.vel.set(rb[P.vx], rb[P.vy], rb[P.vz]);
       const cos = Math.cos(a.yaw), sin = Math.sin(a.yaw);
       a.localVel = { x: a.vel.x * cos - a.vel.z * sin, z: -(a.vel.x * sin + a.vel.z * cos) };
-      a.grenades = rb[P.grenades];
+      unpackNades(rb[P.grenades], a, true);
+      a.slowUntil = rb[P.frozen] > 0 ? this.time + rb[P.frozen] : -1;
       a.respawnAt = rb[P.respawnIn] >= 0 ? this.time + rb[P.respawnIn] : 0;
       a.stats.eliminations = rb[P.elims]; a.stats.deaths = rb[P.deaths];
     }

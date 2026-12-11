@@ -1,0 +1,793 @@
+// Browser game: renders the deterministic Sim, maps human input to commands, owns HUD/options/audio.
+import * as THREE from 'three';
+import { Sim } from './core/Sim.js';
+import { Loop, TICK_DT } from './core/Loop.js';
+import { Clock } from './core/Clock.js';
+import { Input } from './core/Input.js';
+import { TouchControls, isTouchDevice } from './core/TouchControls.js';
+import { GameAudio } from './core/Audio.js';
+import { Rng } from './core/Rng.js';
+import { clamp, DEG } from './core/math.js';
+import { buildArenaView, MAPS, MAP_IDS, mapId } from './world/Arena.js';
+import { disposeView } from './world/ViewKit.js';
+import { createMaterials } from './world/Materials.js';
+import { PaintMarks } from './world/PaintMarks.js';
+import { PaintLayer } from './world/PaintLayer.js';
+import { Tracers } from './world/Tracers.js';
+import { GrenadeView } from './world/GrenadeView.js';
+import { CharacterView } from './actor/CharacterView.js';
+import { ANIMATION_NAMES } from './actor/AnimationController.js';
+import { ViewModel } from './weapon/ViewModel.js';
+import { PaintSplat } from './weapon/PaintSplat.js';
+import { NADES } from './weapon/Grenades.js';
+import { Perf } from './perf/Perf.js';
+import { Quality } from './perf/Quality.js';
+import { analyzeBudget, measureDisplayHz } from './perf/FrameBudget.js';
+import { HUD } from './ui/HUD.js';
+import { Options } from './ui/Options.js';
+import { loadSettings, saveSettings } from './ui/Settings.js';
+import { NetClient, NetSim, netUrl } from './net/NetSim.js';
+
+const BASE_FOV = 75;
+
+export class Game {
+  constructor(container, { seed = 1234, quality, aiEnabled = true, autostart = false } = {}) {
+    this.container = container;
+    this.seed = seed;
+    this.touch = isTouchDevice();
+    document.body.classList.toggle('touch', this.touch);
+    this.settings = loadSettings();
+    // PC (a mouse is the main pointer, also on laptops with a touch screen): always start on Ultra.
+    // Phones and tablets keep their saved preset (default High). A ?quality= URL parameter still wins (tests).
+    const pc = !this.touch || !!window.matchMedia?.('(pointer: fine)').matches;
+    this.quality = new Quality(quality || (pc ? 'ultra' : this.settings.preset || 'high'));
+    if (!quality && !pc && this.settings.overrides && Object.keys(this.settings.overrides).length) this.quality.override(this.settings.overrides);
+    this.aiEnabled = aiEnabled;
+    this.fxRng = new Rng(seed ^ 0xabcdef);
+
+    // --- renderer
+    this.renderer = new THREE.WebGLRenderer({ antialias: !this.touch, powerPreference: 'high-performance', stencil: false });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.info.autoReset = false;
+    this.renderer.domElement.className = 'game-canvas';
+    container.appendChild(this.renderer.domElement);
+
+    // --- scene: lights and atmosphere come from the map (see setArena / applyEnv)
+    this.scene = new THREE.Scene();
+    this.mats = createMaterials(this.renderer.capabilities.getMaxAnisotropy());
+    this.hemi = new THREE.HemisphereLight(0x8fb0e0, 0x2e2620, 0.9);
+    this.sun = new THREE.DirectionalLight(0xffc38a, 2.8);
+    this.fill = new THREE.DirectionalLight(0x6f8fd8, 0.55);
+    this.scene.add(this.hemi, this.sun, this.sun.target, this.fill);
+    this.lamps = [];
+    const urlMap = new URLSearchParams(location.search).get('map');
+    if (urlMap && MAPS[urlMap]) this.settings.map = urlMap;
+
+    this.camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.03, 400);
+    this.camera.layers.enable(1);
+    this.camera.rotation.order = 'YXZ';
+    this.scene.add(this.camera);
+
+    this.paintMarks = new PaintMarks(1600);
+    this.scene.add(this.paintMarks.mesh);
+    // the whole floor keeps every splat (the rectangle follows the map, see setArena)
+    this.paintLayer = new PaintLayer(this.renderer, { minX: -30.5, maxX: 30.5, minZ: -20.5, maxZ: 20.5 }, 2048);
+    this.fx = new PaintSplat(this.scene, this.paintMarks, this.fxRng, this.paintLayer);
+    this.tracers = new Tracers(this.scene);
+    this.grenadeView = new GrenadeView(this.scene);
+    this.viewModel = new ViewModel(this.camera, this.mats);
+    this.audio = new GameAudio();
+    this.audio.setVolume(this.settings.volume);
+    this.audio.setMuted(this.settings.muted);
+
+    // --- input / UI
+    this.input = new Input();
+    this.input.mouseSensitivity = this.settings.mouse;
+    this.input.touchSensitivity = this.settings.touchSens;
+    this.input.invertY = this.settings.invertY;
+    this.input.attachDesktop(window, this.renderer.domElement);
+    this.ui = document.createElement('div');
+    this.ui.className = 'ui-root';
+    container.appendChild(this.ui);
+    this.hud = new HUD(this.ui);
+    this.hud.showPerf = this.settings.perfHud ?? !this.touch;
+    this.touchUI = new TouchControls(this.input, this.ui);
+    this.touchUI.setVisible(this.touch);
+    this.touchUI.setScale(this.settings.touchScale);
+    if (this.touch) this.hud.setHint(false);
+    this.options = new Options(this.ui, {
+      quality: this.quality, input: this.input, touch: this.touchUI, hud: this.hud, audio: this.audio, settings: this.settings,
+      onClose: () => { this.paused = false; this.input.enabled = true; },
+      onChange: () => this.applyQuality(),
+      onBots: (n) => { if (this.sim?.net) this.sim.configure({ bots: n }); else this.newMatch(); },
+      onDifficulty: (lvl) => this.sim.setDifficulty(lvl),
+      onMap: (id) => { this.startMap?.(id); if (this.sim?.net) this.sim.configure({ map: id }); else this.newMatch(); },
+      getMap: () => this.sim?.map,
+      onMode: (m) => { this.startMode?.(m); if (this.sim?.net) this.sim.configure({ mode: m }); else this.newMatch(); },
+      getMode: () => this.sim?.mode,
+      onMenu: () => this.showMainMenu(),
+      isGuest: () => !!this.sim?.net && !this.sim.isHost,
+    });
+    this.menuBtn = document.createElement('button');
+    this.menuBtn.className = 'menu-btn';
+    this.menuBtn.textContent = '☰';
+    this.menuBtn.addEventListener('click', () => this.openOptions());
+    this.menuBtn.addEventListener('touchstart', (e) => { e.stopPropagation(); e.preventDefault(); this.openOptions(); }, { passive: false });
+    this.ui.appendChild(this.menuBtn);
+    this.buildStartScreen();
+    this.buildRotatePrompt();
+    window.addEventListener('keydown', (e) => {
+      this.audio.unlock();
+      if (e.code === 'Escape') { if (this.options.visible) this.options.hide(true); else if (!this.startEl) this.openOptions(); }
+      if (e.code === 'F3') { this.hud.showAI = !this.hud.showAI; e.preventDefault(); }
+    });
+    this.renderer.domElement.addEventListener('mousedown', () => this.audio.unlock());
+    window.addEventListener('touchend', () => this.audio.unlock());
+    document.addEventListener('pointerlockchange', () => this.hud.setHint(!document.pointerLockElement && !this.touch && !this.startEl));
+
+    this.perf = new Perf(240);
+    this.clock = new Clock();
+    this.loop = new Loop({ step: (dt) => this.step(dt), render: (a, dt) => this.render(a, dt), clock: this.clock });
+    this.paused = !autostart;
+    this.netUrl = new URLSearchParams(location.search).get('net') || netUrl();
+    this.pendingEdges = {};
+    this.prev = {};      // previous player state for audio/POV edge detection
+    this.camKick = 0;
+    this.newMatch();
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+    this.ready = true;
+    this.applyQuality();
+    this.api = this.createApi();
+    if (autostart) this.enter();
+  }
+
+  // ---------------------------------------------------------------- match setup
+  get meId() { return this.sim.meId ?? 0; }
+  get me() { return this.sim.players[this.meId]; }
+
+  // Local match (solo): co-op vs 1-6 bots or free-for-all with 3 bots.
+  newMatch() {
+    this.leaveNet(false);
+    const sim = new Sim({ seed: this.seed, bots: this.settings.bots, difficulty: this.settings.difficulty, mode: this.settings.mode, map: this.settings.map, humans: [{ name: 'You' }] });
+    for (const c of sim.ai) c.frozen = !this.aiEnabled;
+    this.attachSim(sim);
+  }
+
+  attachSim(sim) {
+    if (this.views) for (const v of this.views) v?.dispose(this.scene);
+    // empty before setArena: a new weapon kit must not build views of its own for this sim
+    // (they would be dropped here without being freed and stand around in the scene)
+    this.views = [];
+    this.sim = sim;
+    this.setArena(sim.arena);
+    sim.onRoster = () => this.syncViews();
+    this.syncViews();
+    this.paintMarks.clear(); this.paintLayer.clear(); this.fx.clear(); this.tracers.clear(); this.grenadeView.clear();
+    this.look = { yaw: this.me.yaw, pitch: 0, dx: 0, dy: 0 };
+    this.stepDist = new Map();
+    this.prev = {};
+    this.bindSimEvents();
+    this.hud.setMode(sim.mode, sim.net ? sim.code : null);
+    if (this.onMatch) this.onMatch(sim);
+  }
+
+  // Builds the view of the sim's map (if it is not the one shown) with its lights and atmosphere.
+  setArena(arena) {
+    if (this.arenaView?.userData.map === arena.map) return;
+    if (this.arenaView) { this.scene.remove(this.arenaView); disposeView(this.arenaView); }
+    this.arenaView = buildArenaView(arena, this.mats);
+    this.scene.add(this.arenaView);
+    const F = arena.field;
+    this.paintLayer.setRect({ minX: -F.halfX - 0.5, maxX: F.halfX + 0.5, minZ: -F.halfZ - 0.5, maxZ: F.halfZ + 0.5 });
+    for (const m of this.arenaView.userData.paintable) this.paintLayer.apply(m);
+    this.applyEnv(this.arenaView.userData.env);
+    this.setWeaponStyle(this.arenaView.userData.weapons || this.sim.arena?.kit || 'gun');
+    if (this.ready) this.applyQuality();
+  }
+
+  applyEnv(env) {
+    this.env = env;
+    this.scene.background = new THREE.Color(env.background);
+    this.scene.fog = env.fog ? new THREE.Fog(env.fog.color, env.fog.near, env.fog.far) : null;
+    this.renderer.toneMappingExposure = env.exposure ?? 1;
+    this.hemi.color.set(env.hemi.sky); this.hemi.groundColor.set(env.hemi.ground); this.hemi.intensity = env.hemi.intensity;
+    const s = env.sun;
+    this.sun.color.set(s.color); this.sun.intensity = s.intensity;
+    this.sun.position.copy(s.dir).multiplyScalar(s.dist);
+    const sc = this.sun.shadow.camera;
+    [sc.left, sc.right, sc.top, sc.bottom] = s.box; sc.near = s.near; sc.far = s.far;
+    sc.updateProjectionMatrix();
+    this.sun.shadow.bias = s.bias; this.sun.shadow.normalBias = s.normalBias;
+    this.fill.color.set(env.fill.color); this.fill.intensity = env.fill.intensity; this.fill.position.set(...env.fill.pos);
+    this.fill.visible = env.fill.intensity > 0;
+    for (const l of this.lamps) this.scene.remove(l);
+    this.lamps = env.lamps.map((d) => { const l = new THREE.PointLight(d.color, d.intensity, d.dist, 2); l.position.copy(d.pos); this.scene.add(l); return l; });
+    env.live = this.lamps;   // the map's update() may animate them (flickering fires)
+    this.paintMarks.setAmbient?.(env.decalAmbient ?? 1);
+  }
+
+  // Paint markers, or wands on the wizard map: first person, characters, HUD names, bolts, sounds.
+  setWeaponStyle(style) {
+    if (style === this.weaponStyle) return;
+    this.weaponStyle = style;
+    this.viewModel.setStyle(style);
+    this.hud.setWeaponStyle(style);
+    this.tracers.setStyle(style === 'wand' ? 'spell' : style === 'blaster' || style === 'pulse' ? 'laser' : 'gun');
+    if (this.views?.length) {   // characters carry the other weapons now
+      for (const v of this.views) v?.dispose(this.scene);
+      this.views = [];
+      this.syncViews();
+    }
+  }
+
+  // One character view per player id (players can join a running online match).
+  syncViews() {
+    this.sim.players.forEach((p, i) => {
+      if (!p || this.views[i]) return;
+      const v = new CharacterView(p, this.mats, this.weaponStyle);
+      this.scene.add(v.root);
+      this.scene.add(v.paint);
+      this.views[i] = v;
+    });
+  }
+
+  bindSimEvents() {
+    const ev = this.sim.events;
+    const isMe = (a) => a === this.me;
+    const at = (a) => (isMe(a) ? null : a.pos.clone().setY(a.pos.y + 1.2));
+    const ffa = this.sim.mode === 'ffa';
+    const CUE = { wand: 'spell', blaster: 'blaster', pulse: 'pulse' };
+    ev.on('shot', (e) => this.audio.play(`${CUE[this.weaponStyle] || 'shot'}_${e.actor.weaponId}`, { pos: at(e.actor), gain: isMe(e.actor) ? 0.8 : 1 }));
+    ev.on('swing', (e) => { this.audio.play('bladeSwing', { pos: at(e.actor), gain: isMe(e.actor) ? 0.8 : 1 }); if (e.hit) this.audio.play('bladeHit', { pos: at(e.actor) }); });
+    ev.on('deflect', (e) => {
+      this.audio.play(e.clash ? 'bladeClash' : 'deflect', { pos: e.point });
+      this.tracers.fading.push({ a: e.point.clone(), b: e.point.clone().addScaledVector(e.dir, 0.7), color: 0xfff0c0, life: 0.22 });
+    });
+    ev.on('splat', (e) => {
+      if (e.box?.door) this.fx.burst(e.point, e.normal, e.color, 0.8);   // sliding doors keep no paint
+      else this.fx.world(e.point, e.normal, e.color, e);
+      if (e.ball) { this.tracers.onImpact(e.ball, e.point); this.audio.play('splat', { pos: e.point, gain: 0.7 }); }
+    });
+    ev.on('hit', (e) => this.tracers.onImpact(e.ball, e.point));
+    ev.on('elimination', (e) => {
+      const nade = e.zone === 'grenade';
+      const view = this.views[e.target.id];
+      if (view) this.fx.character(view, e.point, e.shooter.color, { scale: nade ? 1.3 : 1, blobs: nade ? 6 : 3 });
+      if (isMe(e.shooter)) {
+        this.hud.hitMarker(true); this.audio.play('hitmarker'); this.audio.play('elim');
+        const k = this.sim.points.kills?.[this.meId] ?? 0;
+        const sub = ffa ? `${k} / ${this.sim.points.target} KILLS` : e.zone === 'head' ? 'HEADSHOT +150' : nade ? 'GRENADE +75' : 'ELIMINATION +100';
+        this.hud.banner(`${e.target.name.toUpperCase()} OUT`, 1.6, sub, 'good');
+      }
+      if (isMe(e.target)) { this.audio.play('out'); this.hud.banner('ELIMINATED', 2.4, `PAINTED BY ${e.shooter.name.toUpperCase()}`, 'bad'); this.hud.direction(this.angleTo(e.shooter.pos), true); }
+    });
+    ev.on('bounce', (e) => {
+      this.fx.burst(e.point, new THREE.Vector3(0, 1, 0), e.shooter.color, 0.6);
+      this.audio.play('bounce', { pos: e.point });
+      if (isMe(e.shooter)) { this.hud.hitMarker(false); this.hud.banner('BOUNCE', 0.7, 'BALL DID NOT BREAK'); }
+      if (isMe(e.target)) this.hud.banner('LUCKY', 0.9, 'IT BOUNCED');
+    });
+    ev.on('shieldBlock', (e) => {
+      this.fx.burst(e.point, new THREE.Vector3(0, 1, 0), 0x9fe8ff, 0.8);
+      this.audio.play('shield', { pos: e.point, gain: 0.6 });
+      if (isMe(e.shooter)) this.hud.banner('SHIELDED', 0.7, 'SPAWN PROTECTION');
+    });
+    ev.on('roundStart', (e) => {
+      if (ffa) this.hud.banner('FREE FOR ALL', 1.8, `FIRST TO ${this.sim.points.target} KILLS`, 'gold');
+      else this.hud.banner(`ROUND ${String(e.round).padStart(2, '0')}`, 1.6, 'MATCH LIVE · 5 S SPAWN SHIELD', 'gold');
+      this.audio.play('round');
+      for (const v of this.views) v?.clearSplats();   // character paint is washed off; the yard keeps its paint
+      this.tracers.clear(); this.grenadeView.clear();
+      this.look.yaw = this.me.yaw; this.look.pitch = 0;
+    });
+    ev.on('respawn', (e) => {
+      if (!isMe(e.actor)) return;
+      this.look.yaw = e.actor.yaw; this.look.pitch = 0;
+      this.views[this.meId]?.clearSplats();
+    });
+    ev.on('roundEnd', (e) => {
+      const mine = this.me.team;
+      if (e.winner === mine) this.hud.banner('ROUND WON', 2.6, 'ALPHA TAKES IT', 'good');
+      else if (e.winner === 1 - mine) this.hud.banner('ROUND LOST', 2.6, 'BRAVO TAKES IT', 'bad');
+      else this.hud.banner('DRAW', 2.6, e.timeout ? 'TIME LIMIT' : 'TRADE', 'gold');
+    });
+    ev.on('matchEnd', (e) => {
+      const won = isMe(e.winner);
+      this.hud.banner(won ? 'YOU WIN' : `${e.winner.name.toUpperCase()} WINS`, 5.5, `${this.sim.points.target} KILLS · NEXT MATCH IN 6 S`, won ? 'good' : 'bad');
+      this.audio.play('round');
+    });
+    ev.on('grenadeThrow', (e) => this.audio.play('grenadeThrow', { pos: at(e.owner) }));
+    ev.on('grenadeBounce', (e) => this.audio.play('grenadeBounce', { pos: e.point }));
+    ev.on('grenadeBurst', (e) => {
+      const type = e.type || 'splat';
+      this.grenadeView.burst(e.pos, e.color, type);
+      if (type === 'splat') {
+        this.fx.pool(e.pos, e.color, 2.2);
+        for (let i = 0; i < 3; i++) this.fx.burst(e.pos, new THREE.Vector3(0, 1, 0), e.color, 2.2);
+      }
+      this.audio.play({ splat: 'grenadeBurst', smoke: 'smokePop', flash: 'flashBang', freeze: 'freezeBurst' }[type], { pos: e.pos });
+    });
+  }
+
+  // ---------------------------------------------------------------- online play
+  // Creates (code = null) or joins (4-digit code) an online match on this game's own server.
+  async goOnline({ code = null, name = this.settings.name } = {}) {
+    const client = new NetClient(this.netUrl);
+    await client.connect();
+    const ans = client.wait(['welcome', 'error']);
+    if (code) client.send({ t: 'join', code: String(code), name });
+    else client.send({ t: 'create', name, mode: this.settings.mode, bots: this.settings.bots, difficulty: this.settings.difficulty, map: this.settings.map });
+    const m = await ans;
+    if (m.t === 'error') { client.close(); throw new Error(m.msg); }
+    this.leaveNet(false);
+    this.net = client;
+    // the host's settings changes (bots, mode, difficulty) restart the match for everyone
+    client.on('welcome', (w) => this.attachSim(new NetSim(client, w)));
+    client.on('close', () => { if (this.net === client) { this.net = null; this.hud.banner('DISCONNECTED', 4, 'BACK TO SOLO PLAY', 'bad'); this.newMatch(); } });
+    client.on('error', (e) => this.hud.banner('ONLINE', 2.5, String(e.msg).toUpperCase(), 'bad'));
+    this.attachSim(new NetSim(client, m));
+    return m.code;
+  }
+
+  leaveNet(rebuild = true) {
+    if (!this.net) return;
+    const c = this.net;
+    this.net = null;
+    c.close();
+    if (rebuild) this.newMatch();
+  }
+
+  // ---------------------------------------------------------------- UI pieces
+  buildStartScreen() {
+    const el = document.createElement('div');
+    el.className = 'start';
+    const st = this.settings;
+    el.innerHTML = `
+      <div class="panel">
+        <div class="head">
+          <div class="kicker">3D PAINTBALL · CO-OP & FREE FOR ALL</div>
+          <h1>PAINT <em>YARD</em></h1>
+          <p>One broken ball and you are out.</p>
+        </div>
+        <div class="keys">${this.touch ? `
+          <div><b>LEFT STICK</b>move · full push sprints</div><div><b>DRAG RIGHT</b>look around</div><div><b>FIRE</b>hold · drag to aim</div><div><b>AIM</b>sights on / off</div>
+          <div><b>JUMP · CLIMB</b>lights up at ledges</div><div><b>SWIPE STICK DOWN</b>slide out of a sprint</div><div><b>NADE</b>paint grenade</div><div><b>⇄</b>next marker</div>` : `
+          <div><b>WASD</b>move</div><div><b>SHIFT</b>sprint</div><div><b>C / CTRL</b>crouch · slide</div><div><b>SPACE</b>jump · climb</div>
+          <div><b>LMB</b>fire</div><div><b>RMB</b>sights</div><div><b>G</b>paint grenade</div><div><b>1 2 3</b>markers</div>`}
+        </div>
+        <div class="ctl">
+        <div class="row modes">
+          <button data-mode="coop">TEAM VS BOTS<small>1–4 players · rounds</small></button>
+          <button data-mode="ffa">FREE FOR ALL<small>4 players · first to 20</small></button>
+        </div>
+        <div class="row opts">
+          <label data-show="coop">BOTS<select data-start="bots">${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}">${n}</option>`).join('')}</select></label>
+          <label>NAME<input data-start="name" maxlength="12" spellcheck="false" autocomplete="off"></label>
+        </div>
+        <div class="row">
+          <button data-start="go">${this.touch ? 'PLAY SOLO' : 'PLAY SOLO'}</button>
+          <button data-start="host" class="alt">HOST ONLINE</button>
+        </div>
+        <div class="row join">
+          <input data-start="code" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="CODE" autocomplete="off">
+          <button data-start="join" class="alt">JOIN</button>
+        </div>
+        <div class="status" data-start="status"></div>
+        </div>
+        <div class="mapcol">
+          <div class="label">MAP</div>
+          <div class="maps">${MAP_IDS.map((id) => `<button data-map="${id}" title="${MAPS[id].name}"><img src="assets/maps/${id}.jpg" alt="" decoding="async" fetchpriority="low" draggable="false"><span>${MAPS[id].name}</span></button>`).join('')}</div>
+        </div>
+      </div>`;
+    this.ui.appendChild(el);
+    this.startEl = el;
+    const $ = (k) => el.querySelector(`[data-start="${k}"]`);
+    const sel = $('bots'), name = $('name'), code = $('code'), status = $('status');
+    sel.value = String(Math.min(6, st.bots));
+    name.value = st.name || '';
+    const setMode = (m) => {
+      st.mode = m; saveSettings(st);
+      for (const b of el.querySelectorAll('[data-mode]')) b.classList.toggle('on', b.dataset.mode === m);
+      for (const x of el.querySelectorAll('[data-show]')) x.style.visibility = x.dataset.show === m ? '' : 'hidden';
+    };
+    setMode(st.mode || 'coop');
+    this.startMode = setMode;
+    for (const b of el.querySelectorAll('[data-mode]')) b.addEventListener('click', () => { setMode(b.dataset.mode); this.newMatch(); });
+    const setMap = (id) => {
+      st.map = mapId(id); saveSettings(st);
+      for (const b of el.querySelectorAll('[data-map]')) b.classList.toggle('on', b.dataset.map === st.map);
+    };
+    setMap(st.map);
+    this.startMap = setMap;
+    for (const b of el.querySelectorAll('[data-map]')) b.addEventListener('click', () => { setMap(b.dataset.map); this.newMatch(); });
+    sel.addEventListener('change', () => { st.bots = Number(sel.value); saveSettings(st); this.newMatch(); });
+    name.addEventListener('change', () => { st.name = name.value.trim().slice(0, 12); saveSettings(st); });
+    code.addEventListener('input', () => { code.value = code.value.replace(/\D/g, '').slice(0, 4); });
+    const online = async (c) => {
+      st.name = name.value.trim().slice(0, 12) || st.name || ''; saveSettings(st);
+      status.textContent = c ? `JOINING ${c} …` : 'CREATING GAME …';
+      status.className = 'status';
+      try {
+        const got = await this.goOnline({ code: c, name: st.name || undefined });
+        this.enter(true);
+        this.hud.banner(`GAME ${got}`, 5, c ? (this.sim.mode === 'ffa' ? 'JOINED · YOU ENTER IN A MOMENT' : 'JOINED · YOU ENTER AT THE NEXT ROUND') : 'SHARE THIS CODE · FRIENDS ENTER WITH IT', 'gold');
+      } catch (err) { status.textContent = String(err.message || err).toUpperCase(); status.className = 'status bad'; }
+    };
+    const go = (e) => { e.preventDefault(); this.enter(true); };
+    $('go').addEventListener('click', go);
+    $('host').addEventListener('click', (e) => { e.preventDefault(); online(null); });
+    $('join').addEventListener('click', (e) => {
+      e.preventDefault();
+      if (!/^\d{4}$/.test(code.value)) { status.textContent = 'ENTER THE 4-DIGIT CODE'; status.className = 'status bad'; return; }
+      online(code.value);
+    });
+    code.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('join').click(); });
+    el.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+    el.addEventListener('keydown', (e) => e.stopPropagation());
+    this.hud.setHint(false);
+  }
+
+  enter(user = false) {
+    if (this.startEl) { this.startEl.remove(); this.startEl = null; }
+    this.paused = false;
+    this.input.enabled = true;
+    if (user) {
+      this.audio.unlock();
+      if (this.touch) {
+        document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
+      } else if (!this.input.noPointerLock) {
+        try { const p = this.renderer.domElement.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch { /* ignore */ }
+      }
+    }
+    this.hud.setHint(!this.touch && !document.pointerLockElement);
+  }
+
+  // Back to the start screen (from the options menu): leaves an online game, so another one can
+  // be hosted or joined, or a different map and mode picked.
+  showMainMenu() {
+    this.options.hide();
+    if (this.net) this.leaveNet();
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.paused = true;
+    this.input.enabled = false;
+    this.input.held.clear();
+    if (!this.startEl) this.buildStartScreen();
+  }
+
+  buildRotatePrompt() {
+    const el = document.createElement('div');
+    el.className = 'rotate';
+    el.innerHTML = '<b>📱</b>ROTATE YOUR PHONE<br><span style="opacity:.6;font-size:11px">landscape plays best</span>';
+    this.ui.appendChild(el);
+    const upd = () => document.body.classList.toggle('portrait', window.innerHeight > window.innerWidth * 1.05);
+    upd();
+    window.addEventListener('resize', upd);
+  }
+
+  start() { this.loop.start(); }
+
+  openOptions() {
+    this.paused = true;
+    this.input.enabled = false;
+    this.input.held.clear();
+    if (document.pointerLockElement) document.exitPointerLock();
+    const box = this.options.el.querySelector('[data-opt="netbox"]');
+    if (this.sim.net) {
+      const n = this.sim.players.filter((p) => p && p.human && !p.left).length;
+      box.innerHTML = `ONLINE GAME <b>${this.sim.code}</b> · ${n}/4 PLAYERS${this.sim.isHost ? ' · YOU HOST' : ''} <button data-net="leave">LEAVE</button>`;
+      box.querySelector('[data-net="leave"]').addEventListener('click', () => { this.options.hide(true); this.leaveNet(); });
+    } else box.innerHTML = '';
+    this.options.show();
+  }
+
+  applyQuality() {
+    const s = this.quality.settings;
+    this.renderer.setPixelRatio(this.quality.pixelRatio(window.devicePixelRatio || 1));
+    this.renderer.shadowMap.enabled = s.shadows;
+    this.sun.castShadow = s.shadows;
+    // underground the sun only reaches the floor through the grates: without shadows it stays off
+    this.sun.visible = s.shadows || !this.env?.sun.needsShadow;
+    if (this.sun.shadow.mapSize.x !== s.shadowSize) {
+      this.sun.shadow.mapSize.set(s.shadowSize, s.shadowSize);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    }
+    this.lamps.forEach((l, i) => { l.visible = i < (s.lamps ?? 0); });
+    this.paintMarks.setMax(s.paintMarks);
+    this.paintLayer.setResolution(s.paintRes ?? 2048);
+    this.viewModel.scope.setSize(s.scopeRes);
+    // materials must recompile when shadows / light counts change
+    this.scene.traverse((o) => { if (o.material) { const m = Array.isArray(o.material) ? o.material : [o.material]; m.forEach((x) => { x.needsUpdate = true; }); } });
+    this.resize();
+  }
+
+  resize() {
+    const w = this.container.clientWidth || window.innerWidth, h = this.container.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  // ---------------------------------------------------------------- fixed-step simulation
+  step(dt) {
+    const cmd = this.sim.humanCmd;
+    if (this.paused) {
+      // online matches keep running while the menu is open (the player just stands still)
+      if (!this.sim.net) return;
+      cmd.moveX = 0; cmd.moveY = 0; cmd.fire = false; cmd.aim = false; cmd.sprint = false;
+      this.sim.step(dt);
+      return;
+    }
+    cmd.yaw = this.look.yaw;
+    cmd.pitch = this.look.pitch;
+    const s = this.frameInput || {};
+    cmd.moveX = s.moveX || 0; cmd.moveY = s.moveY || 0;
+    cmd.fire = !!s.fire || (this.options.autoFire && this.touch && this.crosshairOnEnemy());
+    cmd.aim = !!s.aim; cmd.crouch = !!s.crouch; cmd.sprint = !!s.sprint;
+    // edges: deliver once
+    const e = this.pendingEdges;
+    for (const k of ['reload', 'jump', 'nextWeapon', 'grenade', 'slide']) if (e[k]) { cmd[k] = true; e[k] = false; }
+    if (e.weaponSlot >= 0) { cmd.weaponSlot = e.weaponSlot; e.weaponSlot = -1; }
+    if (e.nadeType >= 0) { cmd.nadeType = e.nadeType; e.nadeType = -1; }
+    this.sim.step(dt);
+  }
+
+  crosshairOnEnemy() {
+    const me = this.me;
+    if (!me.alive) return false;
+    const eye = me.eye();
+    const fwd = me.forward();
+    for (const bot of this.sim.players) {
+      if (!bot || bot.team === me.team || !bot.alive || bot.shielded(this.sim.time)) continue;
+      const c = bot.pos.clone().setY(bot.pos.y + 1.1);
+      const to = c.clone().sub(eye);
+      const d = to.length();
+      if (fwd.angleTo(to) > Math.atan(0.35 / d) + 0.01) continue;
+      if (this.sim.occ.lineOfSight(eye, c)) return true;
+    }
+    return false;
+  }
+
+  // ---------------------------------------------------------------- per-frame rendering
+  render(alpha, frameDt) {
+    const t0 = performance.now();
+    this.perf.begin(t0);
+    const s = this.input.sample();
+    this.frameInput = s;
+    for (const k of ['reload', 'jump', 'nextWeapon', 'grenade', 'slide']) if (s[k]) this.pendingEdges[k] = true;
+    if (s.weaponSlot >= 0) this.pendingEdges.weaponSlot = s.weaponSlot;
+    if (s.nadeType >= 0) this.pendingEdges.nadeType = s.nadeType;
+    if (s.nadeCycle) this.pendingEdges.nadeType = (NADES.indexOf(this.me.nadeType) + 1) % NADES.length;
+
+    const sim = this.sim;
+    const me = this.me;
+    if (!this.paused && me.alive) {
+      // look applied at render rate for responsiveness; ADS slows it proportionally to zoom
+      const zoom = 1 + (this.adsZoom(me) - 1) * me.ads;
+      this.look.yaw -= s.lookDX / zoom;
+      this.look.pitch = clamp(this.look.pitch - s.lookDY / zoom, -1.45, 1.45);
+    }
+    this.look.dx = s.lookDX; this.look.dy = s.lookDY;
+
+    // camera = interpolated eye + POV motion (landing kick, slide roll, sprint bob)
+    const pos = new THREE.Vector3().lerpVectors(me.prevPos, me.pos, alpha);
+    if (me.lastLandTime !== this.prev.land) { this.prev.land = me.lastLandTime; this.camKick = Math.max(this.camKick, me.landImpact); if (me.landImpact > 0.3) this.audio.play('land'); }
+    this.camKick = Math.max(0, this.camKick - frameDt * 3);
+    const kick = Math.sin(Math.min(1, this.camKick) * Math.PI) * this.camKick;
+    const sprintBob = me.sprinting ? Math.sin(sim.time * 13) * 0.025 : 0;
+    this.camera.position.set(pos.x, pos.y + me.eyeHeight - kick * 0.07 + Math.abs(sprintBob), pos.z);
+    this.camera.rotation.set(this.look.pitch + me.recoil * 0.5 - kick * 0.05, this.look.yaw, -0.09 * me.slideBlend + sprintBob * 0.3);
+    if (!me.alive) {
+      // death cam: sink and tilt
+      const k = Math.min(1, (sim.time - me.lastHitTime) / 0.8);
+      this.camera.position.y = pos.y + me.eyeHeight * (1 - 0.6 * k);
+      this.camera.rotation.z = 0.5 * k;
+    }
+    const zoom = 1 + (this.adsZoom(me) - 1) * me.ads;
+    const fov = BASE_FOV / zoom + 6 * (me.sprinting ? 1 : 0) * (1 - me.ads) + 8 * me.slideBlend;
+    this.fovNow = this.fovNow === undefined ? fov : this.fovNow + (fov - this.fovNow) * (1 - Math.exp(-frameDt * 14));
+    const f = me.ads > 0.01 ? BASE_FOV / zoom : this.fovNow;   // ADS FOV is exact (sight alignment tests)
+    if (Math.abs(this.camera.fov - f) > 0.01) { this.camera.fov = f; this.camera.updateProjectionMatrix(); }
+    this.arenaView.userData.sky?.position.copy(this.camera.position);
+    this.arenaView.userData.update?.(frameDt, sim.time, this.camera, sim);
+
+    this.viewModel.update(me, frameDt, { x: s.lookDX, y: s.lookDY }, sim.time);
+    for (let i = 0; i < this.views.length; i++) {
+      const v = this.views[i], p = sim.players[i];
+      if (!v || !p) continue;
+      const show = i !== this.meId && !p.left && !p.joining;   // first person: own body hidden
+      v.root.visible = show; v.paint.visible = show;
+      if (show) v.update(p, alpha, frameDt, sim.time);
+    }
+    this.fx.update(frameDt);
+    this.fx.trail(sim.ballistics.balls);
+    this.camera.updateMatrixWorld();
+    this.tracers.update(sim.ballistics.balls, alpha, frameDt, this.camera.position);
+    this.grenadeView.update(sim.grenades.list, alpha, frameDt, sim.time, { clouds: sim.grenades.clouds, players: sim.players, camera: this.camera, meId: me.id });
+    this.updateAudio(me, frameDt);
+    this.checkNearMisses(me);
+    this.touchUI.setClimbReady(!!me.mantleProbe && me.alive);
+
+    this.paintLayer.flush();   // new floor paint of this frame
+    this.renderer.info.reset();
+    const sight = this.viewModel.sight;
+    const scoped = sight && sight.type === 'acog' && me.ads > 0.2 && me.alive;
+    if (scoped) this.viewModel.scope.render(this.renderer, this.scene, this.camera, this.viewModel.lensAngle());
+    // the scope pass already rendered this frame's shadow map: reuse it for the main view
+    if (scoped) this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.render(this.scene, this.camera);
+    this.renderer.shadowMap.autoUpdate = true;
+
+    const mp = me.alive ? me.mantleProbe : null;
+    let prompt = mp ? (this.touch ? `CLIMB · ${mp.kind.toUpperCase()}` : `▲ ${mp.kind === 'climb' ? 'CLIMB' : 'VAULT'}  ·  SPACE`) : '';
+    if (!me.alive) {
+      if (me.respawnAt > sim.time) prompt = `RESPAWN IN ${(me.respawnAt - sim.time).toFixed(1)}`;
+      else if (me.joining || sim.mode !== 'ffa') prompt = me.joining ? 'YOU ENTER AT THE NEXT ROUND' : 'OUT · WAITING FOR THE NEXT ROUND';
+    }
+    // grenade effects on the own view: flash (white), freeze (frost at the edges), standing in smoke (grey)
+    const t = sim.time, alive = me.alive;
+    const blind = alive && me.blindUntil > t ? me.blindK * Math.min(1, (me.blindUntil - t) / (me.blindDur * 0.65)) : 0;
+    const frost = alive && me.slowUntil > t ? Math.min(1, (me.slowUntil - t) / 0.6) : 0;
+    const smoke = this.grenadeView.smokeAt(this.camera.position, sim.grenades.clouds);
+    this.hud.update(frameDt, {
+      perf: this.perf, player: me, players: sim.players, points: sim.points, ai: this.aiDebugText(), ads: me.ads,
+      time: sim.time, roundTime: sim.time - sim.roundStartTime, prompt,
+      wheel: alive && !this.paused ? this.input.wheelInfo() : null, fx: { blind, frost, smoke },
+    });
+    if (sim.net && this.net) this.hud.setNetInfo(sim.code, Math.round((this.net.rtt || 0) / 5) * 5);
+    this.perf.end(performance.now(), this.renderer.info);
+  }
+
+  // State-change sounds for the player and footsteps for everybody.
+  updateAudio(me, dt) {
+    const p = this.prev;
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    this.audio.setListener(this.camera.position, fwd);
+    const reloading = me.ammo.isReloading;
+    if (reloading && !p.reloading) this.audio.play('reload');
+    p.reloading = reloading;
+    if (p.weapon && p.weapon !== me.weaponId) this.audio.play('switch');
+    if (p.nade && p.nade !== me.nadeType) this.audio.play('nadeSelect');
+    p.nade = me.nadeType;
+    if (me.blindUntil > this.sim.time && me.blindUntil !== p.blind) { if (me.blindK > 0.4) this.audio.play('flashRing', { gain: me.blindK }); p.blind = me.blindUntil; }
+    p.weapon = me.weaponId;
+    if (me.lastJumpTime !== p.jump) { if (p.jump !== undefined) this.audio.play('jump'); p.jump = me.lastJumpTime; }
+    if (!!me.mantle && !p.mantle) this.audio.play('mantle');
+    p.mantle = !!me.mantle;
+    if (me.stats.slides !== p.slides) { if (p.slides !== undefined) this.audio.play('slide'); p.slides = me.stats.slides; }
+    p.emptyT = (p.emptyT || 0) - dt;
+    if (this.frameInput?.fire && me.alive && me.ammo.mag === 0 && !reloading && p.emptyT <= 0) { this.audio.play('empty'); p.emptyT = 0.3; }
+    for (const a of this.sim.players) {
+      if (!a.alive || !a.onGround) continue;
+      const d = (this.stepDist.get(a) || 0) + Math.hypot(a.pos.x - a.prevPos.x, a.pos.z - a.prevPos.z) * (dt / TICK_DT);
+      const stride = a.sprinting ? 2.6 : 2.1;
+      if (d > stride) { this.stepDist.set(a, 0); this.audio.play('step', { pos: a === me ? null : a.pos, gain: a === me ? 0.6 : a.crouch > 0.5 ? 0.3 : 1 }); } else this.stepDist.set(a, d);
+    }
+  }
+
+  // Screen angle (0 = ahead, + = right) from the camera to a world point.
+  angleTo(p) {
+    const dx = p.x - this.camera.position.x, dz = p.z - this.camera.position.z;
+    let rel = Math.atan2(-dx, -dz) - this.look.yaw;
+    rel = Math.atan2(Math.sin(rel), Math.cos(rel));
+    return -rel;
+  }
+
+  // Enemy paint flying close past the player's head shows where it came from.
+  checkNearMisses(me) {
+    if (!me.alive) return;
+    const eye = me.eye(this._eye || (this._eye = new THREE.Vector3()));
+    for (const b of this.sim.ballistics.balls) {
+      if (!b.alive || b.owner.team === me.team || b.nearMissShown) continue;
+      if (b.pos.distanceToSquared(eye) < 1.8 * 1.8) {
+        b.nearMissShown = true;
+        this.hud.direction(this.angleTo(b.origin || b.owner.pos));
+      }
+    }
+  }
+
+  adsZoom(actor) {
+    const g = actor.gun;
+    return g.sight === 'acog' ? 1.25 : g.adsZoom; // ACOG magnification happens inside the scope
+  }
+
+  aiDebugText() {
+    if (!this.hud.showAI) return '';
+    return this.sim.ai.map((c) => {
+      const bb = c.bb;
+      const sc = Object.entries(c.utility.lastScores).map(([k, v]) => `${k}:${v.toFixed(2)}`).join(' ');
+      return `${c.self.name}: ${bb.intent} | visible: ${bb.targetVisible} | pressure: ${bb.pressure.toFixed(2)} | ${c.self.weaponId} ${c.self.ammo.mag} | nades ${c.self.grenades}\n  ${sc}\n  last: ${bb.events.slice(-4).map((e) => e.type).join(', ')}`;
+    }).join('\n');
+  }
+
+  // ---------- test / automation API ----------
+  createApi() {
+    const game = this;
+    return {
+      enter: () => game.enter(false),
+      setMap: (id) => { game.settings.map = mapId(id); game.newMatch(); return game.sim.map; },
+      press: (a) => game.input.press(a),
+      release: (a) => game.input.release(a),
+      tap: (a) => game.input.tap(a),
+      look: (dx, dy) => game.input.addLook(dx, dy),
+      pause: () => { game.paused = true; },
+      resume: () => { game.paused = false; },
+      setAI: (on) => { game.aiEnabled = on; for (const c of game.sim.ai) c.frozen = !on; },
+      setBots: (n) => { game.settings.bots = n; game.newMatch(); },
+      setMode: (m) => { game.settings.mode = m; game.newMatch(); },
+      host: (opts = {}) => { Object.assign(game.settings, opts); return game.goOnline({ name: opts.name }); },
+      join: (code, name) => game.goOnline({ code, name }),
+      leave: () => game.leaveNet(),
+      teleport: (id, x, z, yaw = null, y = 0) => {
+        const p = game.sim.players[id];
+        p.pos.set(x, y, z); p.prevPos.copy(p.pos);
+        if (yaw !== null) { p.yaw = yaw; if (id === game.meId) game.look.yaw = yaw; }
+      },
+      setShield: (id, seconds) => { game.sim.players[id].shieldUntil = game.sim.time + seconds; },
+      setLook: (yaw, pitch) => { game.look.yaw = yaw; game.look.pitch = pitch; },
+      setQuality: (p) => { game.quality.set(p); game.applyQuality(); },
+      state: () => {
+        const me = game.me;
+        const sim = game.sim;
+        const firstEnemy = sim.players.find((p) => p && p.team !== me.team && !p.left) || me;
+        return {
+          time: game.sim.time, tick: game.sim.tick,
+          player: { pos: me.pos.toArray(), yaw: me.yaw, pitch: me.pitch, weapon: me.weaponId, mag: me.ammo.mag, reserve: me.ammo.reserve, reloading: me.ammo.isReloading, ads: me.ads, crouch: me.crouch, alive: me.alive, shots: me.stats.shots, grenades: me.grenades, sprinting: me.sprinting, sliding: !!me.slide, mantling: !!me.mantle, shielded: me.shielded(game.sim.time), color: me.color },
+          bot: { pos: firstEnemy.pos.toArray(), alive: firstEnemy.alive, intent: sim.ai[0]?.bb.intent ?? null },
+          bots: sim.players.filter((b) => b && !b.human && !b.left).map((b) => ({ name: b.name, color: b.color, alive: b.alive })),
+          players: sim.players.filter((b) => b && !b.left).map((b) => ({ id: b.id, name: b.name, human: !!b.human, team: b.team, alive: b.alive, pos: b.pos.toArray(), kills: sim.points.kills?.[b.id] ?? 0 })),
+          mode: sim.mode, map: sim.map, meId: game.meId,
+          net: sim.net ? { code: sim.code, host: sim.isHost, rtt: game.net?.rtt ?? 0, snaps: sim.stats.snaps, corrections: sim.stats.corrections } : null,
+          fov: game.camera.fov, score: sim.points.score, kills: sim.points.kills, rounds: sim.points.rounds,
+          paintMarks: game.paintMarks.count + game.paintLayer.stamps, wallPaint: game.paintMarks.count, floorPaint: game.paintLayer.stamps, lookSpikes: game.input.lookSpikes, dmgIndicators: game.hud.dmgCount || 0, lastDir: game.hud.lastDir ?? null, tracers: { ...game.tracers.stats }, audio: { ...game.audio.counts },
+          settings: { ...game.settings },
+        };
+      },
+      sightAlignment: () => {
+        const me = game.me;
+        game.camera.updateMatrixWorld(true);
+        const w = game.viewModel.reticleWorld();
+        const ndc = w.clone().project(game.camera);
+        const launch = me.forward();
+        const camFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(game.camera.quaternion);
+        return { sight: game.viewModel.sight.type, ads: me.ads, ndc: [ndc.x, ndc.y], fov: game.camera.fov, zoom: game.adsZoom(me), scopeMagnification: game.viewModel.scope.magnification, launchVsCameraDeg: launch.angleTo(camFwd) / DEG - me.recoil * 0.5 / DEG };
+      },
+      animationReport: () => {
+        const v = game.views[1];
+        const out = {};
+        for (const name of ANIMATION_NAMES) {
+          const clip = v.character.clips[name];
+          let motion = 0;
+          const bones = new Set();
+          for (const tr of clip.tracks) {
+            const n = tr.values.length / tr.getValueSize();
+            const sz = tr.getValueSize();
+            for (let i = 1; i < n; i++) {
+              let d = 0;
+              for (let k = 0; k < sz; k++) d += Math.abs(tr.values[i * sz + k] - tr.values[(i - 1) * sz + k]);
+              motion += d;
+              if (d > 1e-4) bones.add(tr.name.split('.').slice(0, -1).join('.'));
+            }
+          }
+          out[name] = { exists: !!clip, tracks: clip.tracks.length, motion: Number(motion.toFixed(4)), bones: [...bones] };
+        }
+        return out;
+      },
+      perfStats: () => game.perf.stats(),
+      budget: async (seconds = 4) => {
+        const displayHz = await measureDisplayHz(60);
+        game.perf.n = 0;
+        await new Promise((r) => setTimeout(r, seconds * 1000));
+        return analyzeBudget(game.perf.stats(), { hz: 144, displayHz });
+      },
+      tickDt: TICK_DT,
+    };
+  }
+}
+

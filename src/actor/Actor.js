@@ -2,8 +2,9 @@
 // weapons, grenades, spawn protection and hit volumes. No rendering here.
 import * as THREE from 'three';
 import { Ammo } from '../weapon/Ammo.js';
-import { GUNS, GUN_ORDER, ADS_SPREAD_MUL, CROUCH_SPREAD_MUL } from '../weapon/Guns.js';
+import { GUNS, GUN_ORDER, KITS, ADS_SPREAD_MUL, CROUCH_SPREAD_MUL } from '../weapon/Guns.js';
 import { ActorStates, STATE } from './States.js';
+import { NADES } from '../weapon/Grenades.js';
 import { clamp, DEG, dirFromYawPitch, segmentAABB } from '../core/math.js';
 
 export const ACTOR = {
@@ -28,13 +29,17 @@ export const ACTOR = {
   slideTime: 0.8,
   slideDecel: 5.5,
   slideCooldown: 0.6,
+  slideBuffer: 0.18,     // s a slide request stays valid
+  slideSpreadMul: 0.5,   // movement spread while sliding (slide-shooting is a stable platform)
   mantleMin: 0.5,        // ledge height range (above the feet) that can be vaulted / climbed
   mantleMax: 1.7,
   mantleReach: 0.6,
   climbTime: 0.55,
   vaultTime: 0.62,
   shieldTime: 5,         // spawn protection
-  grenades: 2,
+  grenades: 2,           // of every kind (splat, smoke, flash, freeze)
+  frozenSpeedMul: 0.35,  // hit by a freeze grenade: move speed and ...
+  frozenJumpMul: 0.6,    // ... jump strength
   grenadeCooldown: 1.0,
   throwSpeed: 13,
   throwUp: 2.5,
@@ -42,8 +47,16 @@ export const ACTOR = {
 
 const smoothstep = (t) => t * t * (3 - 2 * t);
 
+// Turns the unit vector `dir` by the angle r (rad) toward the side given by `ang` (around dir).
+const _UP = new THREE.Vector3(0, 1, 0), _right = new THREE.Vector3(), _realUp = new THREE.Vector3();
+function tilt(dir, ang, r) {
+  _right.crossVectors(dir, _UP).normalize();
+  _realUp.crossVectors(_right, dir).normalize();
+  return dir.addScaledVector(_right, Math.cos(ang) * Math.tan(r)).addScaledVector(_realUp, Math.sin(ang) * Math.tan(r)).normalize();
+}
+
 export class Actor {
-  constructor({ id, team, name, color, rng }) {
+  constructor({ id, team, name, color, rng, kit = null }) {
     this.id = id;
     this.team = team;
     this.name = name;
@@ -72,7 +85,7 @@ export class Actor {
     this.lastLandTime = -10;
     this.lastJumpTime = -10;
     this.alive = true;
-    this.weapons = Object.fromEntries(GUN_ORDER.map((g) => [g, new Ammo(g)]));
+    this.setKit(kit);
     this.weaponId = 'auto';
     this.switchTimer = 0;
     this.states = new ActorStates();
@@ -80,9 +93,12 @@ export class Actor {
     this.lastShotTime = -10;
     this.lastHitTime = -10;
     this.shieldUntil = -1;
-    this.grenades = ACTOR.grenades;
+    this.nades = Object.fromEntries(NADES.map((k) => [k, ACTOR.grenades]));
+    this.nadeType = 'splat';
     this.grenadeCd = 0;
     this.throwRequest = null;
+    this.blindUntil = -1; this.blindDur = 1; this.blindK = 0;   // flash grenade
+    this.slowUntil = -1;                                         // freeze grenade
     this.lastSpawn = -1;
     this.time = 0;
     this.splats = [];      // paint on this character: { local: Vector3, color, zone }
@@ -90,7 +106,20 @@ export class Actor {
     this._v = new THREE.Vector3();
   }
 
-  get gun() { return GUNS[this.weaponId]; }
+  // The map's weapon kit decides which gun sits in each slot (see Guns.KITS).
+  setKit(name) {
+    this.kitName = name || null;
+    this.kit = KITS[name] || {};
+    this.weapons = Object.fromEntries(GUN_ORDER.map((g) => [g, new Ammo(this.kit[g] || g)]));
+  }
+  gunFor(id) { return GUNS[this.kit[id] || id]; }
+  get gun() { return this.gunFor(this.weaponId); }
+  // energy blade held up (right mouse button), not in the middle of a swing
+  get blocking() { const g = this.gun; return this.alive && !!g.melee && this.ads > 0.5 && this.ammo.cooldown < g.interval - 0.3; }
+  // grenades left of the selected kind
+  get grenades() { return this.nades[this.nadeType]; }
+  set grenades(v) { this.nades[this.nadeType] = v; }
+  get frozen() { return this.time < this.slowUntil; }
   get ammo() { return this.weapons[this.weaponId]; }
   get eyeHeight() {
     const e = ACTOR.eyeStand + (ACTOR.eyeCrouch - ACTOR.eyeStand) * this.crouch;
@@ -111,12 +140,13 @@ export class Actor {
     this.yaw = sp.yaw; this.prevYaw = sp.yaw; this.pitch = 0;
     this.alive = true;
     this.crouch = 0; this.ads = 0; this.wantAds = false; this.wantCrouch = false;
-    this.slide = null; this.slideBlend = 0; this.slideCd = 0; this.sprinting = false;
+    this.slide = null; this.slideBlend = 0; this.slideCd = 0; this.slideBuf = 0; this.sprinting = false;
     this.mantle = null; this.onGround = true; this.coyote = 0; this.jumpBuf = 0;
     // the marker used at the moment of elimination is kept (weaponId is not reset); magazines refill
     for (const a of Object.values(this.weapons)) a.reset();
     this.switchTimer = 0;
-    this.grenades = ACTOR.grenades; this.grenadeCd = 0; this.throwRequest = null;
+    for (const k of NADES) this.nades[k] = ACTOR.grenades;
+    this.grenadeCd = 0; this.throwRequest = null; this.blindUntil = -1; this.slowUntil = -1;
     this.shieldUntil = time + ACTOR.shieldTime;
     this.lastSpawn = sp.index ?? -1;
     this.states.state = STATE.IDLE;
@@ -136,7 +166,7 @@ export class Actor {
     if (!GUNS[id] || id === this.weaponId || !this.alive) return false;
     this.ammo.cancelReload();
     this.weaponId = id;
-    this.switchTimer = 0.45;
+    this.switchTimer = this.kitName === 'pulse' ? 0.2 : 0.45;   // the pulse pistol only changes its mode
     if (this.states.state === STATE.RELOAD) this.states.set(this.states.locomotion);
     return true;
   }
@@ -151,18 +181,20 @@ export class Actor {
   spreadRad() {
     const g = this.gun;
     const horiz = Math.hypot(this.vel.x, this.vel.z) / ACTOR.runSpeed;
-    let deg = g.spread + g.moveSpread * clamp(horiz, 0, 1.3) + this.ammo.bloom;
+    const slideK = 1 - (1 - ACTOR.slideSpreadMul) * this.slideBlend;
+    let deg = g.spread + g.moveSpread * clamp(horiz, 0, 1.3) * slideK + this.ammo.bloom;
     if (!this.onGround) deg += 3;
     deg *= 1 - (1 - ADS_SPREAD_MUL) * this.ads;
-    deg *= 1 - (1 - CROUCH_SPREAD_MUL) * this.crouch;
+    deg *= 1 - (1 - CROUCH_SPREAD_MUL) * Math.max(this.crouch, this.slideBlend);
     return deg * DEG;
   }
 
   // Is there a ledge in front that can be vaulted or climbed? Returns a mantle plan or null.
-  probeMantle(occ) {
+  // `dirYaw`: direction to probe (movement direction when moving, otherwise the view direction).
+  probeMantle(occ, dirYaw = this.yaw) {
     if (!this.alive || this.mantle) return null;
     const R = ACTOR.radius;
-    const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
+    const fx = -Math.sin(dirYaw), fz = -Math.cos(dirYaw);
     const y = this.pos.y + 0.35;
     const p0 = new THREE.Vector3(this.pos.x, y, this.pos.z);
     const p1 = new THREE.Vector3(this.pos.x + fx * (R + ACTOR.mantleReach), y, this.pos.z + fz * (R + ACTOR.mantleReach));
@@ -195,7 +227,7 @@ export class Actor {
     return { kind: 'vault', box: b, top, to: new THREE.Vector3(tx, ty, tz) };
   }
 
-  // Command: { moveX, moveY, yaw, pitch, fire, aim, crouch, sprint, slide, jump, reload, grenade, weaponSlot, nextWeapon }
+  // Command: { moveX, moveY, yaw, pitch, fire, aim, crouch, sprint, slide, jump, reload, grenade, nadeType, weaponSlot, nextWeapon }
   // Returns fire request { origin, dir } or null. Actual projectile is spawned by the Sim.
   // A grenade throw is left in this.throwRequest for the Sim.
   tick(cmd, dt, occ, time) {
@@ -216,13 +248,16 @@ export class Actor {
     const horizSpeed = Math.hypot(this.vel.x, this.vel.z);
 
     // --- sprint (forward only, not while aiming/crouching/sliding/firing)
-    this.sprinting = !!cmd.sprint && mz > 0.3 && this.crouch < 0.5 && !this.slide && !this.mantle && !cmd.fire && !cmd.aim;
+    this.sprinting = !!cmd.sprint && mz > 0.3 && this.crouch < 0.5 && !this.slide && !this.mantle && !cmd.fire && !cmd.aim && !this.frozen;
     this.wantAds = !!cmd.aim && this.switchTimer <= 0 && !this.sprinting && !this.mantle && !this.slide;
 
-    // --- slide: crouch pressed (or slide tapped) while sprinting fast on the ground
+    // --- slide: crouch pressed (or slide tapped) while running/sprinting on the ground. The request is
+    // buffered briefly, so pressing it a moment early (e.g. just before landing) still slides.
     this.slideCd = Math.max(0, this.slideCd - dt);
-    const slideReq = (this.wantCrouch && !prevWantCrouch) || !!cmd.slide;
-    if (slideReq && !this.slide && !this.mantle && this.onGround && this.slideCd <= 0 && horizSpeed > ACTOR.runSpeed * 0.85) {
+    if ((this.wantCrouch && !prevWantCrouch) || !!cmd.slide) this.slideBuf = ACTOR.slideBuffer;
+    else this.slideBuf = Math.max(0, (this.slideBuf || 0) - dt);
+    if (this.slideBuf > 0 && !this.slide && !this.mantle && this.onGround && this.slideCd <= 0 && horizSpeed > ACTOR.runSpeed * 0.7 && !this.frozen) {
+      this.slideBuf = 0;
       const inv = 1 / Math.max(horizSpeed, 1e-6);
       this.slide = { t: 0, dir: { x: this.vel.x * inv, z: this.vel.z * inv } };
       const sp = Math.max(horizSpeed, ACTOR.slideSpeed);
@@ -243,7 +278,9 @@ export class Actor {
     if (cmd.jump) this.jumpBuf = ACTOR.jumpBuffer;
     else this.jumpBuf = Math.max(0, this.jumpBuf - dt);
     this.coyote = this.onGround ? ACTOR.coyoteTime : Math.max(0, this.coyote - dt);
-    this.mantleProbe = this.probeMantle(occ);
+    let probeYaw = this.yaw;
+    if (Math.hypot(mx, mz) > 0.3) probeYaw = this.yaw + Math.atan2(-mx, mz); // world direction of the wish move
+    this.mantleProbe = this.probeMantle(occ, probeYaw);
     if (this.jumpBuf > 0 && this.mantleProbe && !this.mantle) {
       const m = this.mantleProbe;
       this.mantle = { kind: m.kind, t: 0, dur: m.kind === 'climb' ? ACTOR.climbTime : ACTOR.vaultTime, from: this.pos.clone(), to: m.to.clone(), top: m.top };
@@ -276,16 +313,25 @@ export class Actor {
 
     // --- grenade
     this.grenadeCd = Math.max(0, this.grenadeCd - dt);
+    if (cmd.nadeType >= 0 && NADES[cmd.nadeType]) this.nadeType = NADES[cmd.nadeType];
     if (cmd.grenade && this.grenades > 0 && this.grenadeCd <= 0 && !this.mantle) {
       const f = this.forward(new THREE.Vector3());
       const origin = this.eye().addScaledVector(f, 0.35);
       const vel = f.multiplyScalar(ACTOR.throwSpeed).add(new THREE.Vector3(this.vel.x * 0.5, ACTOR.throwUp, this.vel.z * 0.5));
-      this.throwRequest = { origin, vel };
+      this.throwRequest = { origin, vel, type: this.nadeType };
       this.grenades--; this.grenadeCd = ACTOR.grenadeCooldown;
       this.stats.grenades++;
       this.shieldUntil = Math.min(this.shieldUntil, time);
     }
 
+    if (cmd.fire && this.gun.melee) {   // energy blade: a swing, no ammo
+      if (this.switchTimer > 0 || this.mantle || this.ammo.cooldown > 0) return null;
+      this.ammo.cooldown = this.gun.interval;
+      this.lastShotTime = time;
+      this.stats.shots++;
+      this.shieldUntil = Math.min(this.shieldUntil, time);
+      return { melee: true, origin: this.eye(), dir: this.forward(this._v.clone()) };
+    }
     if (cmd.fire && this.switchTimer <= 0 && !this.mantle && this.ammo.canFire()) {
       this.ammo.consume();
       this.lastShotTime = time;
@@ -295,15 +341,19 @@ export class Actor {
       const dir = this.forward(this._v.clone());
       // random cone (deterministic RNG)
       const s = this.spreadRad();
-      if (s > 0) {
-        const ang = this.rng.next() * Math.PI * 2;
-        const r = Math.sqrt(this.rng.next()) * s;
-        const up = new THREE.Vector3(0, 1, 0);
-        const right = new THREE.Vector3().crossVectors(dir, up).normalize();
-        const realUp = new THREE.Vector3().crossVectors(right, dir).normalize();
-        dir.addScaledVector(right, Math.cos(ang) * Math.tan(r)).addScaledVector(realUp, Math.sin(ang) * Math.tan(r)).normalize();
+      if (s > 0) tilt(dir, this.rng.next() * Math.PI * 2, Math.sqrt(this.rng.next()) * s);
+      const shot = { origin: this.eye(), dir, speed: this.gun.muzzleVel };
+      // pellet shotgun: the other balls of the shell in a ring pattern around the first one
+      const n = this.gun.pellets || 1;
+      if (n > 1) {
+        const ps = this.gun.pelletSpread * DEG * (1 - 0.25 * this.ads), rot = this.rng.next() * Math.PI * 2;
+        shot.pellets = [];
+        for (let i = 1; i < n; i++) {
+          const a = rot + (i / (n - 1)) * Math.PI * 2 + (this.rng.next() - 0.5) * 0.5;
+          shot.pellets.push(tilt(dir.clone(), a, ps * (0.45 + 0.55 * this.rng.next())));
+        }
       }
-      return { origin: this.eye(), dir, speed: this.gun.muzzleVel };
+      return shot;
     }
     return null;
   }
@@ -319,7 +369,7 @@ export class Actor {
       if (s.t >= ACTOR.slideTime || sp < 3) { this.slide = null; this.slideCd = ACTOR.slideCooldown; }
     } else {
       const base = this.crouch > 0.5 ? ACTOR.crouchSpeed : this.sprinting ? ACTOR.sprintSpeed : ACTOR.runSpeed;
-      const speed = base * (1 - (1 - ACTOR.adsSpeedMul) * this.ads);
+      const speed = base * (1 - (1 - ACTOR.adsSpeedMul) * this.ads) * (this.frozen ? ACTOR.frozenSpeedMul : 1);
       // forward = (-sin, -cos), right = (cos, -sin)
       const wx = (-sin * mz + cos * mx) * speed;
       const wz = (-cos * mz - sin * mx) * speed;
@@ -328,7 +378,7 @@ export class Actor {
       this.vel.z += clamp(wz - this.vel.z, -a, a);
     }
     if (this.jumpBuf > 0 && (this.onGround || this.coyote > 0) && this.crouch < 0.3) {
-      this.vel.y = ACTOR.jumpVel;
+      this.vel.y = ACTOR.jumpVel * (this.frozen ? ACTOR.frozenJumpMul : 1);
       this.onGround = false; this.coyote = 0; this.jumpBuf = 0;
       this.lastJumpTime = time;
       if (this.slide) { this.slide = null; this.slideCd = ACTOR.slideCooldown; } // slide-jump keeps momentum
@@ -374,6 +424,14 @@ export class Actor {
       this.onGround = true;
       this.lastLandTime = this.time; this.landImpact = 0.25;
     }
+  }
+
+  // Out of play without being painted (joined mid-round, or left the match).
+  bench(time) {
+    this.alive = false;
+    this.lastHitTime = time;
+    this.states.state = STATE.DEAD;
+    this.mantle = null; this.slide = null;
   }
 
   eliminate(time) {

@@ -32,9 +32,8 @@ test('every named animation exists and produces non-zero bone motion when played
     assert.ok(clip, `${name} missing`);
     const mixer = new THREE.AnimationMixer(c.mesh);
     const action = mixer.clipAction(clip);
+    const a = snapshot(c.bones); // rest pose
     action.play();
-    mixer.update(0);
-    const a = snapshot(c.bones);
     mixer.update(clip.duration * 0.37);
     const b = snapshot(c.bones);
     const motion = diff(a, b);

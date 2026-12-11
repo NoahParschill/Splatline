@@ -12,12 +12,15 @@ export class Ballistics {
     this.balls = [];
     this.nextId = 1;
     this._p1 = new THREE.Vector3();
+    // Online lag compensation, set by the server's Sim: (actor, ticksBack) -> past hit volumes,
+    // null = use the current ones, false = the actor was out then.
+    this.volumesAt = null;
   }
 
   spawn(owner, origin, dir, speed, color) {
     const b = {
       id: this.nextId++, owner, color,
-      pos: origin.clone(), prev: origin.clone(),
+      pos: origin.clone(), prev: origin.clone(), origin: origin.clone(),
       vel: dir.clone().multiplyScalar(speed),
       life: 0, alive: true,
     };
@@ -43,7 +46,14 @@ export class Ballistics {
       let bestT = 2, bestActor = null, bestZone = null;
       for (const a of actors) {
         if (!a.alive || a === b.owner) continue;
-        const hv = a.hitVolumes();
+        let hv = null;
+        const lag = b.rewind && this.volumesAt ? b.rewind.get(a.id) : 0;
+        if (lag) {
+          const past = this.volumesAt(a, lag);
+          if (past === false) continue;
+          hv = past;
+        }
+        hv ??= a.hitVolumes();
         const th = segmentSphere(b.pos, p1, hv.head.c, hv.head.r);
         if (th >= 0 && th < bestT) { bestT = th; bestActor = a; bestZone = 'head'; }
         const tb = segmentCapsuleY(b.pos, p1, hv.body.x, hv.body.z, hv.body.y0, hv.body.y1, hv.body.r);
@@ -56,8 +66,9 @@ export class Ballistics {
         continue;
       }
       if (bestActor) {
-        b.alive = false;
         const point = new THREE.Vector3().lerpVectors(b.pos, p1, bestT);
+        if (this.deflect && this.deflect(b, bestActor, point)) continue;   // blocked by an energy blade
+        b.alive = false;
         this.events.emit('hit', { ball: b, target: bestActor, shooter: b.owner, zone: bestZone, point, dir: b.vel.clone().normalize() });
         continue;
       }

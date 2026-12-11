@@ -1,8 +1,13 @@
 // Device-independent input actions. Keyboard/mouse and touch both write into the same action state.
 //
 // Continuous: moveX (right +), moveY (forward +), lookDX/lookDY (radians, accumulated per frame)
-// Held:       fire, aim, crouch
-// Edge:       reload, jump, nextWeapon, weaponSlot (0..2, -1 = none)
+// Held:       fire, aim, crouch, sprint
+// Edge:       reload, jump (also vault/climb near a ledge), slide, grenade, nextWeapon, weaponSlot (0..2, -1 = none),
+//             nadeType (0..3 = NADES index, -1 = none), nadeCycle (touch: next grenade kind)
+//
+// Grenade key: a short press throws the selected grenade. Held longer, the grenade wheel opens and the
+// mouse no longer turns the view: a push up / right / down / left picks splat / flash / smoke / freeze,
+// which is selected when the key is let go (nothing is thrown then).
 
 export const KEY_BINDINGS = {
   KeyW: 'forward', ArrowUp: 'forward',
@@ -11,6 +16,9 @@ export const KEY_BINDINGS = {
   KeyD: 'right', ArrowRight: 'right',
   Space: 'jump',
   KeyC: 'crouch', ControlLeft: 'crouch',
+  ShiftLeft: 'sprint', ShiftRight: 'sprint',
+  KeyG: 'grenade',
+  KeyV: 'jump',            // climb / vault (same as Space near a ledge)
   KeyR: 'reload',
   KeyQ: 'nextWeapon',
   Digit1: 'slot0', Digit2: 'slot1', Digit3: 'slot2',
@@ -20,6 +28,17 @@ export const KEY_BINDINGS = {
 
 export const MOUSE_BINDINGS = { 0: 'fire', 2: 'aim' };
 
+// Mouse jumps (see Input.mouseMove)
+const SPIKE_MIN = 200;     // px in one event: smaller moves are always taken
+const SPIKE_RATIO = 6;     // ... and so are moves up to this many times the recent average
+const SPIKE_HOLD = 60;     // ms a suspicious move waits for the next one
+
+// Grenade wheel (see the header)
+export const WHEEL_TAP = 230;     // ms: a shorter press throws
+export const WHEEL_OPEN = 150;    // ms until the wheel shows
+export const WHEEL_PICK = 34;     // px of mouse travel that pick a kind
+export const WHEEL = [0, 2, 1, 3];  // up, right, down, left -> NADES index (splat, flash, smoke, freeze)
+
 export class Input {
   constructor() {
     this.held = new Set();
@@ -28,12 +47,40 @@ export class Input {
     this.lookDY = 0;
     this.touchMove = { x: 0, y: 0 };
     this.touchHeld = new Set();
+    this.touchSprint = false;   // joystick pushed fully forward = auto-sprint
     this.mouseSensitivity = 0.0022; // rad per px
     this.touchSensitivity = 0.0055; // rad per px
     this.invertY = false;
     this.enabled = true;
     this._listeners = [];
+    this._held = null;       // suspicious mouse move waiting for the next one
+    this._avg = 0;           // recent average mouse move per event (px)
+    this._lastT = 0;
+    this.lookSpikes = 0;     // mouse jumps dropped
+    this.wheel = null;       // grenade key held: { t0, x, y } (mouse travel in px)
+    this._nadePick = -1;
   }
+
+  // ---- grenade wheel ----
+  wheelDown(t = performance.now()) { if (!this.wheel) this.wheel = { t0: t, x: 0, y: 0 }; }
+  wheelUp(t = performance.now()) {
+    const w = this.wheel;
+    if (!w) return;
+    this.wheel = null;
+    const dir = this.wheelDir(w);
+    if (dir >= 0) this._nadePick = WHEEL[dir];
+    else if (t - w.t0 < WHEEL_TAP) this.edges.add('grenade');
+  }
+  wheelDir(w = this.wheel) {
+    if (!w || Math.hypot(w.x, w.y) < WHEEL_PICK) return -1;
+    return Math.abs(w.x) > Math.abs(w.y) ? (w.x > 0 ? 1 : 3) : (w.y < 0 ? 0 : 2);
+  }
+  // for the HUD: null, or { open, dir (0..3 = up, right, down, left; -1 none), x, y }
+  wheelInfo(now = performance.now()) {
+    const w = this.wheel;
+    return w ? { open: now - w.t0 >= WHEEL_OPEN, dir: this.wheelDir(w), x: w.x, y: w.y } : null;
+  }
+  pickNade(i) { this._nadePick = i; }
 
   // ---- generic action API (used by devices and by tests) ----
   press(action) { if (!this.held.has(action)) this.edges.add(action); this.held.add(action); }
@@ -45,8 +92,41 @@ export class Input {
 
   isHeld(a) { return this.held.has(a) || this.touchHeld.has(a); }
 
+  // Mouse movement in px (t = event time in ms). Browsers now and then report one absurd jump,
+  // e.g. right after the pointer lock starts or when the hidden cursor is re-centred, which would
+  // spin the view around in a single frame. Such a jump is one event that is huge next to its
+  // neighbours; a real flick builds up and carries on in the same direction. So a suspicious move
+  // waits for the next one: if that goes on the same way (at least a third as big) both count,
+  // otherwise it is dropped (also when nothing follows within SPIKE_HOLD).
+  mouseMove(dx, dy, t) {
+    if (this.wheel) {   // the wheel is steered, the view stands still
+      const w = this.wheel, m = Math.hypot(w.x + dx, w.y + dy), k = m > 90 ? 90 / m : 1;
+      w.x = (w.x + dx) * k; w.y = (w.y + dy) * k;
+      return;
+    }
+    this._avg *= Math.exp(-Math.max(0, t - this._lastT) / 120);   // the average fades while the mouse rests
+    this._lastT = t;
+    const m = Math.hypot(dx, dy);
+    const h = this._held;
+    if (h) {
+      this._held = null;
+      if (m >= h.m * 0.35 && dx * h.dx + dy * h.dy > 0) this._takeMouse(h.dx, h.dy, h.m);
+      else this.lookSpikes++;
+    }
+    if (m > Math.max(SPIKE_MIN, SPIKE_RATIO * this._avg)) { this._held = { dx, dy, m, t }; return; }
+    this._takeMouse(dx, dy, m);
+  }
+
+  _takeMouse(dx, dy, m) {
+    this._avg += (m - this._avg) * 0.25;
+    this.addLook(dx * this.mouseSensitivity, dy * this.mouseSensitivity);
+  }
+
+  resetMouse() { this._held = null; this._avg = 0; }
+
   // Snapshot actions for this frame and clear edges/accumulators.
-  sample() {
+  sample(now = performance.now()) {
+    if (this._held && now - this._held.t > SPIKE_HOLD) { this._held = null; this.lookSpikes++; }
     const kx = (this.isHeld('right') ? 1 : 0) - (this.isHeld('left') ? 1 : 0);
     const ky = (this.isHeld('forward') ? 1 : 0) - (this.isHeld('back') ? 1 : 0);
     let mx = kx + this.touchMove.x, my = ky + this.touchMove.y;
@@ -60,11 +140,17 @@ export class Input {
       fire: this.isHeld('fire') || this.edges.has('fire'), // a quick tap/click inside one frame still fires
       aim: this.isHeld('aim'),
       crouch: this.isHeld('crouch'),
+      sprint: this.isHeld('sprint') || this.touchSprint,
       reload: this.edges.has('reload'),
       jump: this.edges.has('jump'),
+      slide: this.edges.has('slide'),
+      grenade: this.edges.has('grenade'),
+      nadeType: this._nadePick,
+      nadeCycle: this.edges.has('nadeCycle'),
       nextWeapon: this.edges.has('nextWeapon'),
       weaponSlot: slot,
     };
+    this._nadePick = -1;
     this.edges.clear();
     this.lookDX = 0; this.lookDY = 0;
     return s;
@@ -77,10 +163,10 @@ export class Input {
       const a = KEY_BINDINGS[e.code];
       if (!a || !this.enabled) return;
       if (e.repeat) { e.preventDefault(); return; }
-      this.press(a);
+      if (a === 'grenade') this.wheelDown(); else this.press(a);
       e.preventDefault();
     });
-    on(target, 'keyup', (e) => { const a = KEY_BINDINGS[e.code]; if (a) this.release(a); });
+    on(target, 'keyup', (e) => { const a = KEY_BINDINGS[e.code]; if (a === 'grenade') this.wheelUp(); else if (a) this.release(a); });
     on(canvas, 'mousedown', (e) => {
       if (!this.enabled) return;
       const a = MOUSE_BINDINGS[e.button];
@@ -92,11 +178,12 @@ export class Input {
     on(target, 'mouseup', (e) => { const a = MOUSE_BINDINGS[e.button]; if (a) this.release(a); });
     on(target, 'mousemove', (e) => {
       if (!this.enabled) return;
-      if (document.pointerLockElement === canvas || this.noPointerLock) this.addLook(e.movementX * this.mouseSensitivity, e.movementY * this.mouseSensitivity);
+      if (document.pointerLockElement === canvas || this.noPointerLock) this.mouseMove(e.movementX, e.movementY, e.timeStamp);
     });
+    on(document, 'pointerlockchange', () => this.resetMouse());
     on(target, 'wheel', (e) => { if (this.enabled && Math.abs(e.deltaY) > 0) this.tap('nextWeapon'); }, { passive: true });
     on(canvas, 'contextmenu', (e) => e.preventDefault());
-    on(target, 'blur', () => { this.held.clear(); });
+    on(target, 'blur', () => { this.held.clear(); this.wheel = null; });
   }
 
   detach() { for (const f of this._listeners) f(); this._listeners = []; }

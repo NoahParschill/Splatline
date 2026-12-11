@@ -15,6 +15,8 @@
 //   { t: 'roster', roster }  { t: 'snap', ... }  { t: 'error', msg }  { t: 'pong', at }
 import * as THREE from 'three';
 import { GUN_ORDER } from '../weapon/Guns.js';
+import { NADES } from '../weapon/Grenades.js';
+import { TICK_DT } from '../core/Loop.js';
 
 export const NET = {
   snapHz: 30,
@@ -32,7 +34,7 @@ const CMD_BITS = ['fire', 'aim', 'crouch', 'sprint', 'slide', 'jump', 'reload', 
 export function packCmd(c) {
   let b = 0;
   CMD_BITS.forEach((k, i) => { if (c[k]) b |= 1 << i; });
-  return [r3(c.moveX || 0), r3(c.moveY || 0), r3(c.yaw || 0), r3(c.pitch || 0), b, c.weaponSlot ?? -1];
+  return [r3(c.moveX || 0), r3(c.moveY || 0), r3(c.yaw || 0), r3(c.pitch || 0), b, c.weaponSlot ?? -1, c.nadeType ?? -1];
 }
 
 // Writes a packed command into a Sim command. Edge flags are OR-ed in, so an edge that arrives
@@ -44,6 +46,14 @@ export function applyCmd(target, p) {
     if (['slide', 'jump', 'reload', 'grenade', 'nextWeapon'].includes(k)) { if (on) target[k] = true; } else target[k] = on;
   });
   if (p[5] >= 0) target.weaponSlot = p[5];
+  if (p[6] >= 0 && p[6] < NADES.length) target.nadeType = p[6];
+}
+
+// Grenade stock in one number: the count of each kind (0..3) in base 4, the selected kind * 256.
+export const packNades = (a) => NADES.reduce((v, k, i) => v + Math.min(3, a.nades[k]) * 4 ** i, 0) + 256 * Math.max(0, NADES.indexOf(a.nadeType));
+export function unpackNades(v, a, withType = false) {
+  NADES.forEach((k, i) => { a.nades[k] = Math.floor(v / 4 ** i) % 4; });
+  if (withType) a.nadeType = NADES[Math.floor(v / 256) % 4];
 }
 
 // ---- roster / snapshots ---------------------------------------------------------------------
@@ -64,10 +74,15 @@ export function snapshotOf(sim, acks = null) {
       GUN_ORDER.indexOf(p.weaponId), p.states.state,
       r2(Math.max(0, p.shieldUntil - t)),
       p.mantle ? [p.mantle.kind, r2(p.mantle.t), r2(p.mantle.dur)] : 0,
-      r2(a.reloading), r3(p.vel.x), r3(p.vel.y), r3(p.vel.z),
-      p.grenades, a.mag, a.reserve,
+      a.reloading > 0 ? Math.max(0.01, r2(a.reloading)) : 0, r3(p.vel.x), r3(p.vel.y), r3(p.vel.z),
+      packNades(p), a.mag, a.reserve,
       p.respawnAt > 0 ? r2(Math.max(0, p.respawnAt - t)) : -1,
       p.stats.eliminations, p.stats.deaths,
+      // the time this state belongs to: online humans on their own command timeline (so others
+      // see them move exactly as smoothly as they played, however bursty their connection),
+      // everybody else on the server clock
+      r3(acks && acks[p.id] !== undefined ? acks[p.id] * TICK_DT : t),
+      p.slowUntil > t ? r2(p.slowUntil - t) : 0,
     ]);
   }
   const pts = sim.points;
@@ -82,7 +97,7 @@ export function snapshotOf(sim, acks = null) {
 export const P = {
   id: 0, x: 1, y: 2, z: 3, yaw: 4, pitch: 5, flags: 6, crouch: 7, slide: 8, ads: 9, weapon: 10, state: 11,
   shield: 12, mantle: 13, reload: 14, vx: 15, vy: 16, vz: 17, grenades: 18, mag: 19, reserve: 20, respawnIn: 21,
-  elims: 22, deaths: 23,
+  elims: 22, deaths: 23, ts: 24, frozen: 25,
 };
 
 // ---- events ---------------------------------------------------------------------------------
@@ -93,14 +108,20 @@ export const vec = (a) => new THREE.Vector3(a[0], a[1], a[2]);
 // the clients do not need.
 export function packEvent(type, e) {
   switch (type) {
-    case 'shot': return { k: type, o: e.actor.id, p: v3(e.origin), d: v3(e.dir), s: r2(e.ball.vel.length()), w: e.actor.weaponId };
+    case 'shot': {   // x: directions of the other pellets of a shotgun shell
+      const m = { k: type, o: e.actor.id, p: v3(e.origin), d: v3(e.dir), s: r2(e.ball.vel.length()), w: e.actor.weaponId };
+      if (e.extra && e.extra.length) m.x = e.extra.map((p) => v3(p.dir));
+      return m;
+    }
     case 'elimination': return { k: type, tg: e.target.id, sh: e.shooter.id, z: e.zone, p: v3(e.point), d: v3(e.dir) };
+    case 'swing': return { k: type, o: e.actor.id, h: e.hit ? 1 : 0, b: e.blocked ? 1 : 0 };
+    case 'deflect': return { k: type, o: e.actor.id, p: v3(e.point), d: v3(e.dir), s: r2(e.speed || 0), c: e.clash ? 1 : 0 };
     case 'bounce': case 'shieldBlock': return { k: type, tg: e.target.id, sh: e.shooter.id, p: v3(e.point) };
     case 'roundStart': return { k: type, round: e.round };
     case 'roundEnd': return { k: type, winner: e.winner, timeout: !!e.timeout };
     case 'matchEnd': return { k: type, winner: e.winner.id, kills: e.kills };
     case 'respawn': return { k: type, id: e.actor.id };
-    case 'grenadeThrow': return { k: type, o: e.owner.id, p: v3(e.grenade.pos), v: v3(e.grenade.vel) };
+    case 'grenadeThrow': return { k: type, o: e.owner.id, p: v3(e.grenade.pos), v: v3(e.grenade.vel), ty: NADES.indexOf(e.grenade.type) };
     default: return null;
   }
 }

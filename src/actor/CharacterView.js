@@ -5,12 +5,15 @@ import * as THREE from 'three';
 import { buildCharacter } from './SkeletonBuilder.js';
 import { AnimationController } from './AnimationController.js';
 import { buildGunModel } from '../weapon/GunModels.js';
+import { buildWandModel } from '../weapon/WandModels.js';
+import { buildBlasterModel, buildPulseModel } from '../weapon/SciFiModels.js';
+const BUILDERS = { wand: buildWandModel, blaster: buildBlasterModel, pulse: buildPulseModel };
 import { GUN_ORDER } from '../weapon/Guns.js';
 
 const MAX_PAINT = 28;
 
 export class CharacterView {
-  constructor(actor, mats) {
+  constructor(actor, mats, style = 'gun') {
     this.character = buildCharacter({ team: actor.team, color: actor.color });
     this.root = new THREE.Group();
     this.root.name = `characterView_${actor.id}`;
@@ -22,7 +25,9 @@ export class CharacterView {
     const handQ = hand.getWorldQuaternion(new THREE.Quaternion());
     this.guns = {};
     for (const id of GUN_ORDER) {
-      const g = buildGunModel(id, mats, { detail: true });
+      const g = (BUILDERS[style] || buildGunModel)(id, mats, { detail: true });
+      if (g.userData.tip && style === 'wand') g.userData.tip.material.color.set(actor.color).lerp(new THREE.Color(0xffffff), 0.4);
+      if (g.userData.blade) g.userData.blade.material.color.set(actor.color).lerp(new THREE.Color(0xffffff), 0.15);
       g.quaternion.copy(handQ.clone().invert());
       g.position.set(0, -0.05, 0.02);
       g.visible = false;
@@ -138,9 +143,11 @@ export class CharacterView {
     scene.remove(this.paint);
     // free the GPU buffers of everything this view built (a new match builds new views)
     const geos = new Set();
-    for (const o of [this.root, this.paint]) o.traverse((n) => { if (n.geometry) geos.add(n.geometry); });
+    for (const o of [this.root, this.paint]) o.traverse((n) => { if (n.geometry && !n.geometry.userData.shared) geos.add(n.geometry); });
     for (const g of geos) g.dispose();
+    this.root.traverse((n) => { if (n.name === 'wandTip' || n.name === 'bladeGlow') n.material.dispose(); });
     this.character.mesh.material.dispose();
+    this.character.mesh.skeleton?.dispose();     // the bone texture
     this.paint.material.dispose();
     this.shield.material.dispose();
     this.paint.dispose();
