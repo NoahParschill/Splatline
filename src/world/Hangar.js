@@ -61,8 +61,9 @@ function stack(K, x0, z0, x1, z1, layers, seed) {
 }
 function barrels(K, list) {
   for (const [x, z] of list) {
-    K.round(x, z, 0.36, 1.05);
+    K.disc(x, z, 0.39, 1.05);
     if (!K.view) continue;
+    if (K.model('hangar_drum', x, 0, z, { body: ['metal', 0xb84a2a], band: ['metal', 0xe8c030], metal: ['metal', 0x3a3a3a] }, x * 2.1 + z)) continue;
     K.geo('metal', colored(at(new THREE.CylinderGeometry(0.4, 0.4, 1.05, 16), x, 0.525, z), (c, px, py) => c.setHex(py > 0.3 && py < 0.42 ? 0xe8c030 : 0xb84a2a)));
     for (const y of [0.1, 0.95]) K.geo('metal', colored(at(new THREE.TorusGeometry(0.4, 0.025, 4, 16).rotateX(Math.PI / 2), x, y, z), 0x3a3a3a));
   }
@@ -70,6 +71,10 @@ function barrels(K, list) {
 function container(K, x0, z0, x1, z1) {   // cargo container lying along x
   K.solid([x0, 0, z0], [x1, 2.6, z1], 'tall');
   if (!K.view) return;
+  if (K.model('hangar_container', (x0 + x1) / 2, 0, (z0 + z1) / 2, { ribs: ['ribs', 0x3a5a7a, 2.6], post: ['metal', 0xe8c030], metal: ['metal', 0x2a3a4a] })) {
+    K.geo('label', colored(turn(panel(2.0, 0.7, labelUV(LABEL.bay7)), 0, -1).translate((x0 + x1) / 2, 1.5, z0 - 0.02), 0xffffff));
+    return;
+  }
   K.box([x0, 0, z0], [x1, 2.6, z1], 'ribs', 0x3a5a7a, { solid: false, uv: 2.6 });
   K.box([x0 - 0.04, 2.5, z0 - 0.04], [x1 + 0.04, 2.62, z1 + 0.04], 'metal', 0x2a3a4a, { solid: false });
   K.geo('label', colored(turn(panel(2.0, 0.7, labelUV(LABEL.bay7)), 0, -1).translate((x0 + x1) / 2, 1.5, z0 - 0.02), 0xffffff));
@@ -78,6 +83,8 @@ function container(K, x0, z0, x1, z1) {   // cargo container lying along x
 function cart(K, x0, z0, x1, z1, col) {
   K.solid([x0, 0, z0], [x1, 1.0, z1], 'low');
   if (!K.view) return;
+  const big = x1 - x0 > 2.2;
+  if (K.model(big ? 'hangar_cart_l' : 'hangar_cart_s', (x0 + x1) / 2, 0, (z0 + z1) / 2, { body: ['metal', col], body2: ['metal', darken(col, 0.15)], dark: ['metal', 0x202226], tire: ['metal', 0x151515], hub: ['metal', 0x8a8a8a], metal: ['metal', 0x8a8a8a] })) return;
   K.box([x0, 0.3, z0], [x1, 1.0, z1], 'metal', col, { solid: false });
   K.box([x0 + 0.05, 0, z0 + 0.05], [x1 - 0.05, 0.3, z1 - 0.05], 'metal', 0x202226, { solid: false });
   for (const [x, z] of [[x0 + 0.25, z0 - 0.02], [x1 - 0.25, z0 - 0.02], [x0 + 0.25, z1 + 0.02], [x1 - 0.25, z1 + 0.02]]) K.geo('metal', colored(at(new THREE.CylinderGeometry(0.17, 0.17, 0.1, 12).rotateX(Math.PI / 2), x, 0.17, z), 0x151515));
@@ -85,6 +92,17 @@ function cart(K, x0, z0, x1, z1, col) {
 }
 
 // ------------------------------------------------------------------ ships
+// the fighter's pod sections (hangar.py fighter(): z, octa(w, y0, y1, cb, ct)), interpolated in z
+const FPOD = [[-3.92, 0.12, 1.33, 1.47, 0.04, 0.04], [-3.8, 0.28, 1.1, 1.72, 0.1, 0.1], [-3.4, 0.52, 0.8, 2.0, 0.08, 0.08], [-2.6, 0.96, 0.25, 2.3, 0.33, 0.2],
+  [-2.2, 0.98, 0.25, 2.63, 0.34, 0.38], [1.0, 0.99, 0.25, 2.65, 0.34, 0.38], [2.42, 0.98, 0.26, 2.62, 0.34, 0.38], [2.8, 0.94, 0.32, 2.32, 0.3, 0.2], [3.0, 0.78, 0.5, 2.1, 0.24, 0.2]];
+const FPOD_Z = [-3.92, -3.8, -3.6, -3.4, -3.2, -3.0, -2.8, -2.6, -2.4, -2.2, 2.42, 2.6, 2.8, 3.0];
+function fpod(z) {
+  let i = 0;
+  while (i < FPOD.length - 2 && FPOD[i + 1][0] < z) i++;
+  const a = FPOD[i], b = FPOD[i + 1], t = Math.min(1, Math.max(0, (z - a[0]) / (b[0] - a[0])));
+  return a.slice(1).map((v, k) => v + (b[k + 1] - v) * t);
+}
+
 // Fighter: cockpit pod in the middle, high wing over it, an engine hanging under each wing tip.
 function fighter(K, cx, cz) {
   const t = K.team, col = t ? 0x9aa0a8 : 0xc8ccd2, trim = TEAM[t];
@@ -96,9 +114,20 @@ function fighter(K, cx, cz) {
   for (const s of [-1, 1]) {   // engines: an octagon of boxes round each cylinder, legs below
     const ex = cx + s * 4.3;
     for (const [a, b] of [[0.53, 0.22], [0.22, 0.53], [0.41, 0.41]]) K.solid([ex - a, 1.8 - b, cz - 2.04], [ex + a, 1.8 + b, cz + 2.8], 'tall');
+    for (const dz of [-1.4, 2.0]) {   // landing legs up to the engine, their foot pads
+      K.solid([ex - 0.1, 0.14, cz + dz - 0.1], [ex + 0.1, 1.27, cz + dz + 0.1], 'low');
+      K.solid([ex - 0.2, 0, cz + dz - 0.2], [ex + 0.2, 0.14, cz + dz + 0.2], 'low');
+    }
   }
-  K.solid([cx - 0.45, 0.86, cz - 3.4], [cx + 0.45, 1.94, cz - 2.6], 'tall');           // nose cone in two steps
-  K.solid([cx - 0.22, 1.14, cz - 3.8], [cx + 0.22, 1.66, cz - 3.4], 'tall');
+  // nose and tail of the lofted pod (hangar.py): slices, each three boxes inside the chamfered section
+  for (let i = 0; i < FPOD_Z.length - 1; i++) {
+    const za = FPOD_Z[i], zb = FPOD_Z[i + 1], A = fpod(za), B = fpod(zb);
+    const w = Math.min(A[0], B[0]), y0 = Math.max(A[1], B[1]), y1 = Math.min(A[2], B[2]), cb = Math.max(A[3], B[3]), ct = Math.max(A[4], B[4]);
+    K.solid([cx - w, y0 + cb, cz + za], [cx + w, y1 - ct, cz + zb], 'tall');
+    K.solid([cx - w + cb, y0, cz + za], [cx + w - cb, y0 + cb, cz + zb], 'tall');
+    K.solid([cx - w + ct, y1 - ct, cz + za], [cx + w - ct, y1, cz + zb], 'tall');
+  }
+  K.solid([cx - 0.32, 0.98, cz + 3.0], [cx + 0.32, 1.62, cz + 3.17], 'tall');           // tail exhaust ring
   K.solid([cx - 0.35, 2.55, cz - 0.2], [cx + 0.35, 2.95, cz + 2.4], 'roof');          // spine (on the pod, under the wing)
   if (!K.view) return;
   const roles = { hull: ['plate', col, 3], hull2: ['plate', darken(col, 0.2), 3], metal: ['metal', 0x3a3e44], dark: ['metal', 0x1c1e22], glass: ['glass', 0x2a3a4a], glow: ['glow', ENGINE], trim: ['glow', trim] };
@@ -145,6 +174,9 @@ function shuttle(K, cx, cz) {
   K.solid([cx - 1.45, 1.5, cz - 3.75], [cx + 1.45, 2.45, cz + 4.2], 'tall');
   K.solid([cx - 1.0, 2.45, cz - 3.5], [cx + 1.0, 2.85, cz + 4.2], 'tall');
   K.solid([cx - 1.05, 0.25, cz + 4.2], [cx + 1.05, 2.45, cz + 5.4], 'tall');
+  for (const ex of [-0.55, 0.55]) for (const [a, b] of [[0.42, 0.17], [0.17, 0.42], [0.31, 0.31]]) K.solid([cx + ex - a, 1.35 - b, cz + 5.4], [cx + ex + a, 1.35 + b, cz + 5.85], 'tall');   // engines
+  K.solid([cx + 1.455, 0.1, cz - 1.0], [cx + 1.905, 0.18, cz + 0.4], 'low');            // boarding steps
+  K.solid([cx + 1.545, 0.18, cz - 1.0], [cx + 1.815, 0.3, cz + 0.4], 'low');
   // folded wings on the roof edges: plates 0.2 thick slanting outward (x = 1.08 + 0.109 (y - 2.9)),
   // planform z -2.6 .. 3.6 at the root, 0.6 .. 3.2 at the top (tools/blender/hangar.py); eight
   // steps that stay inside the slanted plate
@@ -194,6 +226,9 @@ function hauler(K) {
   K.solid([-6, 5.4, -2.2], [5, 5.9, 2.2], 'roof');             // deck
   K.solid([3.9, 5.9, -1.5], [6.9, 7.4, 1.5], 'roof');          // bridge
   for (const [x, z] of [[5.6, 2.5], [-5.6, -2.5], [-5.6, 2.5], [5.6, -2.5]]) K.round(x, z, 0.21, 2.95);
+  // pallets under the belly (point-symmetric pair)
+  for (const s of [1, -1]) { K.s = s; stack(K, -3.7, 0.4, -1.3, 1.6, 1, 50); }
+  K.s = 1;
   if (!K.view) return;
   const col = 0xb8b4aa;
   const roles = { hull: ['plate', col, 4], hull2: ['plate', darken(col, 0.2), 4], metal: ['metal', 0x4a4e54], dark: ['metal', 0x1c1e22], glow: ['glow', ENGINE], win: ['glow', 0xffd8a0], trim: ['glow', TEAM[0]], trimB: ['glow', TEAM[1]] };
@@ -235,14 +270,13 @@ function hauler(K) {
   K.geo('paint', colored(new THREE.SphereGeometry(0.16, 10, 8).scale(1.2, 0.9, 1).translate(1.5, 6.04, 0.8), 0xf8d020));
   K.geo('paint', colored(new THREE.SphereGeometry(0.1, 10, 8).translate(1.64, 6.22, 0.8), 0xf8d020));
   K.geo('paint', colored(new THREE.ConeGeometry(0.04, 0.09, 6).rotateZ(-Math.PI / 2).translate(1.77, 6.2, 0.8), 0xf08020));
-  // pallets under the belly (point-symmetric pair)
-  for (const s of [1, -1]) { K.s = s; stack(K, -3.7, 0.4, -1.3, 1.6, 1, 50); }
-  K.s = 1;
 }
 
 // ------------------------------------------------------------------ hall
 function walls(K) {
   K.solid([-31, 0, 20], [31, ROOF, 21.5], 'tall');
+  for (let x = -27; x <= 27; x += 6) K.solid([x - 0.25, 0, 19.6], [x + 0.25, ROOF, 20], 'tall');   // wall pillars
+  for (const s of [-1, 1]) K.solid([s * 30 - 0.5, 0, 19.0], [s * 30 + 0.5, ROOF, 20], 'tall');   // mouth frame pillars
   // force fields across the hangar mouths (both short walls)
   K.solid([29.8, 0, 0], [31, 12, 20], 'net');
   K.solid([-31, 0, 0], [-29.8, 12, 20], 'net');
@@ -450,6 +484,7 @@ export function buildHangarView(arena) {
     return { s, ph: i * 13, side: i % 2 ? 1 : -1, y: 14 + i * 9, dist: 70 + i * 40 };
   });
   const robot = buildRobot(M);
+  robot.traverse((o) => { if (o.isMesh) o.name = 'robot'; });   // a moving actor: no hitbox, like the players
   group.add(robot);
 
   const update = (dt, t) => {
@@ -480,6 +515,7 @@ export function buildHangarView(arena) {
     ],
     decalAmbient: 0.85,
   };
+  update(0, 0);   // ships out in space and the robot on its round before the first frame
   group.userData = { lampSpots: [], sky, field: arena.field, sunDir: KEY_DIR, env, paintable: [M.floor], update, weapons: 'blaster' };
   return group;
 }

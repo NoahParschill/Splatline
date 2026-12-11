@@ -314,7 +314,125 @@ def hauler():
     return R
 
 
-roots = [fighter(), shuttle(), hauler()]
+# ------------------------------------------------------------------ cargo (local: origin on the floor)
+# Fuel drum: Hangar.js disc r 0.39, h 1.05. Rolling hoops and chimes stand 0.02 proud.
+def drum():
+    R = mk.root('hangar_drum')
+    b = Part('d_body', 'body', R)
+    lathe(b, [(0.0, 0.03), (0.385, 0.03), (0.39, 0.05), (0.39, 1.0), (0.385, 1.02), (0.0, 1.02)], (0, 0, 0), (0, 1, 0), seg=32)
+    b.done(bevel=0.0, smooth=40)
+    m = Part('d_metal', 'metal', R)
+    for y in (0.0, 1.0):   # chimes: rolled rims at both ends
+        lathe(m, [(0.37, 0), (0.405, 0), (0.41, 0.025), (0.405, 0.05), (0.37, 0.05)], (0, y, 0), (0, y + 1, 0), seg=32, closed=True)
+    for y in (0.34, 0.68):   # rolling hoops
+        torus(m, (0, y, 0), 0.392, 0.018, axis=(0, 1, 0), seg=40, rseg=6)
+    for x, r in ((0.2, 0.055), (-0.22, 0.035)):   # bungs in the lid
+        cyl(m, (x, 1.02, 0.05), (x, 1.045, 0.05), r, seg=14)
+        cyl(m, (x, 1.045, 0.05), (x, 1.055, 0.05), r * 0.6, seg=6)
+    m.done(bevel=0.0, smooth=40)
+    bd = Part('d_band', 'band', R)
+    lathe(bd, [(0.391, 0.0), (0.391, 0.12)], (0, 0.36, 0), (0, 1.36, 0), seg=32)
+    bd.done(bevel=0.0, smooth=40)
+    return R
+
+
+# Tool cart: Hangar.js box x0..x1, z0..z1, 0..1.0 with a handle on top up to 1.12. Wheels and
+# frame stay inside the footprint, the chest of drawers fills it from 0.42 to 1.0.
+def cart(name, L, W):
+    R = mk.root(name)
+    hx, hz = L / 2, W / 2
+    fr = Part(name + '_frame', 'dark', R)
+    box(fr, (0, 0.33, 0), (L - 0.04, 0.1, W - 0.04))
+    box(fr, (0, 0.18, 0), (L - 0.1, 0.2, W - 0.36))   # undercarriage between the wheels
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            box(fr, (sx * (hx - 0.25), 0.22, sz * (hz - 0.2)), (0.08, 0.14, 0.08))   # wheel forks
+    fr.done(bevel=0.012, seg=1)
+    tr = Part(name + '_tire', 'tire', R)
+    hb = Part(name + '_hub', 'metal', R)
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            c = (sx * (hx - 0.25), 0.17, sz * (hz - 0.13))
+            lathe(tr, [(0.1, -0.05), (0.15, -0.05), (0.17, -0.03), (0.17, 0.03), (0.15, 0.05), (0.1, 0.05)], (c[0], c[1], c[2] - 0.0), (c[0], c[1], c[2] + 1), seg=20, closed=True)
+            cyl(hb, (c[0], c[1], c[2] - 0.055), (c[0], c[1], c[2] + 0.055), 0.1, seg=14)
+    tr.done(bevel=0.0, smooth=40)
+    body = Part(name + '_body', 'body', R)
+    box(body, (0, 0.71, 0), (L - 0.02, 0.58, W - 0.02))
+    ob = body.done(bevel=0.02, seg=2)
+    nd = max(2, round(L / 0.6))
+    cut(ob, *[cbox((-hx + L * (i + 0.5) / nd, 0.71, sz * hz), (L / nd - 0.06, 0.5, 0.03)) for i in range(nd) for sz in (-1, 1)])
+    dr = Part(name + '_drawers', 'body2', R)
+    for i in range(nd):
+        x = -hx + L * (i + 0.5) / nd
+        for sz in (-1, 1):
+            for j, (y, h) in enumerate(((0.56, 0.2), (0.8, 0.22))):
+                box(dr, (x, y, sz * (hz - 0.012)), (L / nd - 0.08, h - 0.03, 0.02))
+    dr.done(bevel=0.004, seg=1)
+    hd = Part(name + '_handles', 'metal', R)
+    for i in range(nd):
+        x = -hx + L * (i + 0.5) / nd
+        for sz in (-1, 1):
+            for y in (0.6, 0.86):
+                cyl(hd, (x - 0.12, y, sz * (hz + 0.0)), (x + 0.12, y, sz * (hz + 0.0)), 0.012, seg=6)
+    # push handle on top at the -x end (Hangar.js: x0+0.1..x0+0.5, z0+0.1..z0+0.5, 1.0..1.12)
+    box(hd, (-hx + 0.3, 1.06, -hz + 0.3), (0.4, 0.12, 0.4))
+    hd.done(bevel=0.01, seg=1)
+    tp = Part(name + '_top', 'dark', R)
+    box(tp, (0, 1.0, 0), (L - 0.02, 0.012, W - 0.02))
+    tp.done(bevel=0.0)
+    return R
+
+
+# Cargo container lying along x (4.4 x 2.2 x 2.6): corrugated walls flush with the hitbox faces,
+# yellow corner posts, rails, doors with locking bars at the +x end.
+def container():
+    R = mk.root('hangar_container')
+    L, W, H = 4.4, 2.2, 2.6
+    hx, hz = L / 2, W / 2
+    core = Part('ct_core', 'ribs', R)
+    box(core, (0, H / 2, 0), (L - 0.04, H - 0.04, W - 0.08))
+    core.done(bevel=0.0)
+    rb = Part('ct_ribs', 'ribs', R)
+    n = int((L - 0.3) / 0.28)
+    for i in range(n):
+        x = -hx + 0.15 + (i + 0.5) * (L - 0.3) / n
+        for sz in (-1, 1):
+            box(rb, (x, H / 2, sz * (hz - 0.02)), (0.13, H - 0.28, 0.04))
+    for i in range(7):   # roof dents
+        box(rb, (-hx + 0.3 + i * (L - 0.6) / 6, H - 0.02, 0), (0.3, 0.02, W - 0.3))
+    rb.done(bevel=0.008, seg=1)
+    po = Part('ct_posts', 'post', R)
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            box(po, (sx * (hx - 0.08), H / 2, sz * (hz - 0.08)), (0.16, H, 0.16))
+    for y in (0.07, H - 0.07):
+        for sz in (-1, 1):
+            box(po, (0, y, sz * (hz - 0.07)), (L - 0.2, 0.14, 0.14))
+        for sx in (-1, 1):
+            box(po, (sx * (hx - 0.07), y, 0), (0.14, 0.14, W - 0.2))
+    po.done(bevel=0.01, seg=1)
+    cc = Part('ct_castings', 'metal', R)
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            for y in (0.09, H - 0.09):
+                box(cc, (sx * (hx - 0.09), y, sz * (hz - 0.09)), (0.18, 0.18, 0.18))
+    cc.done(bevel=0.01, seg=1)
+    dr = Part('ct_doors', 'ribs', R)
+    for sz in (-1, 1):
+        for k in range(4):
+            box(dr, (hx - 0.02, H / 2, sz * (0.08 + k * 0.24 + 0.12)), (0.04, H - 0.32, 0.18))
+    dr.done(bevel=0.006, seg=1)
+    lb = Part('ct_bars', 'metal', R)
+    for z in (-0.75, -0.3, 0.3, 0.75):
+        cyl(lb, (hx + 0.0, 0.2, z), (hx + 0.0, H - 0.2, z), 0.022, seg=8)
+        for y in (0.45, H - 0.45):
+            box(lb, (hx + 0.0, y, z), (0.03, 0.1, 0.09))
+        box(lb, (hx + 0.0, 1.2, z + 0.12), (0.03, 0.05, 0.26))
+    lb.done(bevel=0.0, smooth=40)
+    return R
+
+
+roots = [fighter(), shuttle(), hauler(), drum(), cart('hangar_cart_s', 1.8, 1.0), cart('hangar_cart_l', 2.6, 1.6), container()]
 mk.finish_and_export(os.path.abspath(OUT), roots)
 if PREV:
     mk.render_preview(PREV, roots, [(60, 18), (230, 25)], size=(1000, 600))
