@@ -19,6 +19,13 @@ Skripte: `replay.py` (Nachspielen) und `parse.py` (Verlauf lesen).
 `node --test "test/node/*.test.mjs"` → **110 von 110 Tests bestanden**. Das ist derselbe Stand wie
 im Original am 10.12.
 
+Browser-Tests (Playwright, in einem Cloud-Container ohne Grafikkarte): **17 bestanden, 1 übersprungen
+(wie im Original), 10 fehlgeschlagen**. Alle 10 Fehler sind Zeitprobleme: Ohne GPU rendert Chromium dort
+etwa 3 Bilder pro Sekunde, die Simulation läuft dadurch mit rund 41 % Geschwindigkeit. Die Tests warten
+aber eine feste Zeit (z. B. ist die Figur nach der Wartezeit erst zu 80 statt über 90 % geduckt).
+Im Original bestanden auf dem PC mit Grafikkarte 27 Tests, 1 wurde übersprungen. Das Spiel selbst
+startet im Browser ohne Fehler.
+
 ## Neu erzeugte Binärdateien
 
 Binärdateien standen nicht im Verlauf. Sie wurden mit denselben Werkzeugen neu erzeugt:
