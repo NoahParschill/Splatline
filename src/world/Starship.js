@@ -598,7 +598,7 @@ export function buildStarshipView(arena) {
         const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, off = side * (half / 2 + slide);
         tmp.position.set(d.alongX ? cx + off : cx, DOOR_H / 2, d.alongX ? cz : cz + off);
         tmp.rotation.set(0, d.alongX ? 0 : Math.PI / 2, 0);
-        tmp.scale.set(half - 0.01, DOOR_H - 0.02, 0.14);
+        tmp.scale.set(half + 0.06, DOOR_H - 0.02, 0.14);   // the outer edges reach 3 cm into the frame (no seam)
         tmp.updateMatrix();
         panels.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), tmp.matrix);
       }

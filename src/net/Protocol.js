@@ -85,7 +85,7 @@ export function snapshotOf(sim, acks = null) {
       r3(acks && acks[p.id] !== undefined ? acks[p.id] * TICK_DT : t),
       p.slowUntil > t ? r2(p.slowUntil - t) : 0,
       r2(p.lean), Math.round(p.hp), Math.round(p.armor),
-      ['jetpack', 'shield', 'speed', 'rapid'].map((k) => (p.power[k] > t ? r2(p.power[k] - t) : 0)),
+      POWER_KEYS.map((k) => (p.power[k] > t ? r2(p.power[k] - t) : 0)),
       p.downed ? [r2(Math.max(0, p.downUntil - t)), r2(p.reviveT)] : 0,
       r2(p.crouchH),
     ]);
@@ -106,7 +106,7 @@ export const P = {
   shield: 12, mantle: 13, reload: 14, vx: 15, vy: 16, vz: 17, grenades: 18, mag: 19, reserve: 20, respawnIn: 21,
   elims: 22, deaths: 23, ts: 24, frozen: 25, lean: 26, hp: 27, armor: 28, power: 29, down: 30, crouchH: 31,
 };
-export const POWER_KEYS = ['jetpack', 'shield', 'speed', 'rapid'];
+export const POWER_KEYS = ['jetpack', 'shield', 'rapid'];
 
 // ---- events ---------------------------------------------------------------------------------
 const v3 = (v) => [r3(v.x), r3(v.y), r3(v.z)];

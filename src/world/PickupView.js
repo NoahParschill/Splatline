@@ -28,9 +28,6 @@ function icon(kind) {
   } else if (kind === 'shield') {
     add(new THREE.SphereGeometry(0.3, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2), mat(c, 0.7, { transparent: true, opacity: 0.55, side: THREE.DoubleSide }), 0, -0.12, 0);
     add(new THREE.TorusGeometry(0.3, 0.03, 8, 32), mat(c, 0.9), 0, -0.12, 0, Math.PI / 2);
-  } else if (kind === 'speed') {
-    const m = mat(c, 0.7);
-    for (let i = 0; i < 3; i++) for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.26, 0.07, 0.07), m, -0.14 + i * 0.16 + 0.06, s * 0.08, 0, 0, 0, s * 0.85);
   } else if (kind === 'rapid') {
     const brass = mat(0xd8a640, 0.2, { metalness: 0.8, roughness: 0.25 }), tip = mat(c, 0.8);
     for (const x of [-0.13, 0, 0.13]) {

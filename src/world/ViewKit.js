@@ -63,6 +63,43 @@ export function dropFaces(geo, drop) {
 }
 
 // Geometry grouped by material key; build() merges each group into one mesh.
+// Pieces are modelled flush (a door frame against the wall's end, slats against the bed frame):
+// faces of two pieces in exactly the same plane flicker (z-fighting). Every piece grows a little
+// about its centre, smaller pieces more (1 mm for a big wall, up to 8 mm for small details),
+// so the detail always wins; flat pieces (posters, panels) move 4-10 mm along their normal.
+const _bb = new THREE.Box3(), _c = new THREE.Vector3(), _sz = new THREE.Vector3();
+export function unshare(g, bias = 0) {
+  const p = g.attributes.position;
+  if (!p || !p.count) return g;
+  _bb.setFromBufferAttribute(p); _bb.getCenter(_c); _bb.getSize(_sz);
+  const flat = Math.min(_sz.x, _sz.y, _sz.z) < 1e-4;
+  if (flat) {
+    const n = g.attributes.normal;
+    if (!n) return g;
+    let nx = 0, ny = 0, nz = 0;
+    for (let i = 0; i < n.count; i++) { nx += n.getX(i); ny += n.getY(i); nz += n.getZ(i); }
+    const l = Math.hypot(nx, ny, nz);
+    if (l < 1e-6) return g;   // double-sided: leave it
+    const area = Math.max(1e-6, _sz.x * _sz.y + _sz.y * _sz.z + _sz.x * _sz.z);
+    const o = 0.004 + bias + 0.006 * Math.min(1, Math.max(0, (2 - Math.log10(area)) / 5));   // small panels further out
+    g.translate((nx / l) * o, (ny / l) * o, (nz / l) * o);
+    return g;
+  }
+  const vol = Math.max(1e-6, _sz.x * _sz.y * _sz.z);
+  // 100 m³: 1 mm, 1 m³: 3.8 mm, 0.001 m³: 8 mm; never more than a fifth of the thinnest side
+  const e = Math.min(0.001 + 0.007 * Math.min(1, Math.max(0, (2 - Math.log10(vol)) / 5)), 0.2 * Math.min(_sz.x, _sz.y, _sz.z)) + bias;
+  const kx = (_sz.x + 2 * e) / Math.max(_sz.x, 1e-4), ky = (_sz.y + 2 * e) / Math.max(_sz.y, 1e-4), kz = (_sz.z + 2 * e) / Math.max(_sz.z, 1e-4);
+  const a = p.array;
+  for (let i = 0; i < a.length; i += 3) {
+    a[i] = _c.x + (a[i] - _c.x) * kx; a[i + 1] = _c.y + (a[i + 1] - _c.y) * ky; a[i + 2] = _c.z + (a[i + 2] - _c.z) * kz;
+  }
+  p.needsUpdate = true;
+  return g;
+}
+
+// a fixed small extra per material bucket: two equal pieces of different materials still differ
+export function keyBias(key) { let h = 7; for (const c of String(key)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return (h % 5) * 0.0009; }
+
 export class Buckets {
   constructor() { this.groups = new Map(); }
   push(key, geo) {
@@ -82,6 +119,7 @@ export class Buckets {
     }
     const keep = ['position', 'normal', 'uv', ...(mat.vertexColors ? ['color'] : []), ...(opts.keep || [])];
     for (const g of list) for (const k of Object.keys(g.attributes)) if (!keep.includes(k)) g.deleteAttribute(k);
+    if (!opts.exact) { const bias = keyBias(key); for (const g of list) unshare(g, bias); }
     const m = new THREE.Mesh(mergeGeometries(list), mat);
     m.name = key;
     m.castShadow = !!opts.cast; m.receiveShadow = opts.receive !== false;

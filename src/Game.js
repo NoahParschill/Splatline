@@ -329,7 +329,7 @@ export class Game {
       this.pickupView?.flash(e.spot);
       if (isMe(e.actor)) {
         const k = e.type === 'jetpack' && this.weaponStyle === 'wand' ? 'broom' : e.type;
-        const sub = { jetpack: 'HOLD SPACE TO FLY', broom: 'HOLD SPACE TO FLY', shield: 'NOTHING GETS THROUGH', speed: 'FASTER FEET', rapid: 'DOUBLE FIRE RATE', armor: this.sim.hitMode === 'hp' ? '+50 ARMOR' : 'STOPS ONE HIT', supply: 'AMMO, GRENADES & HEALTH' }[k];
+        const sub = { jetpack: 'HOLD SPACE TO FLY', broom: 'HOLD SPACE TO FLY', shield: 'NOTHING GETS THROUGH', rapid: 'DOUBLE FIRE RATE', armor: this.sim.hitMode === 'hp' ? '+50 ARMOR' : 'STOPS ONE HIT', supply: 'AMMO, GRENADES & HEALTH' }[k];
         this.hud.banner(POWER_UI[k].name, 1.4, sub, 'gold');
       }
     });
@@ -597,6 +597,25 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- per-frame rendering
+  // The world with the near plane at 10 cm (3x the depth precision of 3 cm: no flicker where two
+  // surfaces nearly touch), then the weapon in front of it with a near plane of 1 cm. The lights
+  // join layer 1 so that they also light the weapon (three.js tests lights against the layers).
+  renderTwoPass() {
+    const r = this.renderer, cam = this.camera, scene = this.scene;
+    if (((this._lf = (this._lf || 0) + 1) % 30) === 1) scene.traverse((o) => { if (o.isLight) o.layers.enable(1); });   // new lights (map change)
+    this.viewModel.root.traverse((o) => { if (o.layers.mask !== 2) o.layers.set(1); });
+    cam.layers.set(0); cam.near = 0.1; cam.updateProjectionMatrix();
+    r.render(scene, cam);
+    const auto = r.autoClear, bg = scene.background, fog = scene.fog;
+    r.autoClear = false; r.clearDepth();
+    r.shadowMap.autoUpdate = false;
+    scene.background = null;
+    cam.layers.set(1); cam.near = 0.01; cam.updateProjectionMatrix();
+    r.render(scene, cam);
+    scene.background = bg; scene.fog = fog; r.autoClear = auto;
+    cam.layers.enable(0);
+  }
+
   render(alpha, frameDt) {
     const t0 = performance.now();
     this.perf.begin(t0);
@@ -670,7 +689,7 @@ export class Game {
     if (scoped) this.viewModel.scope.render(this.renderer, this.scene, this.camera, this.viewModel.lensAngle());
     // the scope pass already rendered this frame's shadow map: reuse it for the main view
     if (scoped) this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.render(this.scene, this.camera);
+    this.renderTwoPass();
     this.renderer.shadowMap.autoUpdate = true;
 
     const mp = me.alive ? me.mantleProbe : null;

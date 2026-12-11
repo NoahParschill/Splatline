@@ -25,7 +25,6 @@ export const ACTOR = {
   jetMaxUp: 6,
   jetFall: 4.5,          // slowest fall while not thrusting (it glides)
   jetAir: 22,            // air control with the jetpack
-  speedMul: 1.35,        // speed power-up
   rapidMul: 0.5,         // rapid-fire power-up: time between shots
   runSpeed: 5.2,
   sprintSpeed: 7.6,
@@ -116,7 +115,7 @@ export class Actor {
     this.time = 0;
     this.splats = [];      // paint on this character: { local: Vector3, color, zone }
     this.hp = ACTOR.maxHp; this.armor = 0; this.lastDamage = -10;
-    this.power = { jetpack: -1, shield: -1, speed: -1, rapid: -1 };   // power-ups: active until
+    this.power = { jetpack: -1, shield: -1, rapid: -1 };   // power-ups: active until
     this.downed = false; this.downUntil = -1; this.reviveT = 0;        // team mode: waiting for a revive
     this.lean = 0; this.leanX = 0; this.leanZ = 0;                     // Q / E lean (world offset of the eye)
     this.leftHand = false;           // one-handed weapons in the left hand
@@ -449,7 +448,7 @@ export class Actor {
       const base = this.crouch > 0.5 ? ACTOR.crouchSpeed : this.sprinting ? ACTOR.sprintSpeed : ACTOR.runSpeed;
       // wading through shallow water (the island map) is slower, the deeper the slower
       const wade = this.onGround && this.pos.y < 0.2 && occ.waterAt ? 1 - Math.min(0.35, occ.waterAt(this.pos.x, this.pos.z) * 1.1) : 1;
-      const speed = base * wade * (1 - (1 - ACTOR.adsSpeedMul) * this.ads) * (this.frozen ? ACTOR.frozenSpeedMul : 1) * (this.powered('speed', time) ? ACTOR.speedMul : 1);
+      const speed = base * wade * (1 - (1 - ACTOR.adsSpeedMul) * this.ads) * (this.frozen ? ACTOR.frozenSpeedMul : 1);
       // forward = (-sin, -cos), right = (cos, -sin)
       const wx = (-sin * mz + cos * mx) * speed;
       const wz = (-cos * mz - sin * mx) * speed;
@@ -458,7 +457,7 @@ export class Actor {
       this.vel.z += clamp(wz - this.vel.z, -a, a);
     }
     if (this.jumpBuf > 0 && (this.onGround || this.coyote > 0) && this.crouch < 0.3) {
-      this.vel.y = ACTOR.jumpVel * (this.frozen ? ACTOR.frozenJumpMul : 1) * (this.powered('speed', time) ? 1.15 : 1);
+      this.vel.y = ACTOR.jumpVel * (this.frozen ? ACTOR.frozenJumpMul : 1);
       this.onGround = false; this.coyote = 0; this.jumpBuf = 0;
       this.lastJumpTime = time;
       if (this.slide) { this.slide = null; this.slideCd = ACTOR.slideCooldown; } // slide-jump keeps momentum

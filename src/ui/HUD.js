@@ -19,7 +19,7 @@ const WHEEL_ORDER = ['splat', 'flash', 'smoke', 'freeze'];   // index = wheel di
 // power-up chips: label and colour
 export const POWER_UI = {
   jetpack: { name: 'JETPACK', color: '#ffb347' }, broom: { name: 'BROOM', color: '#ffb347' },
-  shield: { name: 'SHIELD', color: '#7ee0ff' }, speed: { name: 'SPEED', color: '#8dff7a' },
+  shield: { name: 'SHIELD', color: '#7ee0ff' },
   rapid: { name: 'RAPID FIRE', color: '#ff7ae0' }, armor: { name: 'ARMOR', color: '#7ec8ff' }, supply: { name: 'SUPPLY', color: '#ffe07a' },
 };
 const CLASS_TAG = { spring: 'SNIPER', pump: 'PUMP', auto: 'AUTO' };
@@ -205,7 +205,8 @@ export class HUD {
       this.q('armorbar').style.width = `${hitMode === 'hp' ? Math.min(100, player.armor * 2) : player.armor > 0 ? 100 : 0}%`;
     }
     const pw = [];
-    if (player.alive) for (const k of ['jetpack', 'shield', 'speed', 'rapid']) if (player.power[k] > time) pw.push([k === 'jetpack' && this.weaponStyle === 'wand' ? 'broom' : k, player.power[k] - time]);
+    if (player.alive) for (const k of ['jetpack', 'rapid'])   // the shield has its own badge (below)
+      if (player.power[k] > time) pw.push([k === 'jetpack' && this.weaponStyle === 'wand' ? 'broom' : k, player.power[k] - time]);
     const key = pw.map(([k, t]) => `${k}${t.toFixed(0)}`).join('|');
     if (key !== this._powKey) {
       this._powKey = key;
@@ -253,10 +254,16 @@ export class HUD {
     if (this.bannerTimer <= 0) this.q('banner').classList.remove('show');
 
     // shield / status / prompt
-    const sh = player.shielded(time) && player.shieldUntil > time ? player.shieldUntil - time : 0;
+    // the spawn protection ends with the first own shot; the shield power-up does not
+    const spawnSh = player.alive && player.shieldUntil > time && player.shieldUntil >= player.power.shield;
+    const sh = !player.alive ? 0 : spawnSh ? player.shieldUntil - time : Math.max(0, player.power.shield - time);
     const shEl = this.q('shield');
     shEl.style.display = sh > 0 ? '' : 'none';
-    if (sh > 0) shEl.querySelector('b').textContent = sh.toFixed(1);
+    if (sh > 0) {
+      const label = spawnSh ? 'SPAWN SHIELD · ENDS WHEN YOU SHOOT' : 'SHIELD';
+      if (shEl.firstChild.textContent !== `${label} `) shEl.firstChild.textContent = `${label} `;
+      shEl.querySelector('b').textContent = sh.toFixed(1);
+    }
     const status = !player.alive ? (player.downed ? 'DOWNED' : 'OUT') : player.shielded(time) ? 'SHIELD' : 'ALIVE';
     this.q('status').textContent = status;
     this.q('status').className = `h-chip ${status.toLowerCase()}`;

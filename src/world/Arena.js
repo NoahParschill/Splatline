@@ -20,7 +20,7 @@ import { SIGN_CELLS, signUV } from './Materials.js';
 import { PROPS, mirrorProp, buildProp, addPropParts, addCylinder, drumModel } from './Props.js';
 import { fortParts, fortKind, FORT_LIGHTS, FORT_CEIL, SOUTH_COLOR } from './Fort.js';
 import { modelParts } from './ModelLib.js';
-import { setColor, worldUV } from './ViewKit.js';
+import { setColor, worldUV, unshare, keyBias } from './ViewKit.js';
 import { createDrain, buildDrainView } from './Drain.js';
 import { createPlayroom, buildPlayroomView } from './Playroom.js';
 import { createFrostpass, buildFrostpassView } from './Frostpass.js';
@@ -364,6 +364,7 @@ function buildYardView(arena, mats) {
     for (const g of geos) { if (!g.attributes.color && mat.vertexColors) setColor(g, 0xffffff); if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); }
     const keep = ['position', 'normal', 'uv', ...(mat.vertexColors ? ['color'] : [])];
     for (const g of geos) for (const k of Object.keys(g.attributes)) if (!keep.includes(k)) g.deleteAttribute(k);
+    for (const g of geos) unshare(g, keyBias(key));
     const m = new THREE.Mesh(mergeGeometries(geos), mat);
     m.name = key;
     m.castShadow = !!opts.cast; m.receiveShadow = opts.receive !== false;

@@ -1,17 +1,17 @@
 // Power-ups lying on the map (renderer-free, deterministic). Pickup spots come in mirrored pairs
 // (the maps are point-symmetric, so neither side gets the better ones); a spot shows a power-up,
-// whoever walks over it gets it, and a new one (seeded random kind) appears POWER.respawn s later.
+// whoever walks over it gets it, and the same kind appears there again POWER.respawn s later.
 import * as THREE from 'three';
 
-export const POWERUPS = ['jetpack', 'shield', 'speed', 'rapid', 'armor', 'supply'];
+export const POWERUPS = ['jetpack', 'shield', 'rapid', 'armor', 'supply'];
 export const POWER = {
   pairs: 3,            // mirrored pairs of spots per map
   respawn: 20,         // s until a taken spot has a new power-up
   firstAt: 6,          // s after the round start the spots fill
   radius: 1.0,         // pickup reach (horizontal)
-  jetpack: 15, shield: 8, speed: 10, rapid: 10,   // durations (s)
+  jetpack: 15, shield: 8, rapid: 10,   // durations (s)
   armor: 50,           // armour points (100 HP mode); one-hit mode: blocks one hit
-  weights: { jetpack: 3, shield: 2, speed: 2, rapid: 2, armor: 2, supply: 1 },
+  weights: { jetpack: 3, shield: 2, rapid: 2, armor: 2, supply: 1 },
 };
 
 // Spots for an arena: free ground away from the team spawns, spread over the field.
@@ -53,11 +53,18 @@ export class Pickups {
     return POWERUPS[0];
   }
 
-  // New round: everything empty, filling up POWER.firstAt s later (both of a pair the same kind).
+  // New round: every mirrored pair gets its own kind for the whole round (the shield is always
+  // one of them), all filling up POWER.firstAt s later. A taken one comes back as the same kind.
   reset(time) {
-    for (let i = 0; i < this.list.length; i += 2) {
+    const kinds = ['shield'];
+    while (kinds.length < this.list.length / 2) {
       const k = this.pick();
-      for (const p of this.list.slice(i, i + 2)) { p.type = k; p.readyAt = time + POWER.firstAt; }
+      if (!kinds.includes(k) || kinds.length >= POWERUPS.length) kinds.push(k);
+    }
+    // shuffle so the shield is not always on the same spot
+    for (let i = kinds.length - 1; i > 0; i--) { const j = Math.floor(this.rng.next() * (i + 1)); [kinds[i], kinds[j]] = [kinds[j], kinds[i]]; }
+    for (let i = 0; i < this.list.length; i += 2) {
+      for (const p of this.list.slice(i, i + 2)) { p.type = kinds[i / 2]; p.readyAt = time + POWER.firstAt; }
     }
   }
 
@@ -72,8 +79,7 @@ export class Pickups {
         if (!a.alive || a.left) continue;
         if (Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z) > POWER.radius || Math.abs(a.pos.y - p.pos.y) > 1.6) continue;
         give(a, p.type, p);
-        p.readyAt = time + POWER.respawn;
-        p.type = this.pick();
+        p.readyAt = time + POWER.respawn;   // same kind again
         break;
       }
     }
