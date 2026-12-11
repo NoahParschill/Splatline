@@ -93,6 +93,19 @@ export function createMaterials(maxAniso = 8) {
     noise(g, w, h, 2500, rnd, () => '#3a3a3a', 0.25, 1.5);
   });
 
+  // painted steel without printed ribs (the fort's Blender model has real corrugation): grime only
+  const skin = canvasTexture(256, 256, (g, w, h) => {
+    g.fillStyle = '#c4c4c4'; g.fillRect(0, 0, w, h);
+    stains(g, w, h, 10, rnd, '110,60,30', 26, 0.28);
+    for (let i = 0; i < 18; i++) {
+      const x = rnd() * w, y = rnd() * h * 0.6, l = 30 + rnd() * 90;
+      const gr = g.createLinearGradient(0, y, 0, y + l);
+      gr.addColorStop(0, 'rgba(95,52,25,0.35)'); gr.addColorStop(1, 'rgba(95,52,25,0)');
+      g.fillStyle = gr; g.fillRect(x, y, 2 + rnd() * 3, l);
+    }
+    noise(g, w, h, 2500, rnd, () => '#3a3a3a', 0.25, 1.5);
+  });
+
   // concrete (jersey barriers) with a hazard band at the top of the texture
   const concrete = canvasTexture(256, 256, (g, w, h) => {
     g.fillStyle = '#b9b5ad'; g.fillRect(0, 0, w, h);
@@ -175,12 +188,13 @@ export function createMaterials(maxAniso = 8) {
   });
 
   const sky = skyTexture();
-  [asphalt, steel, concrete, crate, drum, fence, markings, hay, burlap, wood].forEach((t) => { if (t) t.anisotropy = Math.min(8, maxAniso); });
+  [asphalt, steel, skin, concrete, crate, drum, fence, markings, hay, burlap, wood].forEach((t) => { if (t) t.anisotropy = Math.min(8, maxAniso); });
 
   return {
     ground: new THREE.MeshStandardMaterial({ color: 0xffffff, map: asphalt, roughness: 0.92, metalness: 0 }),
     markings: new THREE.MeshStandardMaterial({ color: 0xffffff, map: markings, roughness: 0.8, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
     steel: new THREE.MeshStandardMaterial({ map: steel, vertexColors: true, roughness: 0.62, metalness: 0.35 }),
+    skin: new THREE.MeshStandardMaterial({ map: skin, vertexColors: true, roughness: 0.62, metalness: 0.35 }),
     concrete: new THREE.MeshStandardMaterial({ map: concrete, vertexColors: true, roughness: 0.9 }),
     crate: new THREE.MeshStandardMaterial({ map: crate, vertexColors: true, roughness: 0.85 }),
     drum: new THREE.MeshStandardMaterial({ map: drum, vertexColors: true, roughness: 0.5, metalness: 0.45 }),

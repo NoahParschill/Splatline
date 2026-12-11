@@ -35,7 +35,7 @@ const NORTH = [
 ];
 
 // the other half's colours (team 1 side gets the warm tints, like the steel walls)
-const SOUTH_COLOR = { 0x2f7f8f: 0xa8452b, 0x2e5f9e: 0xc06a2a, 0xd2a12a: 0xd2a12a, 0x3f8f4f: 0x3f8f4f, 0xe8e2d6: 0xf0d8c8 };
+export const SOUTH_COLOR = { 0x2f7f8f: 0xa8452b, 0x2e5f9e: 0xc06a2a, 0xd2a12a: 0xd2a12a, 0x3f8f4f: 0x3f8f4f, 0xe8e2d6: 0xf0d8c8 };
 
 export function fortParts() {
   const out = [];

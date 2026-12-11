@@ -18,7 +18,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Occluders } from './Occluders.js';
 import { SIGN_CELLS, signUV } from './Materials.js';
 import { PROPS, mirrorProp, buildProp, addPropParts, addCylinder, drumModel } from './Props.js';
-import { fortParts, fortKind, FORT_LIGHTS, FORT_CEIL } from './Fort.js';
+import { fortParts, fortKind, FORT_LIGHTS, FORT_CEIL, SOUTH_COLOR } from './Fort.js';
+import { modelParts } from './ModelLib.js';
 import { setColor, worldUV } from './ViewKit.js';
 import { createDrain, buildDrainView } from './Drain.js';
 import { createPlayroom, buildPlayroomView } from './Playroom.js';
@@ -162,7 +163,7 @@ function buildYardView(arena, mats) {
   const group = new THREE.Group();
   group.name = 'arena';
   const { halfX: X, halfZ: Z, wallH: H } = arena.field;
-  const buckets = { steel: [], concrete: [], crate: [], drum: [], signs: [], markings: [], post: [], lampHead: [], rubber: [], plastic: [], metal: [], hay: [], burlap: [], wood: [] };
+  const buckets = { steel: [], skin: [], concrete: [], crate: [], drum: [], signs: [], markings: [], post: [], lampHead: [], rubber: [], plastic: [], metal: [], hay: [], burlap: [], wood: [] };
 
   // --- ground: one big slab, world-tiled asphalt
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(X * 2 + 60, Z * 2 + 60), mats.ground);
@@ -233,10 +234,31 @@ function buildYardView(arena, mats) {
   insides.push([-8.4, -2.2, 8.4, 2.2]);
   const inside = (x, z) => insides.some(([x0, z0, x1, z1]) => x > x0 && x < x1 && z > z0 && z < z1);
   const pale = new THREE.Color(0xffffff);
+  // Blender model of the fort (tools/blender/yard.py): one half in world coordinates, turned for the other
+  const fort = modelParts('yard_fort_w');
+  if (fort) {
+    const BASE = { row: 0x2f7f8f, side: 0x2e5f9e, upper: 0xd2a12a, arch: 0x3f8f4f };
+    for (const side of [0, 1]) for (const [role, geo] of fort) {
+      const g = geo.toNonIndexed();
+      g.userData = {};
+      if (side) g.rotateY(Math.PI);
+      if (role === 'frame' || role === 'bar') { buckets.post.push(g); continue; }
+      const m = /^(row|side|upper|arch)(In|Top|Under)?$/.exec(role);
+      if (!m) continue;
+      const c = new THREE.Color(side ? SOUTH_COLOR[BASE[m[1]]] ?? BASE[m[1]] : BASE[m[1]]);
+      if (m[2] === 'In') c.lerp(pale, 0.42).multiplyScalar(1.35);
+      else if (m[2] === 'Under') c.lerp(pale, 0.6).multiplyScalar(1.35);
+      else if (m[2] === 'Top') c.multiplyScalar(0.72);
+      worldUV(g, 2.4);
+      setColor(g, c.getHex());
+      buckets.skin.push(g);
+    }
+  }
   for (const p of fortParts()) {
     const base = new THREE.Color(p.c);
     const g = boxAt(p.min, p.max);
     if (p.part === 'step') { setColor(g, p.c); buckets.crate.push(g.toNonIndexed()); continue; }
+    if (fort) continue;
     worldUV(g, 2.4, 2.8, { vFromHeight: 2.8 });
     setColor(g, p.part === 'roof' ? (c, x, y, z, ny) => c.copy(base).multiplyScalar(ny > 0.5 ? 0.72 : 0.5) : (c, x, y, z, ny) => { if (ny > 0.5) c.copy(base).multiplyScalar(0.72); else rails(c, y, base); });
     {
@@ -348,6 +370,7 @@ function buildYardView(arena, mats) {
     group.add(m);
   };
   add('steel', mats.steel, { cast: true });
+  if (mats.skin) add('skin', mats.skin, { cast: true });
   add('concrete', mats.concrete, { cast: true });
   add('crate', mats.crate, { cast: true });
   add('drum', mats.drum, { cast: true });
