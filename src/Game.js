@@ -9,7 +9,7 @@ import { TouchControls, isTouchDevice } from './core/TouchControls.js';
 import { GameAudio } from './core/Audio.js';
 import { Rng } from './core/Rng.js';
 import { clamp, DEG } from './core/math.js';
-import { buildArenaView, MAPS, MAP_IDS, mapId } from './world/Arena.js';
+import { buildArenaView, MAPS, MAP_IDS, mapId, isDarkMap } from './world/Arena.js';
 import { disposeView } from './world/ViewKit.js';
 import { createMaterials } from './world/Materials.js';
 import { PaintMarks } from './world/PaintMarks.js';
@@ -20,6 +20,7 @@ import { PickupView } from './world/PickupView.js';
 import { CharacterView } from './actor/CharacterView.js';
 import { ANIMATION_NAMES } from './actor/AnimationController.js';
 import { LampRig } from './actor/Lamps.js';
+import { FlashLights, VestLights, EnvProbe } from './world/DynLights.js';
 import { ViewModel } from './weapon/ViewModel.js';
 import { PaintSplat } from './weapon/PaintSplat.js';
 import { NADES } from './weapon/Grenades.js';
@@ -85,6 +86,9 @@ export class Game {
     this.pickupView = new PickupView(this.scene);
     this.viewModel = new ViewModel(this.camera, this.mats);
     this.lampRig = new LampRig(this.scene);
+    this.flashLights = new FlashLights(this.scene, 4);   // muzzle flashes, paint hits, grenade bursts
+    this.vestLights = new VestLights(this.scene, 2);     // LED vests light their surroundings (dark maps)
+    this.envProbe = new EnvProbe(this.renderer, this.scene);   // live reflections
     this.gear = { flash: false, head: false, laser: false };   // weapon light (F), head lamp (H), laser (L)
     this.audio = new GameAudio();
     this.audio.setVolume(this.settings.volume);
@@ -220,6 +224,8 @@ export class Game {
     this.lamps = env.lamps.map((d) => { const l = new THREE.PointLight(d.color, d.intensity, d.dist, 2); l.position.copy(d.pos); this.scene.add(l); return l; });
     env.live = this.lamps;   // the map's update() may animate them (flickering fires)
     this.paintMarks.setAmbient?.(env.decalAmbient ?? 1);
+    this.flashLights?.clear();
+    if (this.envProbe) this.envProbe.primed = false;   // new map: capture the whole cube again
   }
 
   // Paint markers, or wands on the wizard map: first person, characters, HUD names, bolts, sounds.
@@ -257,7 +263,14 @@ export class Game {
     const at = (a) => (isMe(a) ? null : a.pos.clone().setY(a.pos.y + 1.2));
     const ffa = this.sim.mode === 'ffa';
     const CUE = { wand: 'spell', blaster: 'blaster', pulse: 'pulse' };
-    ev.on('shot', (e) => this.audio.play(`${CUE[this.weaponStyle] || 'shot'}_${e.actor.weaponId}`, { pos: at(e.actor), gain: isMe(e.actor) ? 0.8 : 1 }));
+    const near = (p, r) => p.distanceToSquared(this.camera.position) < r * r;
+    ev.on('shot', (e) => {
+      this.audio.play(`${CUE[this.weaponStyle] || 'shot'}_${e.actor.weaponId}`, { pos: at(e.actor), gain: isMe(e.actor) ? 0.8 : 1 });
+      // muzzle flash: lights the shooter, the weapon and what is around for a moment
+      const a = e.actor, f = a.forward(new THREE.Vector3());
+      const p = a.eye(new THREE.Vector3()).addScaledVector(f, isMe(a) ? 0.9 : 0.7).add(new THREE.Vector3(0, -0.12, 0));
+      if (near(p, 45)) this.flashLights.flash(p, this.weaponStyle === 'gun' ? 0xffc27a : a.color, 9, 7, 0.07);
+    });
     ev.on('swing', (e) => { this.audio.play('bladeSwing', { pos: at(e.actor), gain: isMe(e.actor) ? 0.8 : 1 }); if (e.hit) this.audio.play('bladeHit', { pos: at(e.actor) }); });
     ev.on('deflect', (e) => {
       this.audio.play(e.clash ? 'bladeClash' : 'deflect', { pos: e.point });
@@ -269,6 +282,7 @@ export class Game {
       else if (e.normal.y > 0.7 && inWater(e.point)) this.fx.burst(e.point.clone().setY(0.08), e.normal, 0xd8ecf0, 0.9);   // paint in the sea splashes away
       else this.fx.world(e.point, e.normal, e.color, e);
       if (e.ball) { this.tracers.onImpact(e.ball, e.point); this.audio.play('splat', { pos: e.point, gain: 0.7 }); }
+      if (e.ball && near(e.point, 25)) this.flashLights.flash(e.point.clone().addScaledVector(e.normal, 0.25), e.color, 2.5, 3, 0.16);   // paint pop
     });
     ev.on('hit', (e) => this.tracers.onImpact(e.ball, e.point));
     ev.on('elimination', (e) => {
@@ -350,6 +364,8 @@ export class Game {
     ev.on('grenadeBurst', (e) => {
       const type = e.type || 'splat';
       this.grenadeView.burst(e.pos, e.color, type);
+      const L = { splat: [e.color, 55, 12, 0.45], flash: [0xffffff, 160, 18, 0.5], freeze: [0x9fe8ff, 45, 11, 0.5], smoke: [0xc8c8c8, 8, 6, 0.3] }[type] || [e.color, 40, 10, 0.4];
+      this.flashLights.flash(e.pos.clone().setY(e.pos.y + 0.5), ...L);
       if (type === 'splat' && inWater(e.pos)) for (let i = 0; i < 3; i++) this.fx.burst(e.pos.clone().setY(0.08), new THREE.Vector3(0, 1, 0), 0xd8ecf0, 2.2);
       else if (type === 'splat') {
         this.fx.pool(e.pos, e.color, 2.2);
@@ -543,6 +559,9 @@ export class Game {
       this.sun.shadow.map = null;
     }
     this.lamps.forEach((l, i) => { l.visible = i < (s.lamps ?? 0); });
+    this.flashLights.setCount(s.flashLights ?? 0);
+    this.vestLights.setCount(s.vestLights ?? 0);
+    this.envProbe.setSize(s.envRes ?? 0, s.envEvery ?? 1);
     this.paintMarks.setMax(s.paintMarks);
     this.paintLayer.setResolution(s.paintRes ?? 2048);
     this.viewModel.scope.setSize(s.scopeRes);
@@ -621,6 +640,15 @@ export class Game {
       ems.push({ actor: p, me: false, ...v.emitters() });
     });
     this.lampRig.update({ map: sim.map, occ: sim.occ, camera: this.camera, emitters: ems });
+  }
+
+  // Flash pool, vest glow, and one face of the reflection cube (at the camera).
+  updateDynLights(dt) {
+    this.flashLights.update(dt);
+    const vests = [];
+    for (const v of this.views) if (v?.root.visible) vests.push({ vest: v.vest, lit: (v.vest.userData.k ?? 1) >= 0.5 ? 1 : 0 });
+    this.vestLights.update(vests, this.camera.position, isDarkMap(this.sim.map));
+    this.envProbe.update(this.camera.position);
   }
 
   // The world with the near plane at 10 cm (3x the depth precision of 3 cm: no flicker where two
@@ -721,6 +749,7 @@ export class Game {
     // the scope pass already rendered this frame's shadow map: reuse it for the main view
     if (scoped) this.renderer.shadowMap.autoUpdate = false;
     this.updateLamps();
+    this.updateDynLights(frameDt);
     this.renderTwoPass();
     this.renderer.shadowMap.autoUpdate = true;
 

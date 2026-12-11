@@ -575,7 +575,7 @@ function forestMaterials() {
     tv: new THREE.MeshBasicMaterial({ map: T.win, vertexColors: true, toneMapped: false }),
     sky: new THREE.MeshBasicMaterial({ map: T.sky, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false }),
     mist0: mist(0), mist1: mist(1), mist2: mist(2),
-    flame: new THREE.MeshBasicMaterial({ map: T.flame, ...add, side: THREE.DoubleSide, fog: false }),
+    flame: new THREE.MeshBasicMaterial({ map: T.flame, alphaMap: T.flameLick, ...add, side: THREE.DoubleSide, fog: false }),
     glowDecal: new THREE.MeshBasicMaterial({ map: T.dot, color: 0xff7a2a, ...add, fog: false }),
     halo: new THREE.PointsMaterial({ map: T.dot, size: 0.55, vertexColors: true, ...add, fog: false }),
     haloBig: new THREE.PointsMaterial({ map: T.dot, size: 1.5, vertexColors: true, ...add, fog: false }),
@@ -681,7 +681,7 @@ export function buildForestView(arena) {
       f.decal.material.opacity = 0.42 * n;
       if (live[i]) live[i].intensity = env.lamps[i].intensity * (0.65 + 0.45 * n);
     });
-    if (M.flame.map) M.flame.map.offset.y = (t * 0.9) % 1;
+    if (M.flame.alphaMap) M.flame.alphaMap.offset.y = -((t * 0.9) % 1);   // the tongues rise, the flame stays on the fire
     const ep = emberG.attributes.position, sp = smokeG.attributes.position;
     fires.forEach((f, fi) => {
       for (let i = 0; i < NE; i++) {
@@ -915,17 +915,26 @@ function textures() {
       for (const [dx, dy] of [[0, 0], [w, 0], [-w, 0], [0, h], [0, -h]]) blob(g, x + dx, y + dy, r, `rgba(255,255,255,${a})`);
     }
   });
+  // flame: one shape standing on the logs (it never moves on its card); flameLick: tongues of
+  // light that rise through it (the alpha map scrolls upwards, it tiles vertically)
   T.flame = canvasTexture(128, 256, (g, w, h) => {
     g.clearRect(0, 0, w, h);
-    for (let k = 0; k < 2; k++) {
-      const y0 = k * h / 2;
-      const gr = g.createRadialGradient(w / 2, y0 + h * 0.42, 4, w / 2, y0 + h * 0.3, h * 0.3);
-      gr.addColorStop(0, 'rgba(255,240,180,1)'); gr.addColorStop(0.35, 'rgba(255,150,40,0.85)'); gr.addColorStop(0.7, 'rgba(200,50,10,0.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
-      g.fillStyle = gr;
-      g.beginPath(); g.moveTo(w * 0.15, y0 + h / 2); g.quadraticCurveTo(w * 0.1, y0 + h * 0.2, w * 0.5, y0 + 4); g.quadraticCurveTo(w * 0.9, y0 + h * 0.2, w * 0.85, y0 + h / 2); g.fill();
+    const gr = g.createRadialGradient(w / 2, h * 0.84, 4, w / 2, h * 0.6, h * 0.6);
+    gr.addColorStop(0, 'rgba(255,240,180,1)'); gr.addColorStop(0.35, 'rgba(255,150,40,0.85)'); gr.addColorStop(0.7, 'rgba(200,50,10,0.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr;
+    g.beginPath(); g.moveTo(w * 0.15, h); g.quadraticCurveTo(w * 0.1, h * 0.4, w * 0.5, 8); g.quadraticCurveTo(w * 0.9, h * 0.4, w * 0.85, h); g.fill();
+  }, { repeat: false });
+  T.flameLick = canvasTexture(64, 256, (g, w, h) => {
+    const rnd = lcg(4242);
+    g.fillStyle = 'rgb(120,120,120)'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 26; i++) {
+      const x = rnd() * w, y = rnd() * h, rx = 5 + rnd() * 9, ry = 18 + rnd() * 34, a = 0.35 + rnd() * 0.5;
+      for (const dy of [-h, 0, h]) for (const dx of [-w, 0, w]) {   // drawn across the edges: it tiles
+        g.fillStyle = `rgba(255,255,255,${a})`;
+        g.beginPath(); g.ellipse(x + dx, y + dy, rx, ry, 0, 0, Math.PI * 2); g.fill();
+      }
     }
-  });
-  if (T.flame) { T.flame.wrapS = THREE.ClampToEdgeWrapping; T.flame.repeat.set(1, 0.5); }
+  }, { srgb: false });
   T.dot = canvasTexture(64, 64, (g, w, h) => { blob(g, w / 2, h / 2, w / 2, 'rgba(255,255,255,1)'); }, { repeat: false });
   T.puff = canvasTexture(64, 64, (g, w, h) => { blob(g, w / 2, h / 2, w / 2, 'rgba(255,255,255,0.8)'); }, { repeat: false });
   return T;

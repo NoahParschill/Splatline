@@ -210,7 +210,7 @@ export function buildHeadLamp() {
 export function setHeadLamp(h, on) { setLens(h.userData, on); }
 
 // ------------------------------------------------------------------ Game side
-const BEAM_LEN = 8;
+const BEAM_LEN = 6;
 function beamGeometry(radius) {
   // open cone, tip at the origin, opening along -z; uv.y 0 at the tip
   const g = new THREE.CylinderGeometry(radius, 0.03, BEAM_LEN, 28, 1, true);
@@ -239,6 +239,10 @@ function beamMaterial(opacity) {
   });
 }
 
+// Spot lights (candela, decay 2 like the map lamps): the weapon light reaches ~20 m, the head lamp
+// lights the near surroundings.
+const LAMP = { flash: { intensity: 70, dist: 22 }, head: { intensity: 20, dist: 12 } };
+
 export class LampRig {
   constructor(scene, { others = 3 } = {}) {
     this.scene = scene;
@@ -246,17 +250,17 @@ export class LampRig {
     this.group.name = 'lamps';
     scene.add(this.group);
     const spot = (angle, penumbra, dist, intensity) => {
-      const s = new THREE.SpotLight(0xfff1dc, 0, dist, angle, penumbra, 0.8);   // flat falloff: walls close by do not burn out
+      const s = new THREE.SpotLight(0xfff1dc, 0, dist, angle, penumbra, 2);   // real falloff: bright up close, gone in the distance
       s.userData.full = intensity;
       s.castShadow = false;
       this.group.add(s, s.target);
       return s;
     };
     // weapon light: a tight bright throw; head lamp: a wide soft flood
-    this.ownFlash = spot(0.32, 0.7, 45, 1150);
-    this.ownHead = spot(0.66, 0.95, 28, 340);
+    this.ownFlash = spot(0.3, 0.7, LAMP.flash.dist, LAMP.flash.intensity);
+    this.ownHead = spot(0.55, 0.95, LAMP.head.dist, LAMP.head.intensity);
     for (const s of [this.ownFlash, this.ownHead]) s.userData.noViewModel = true;   // would burn out the own weapon
-    this.pool = Array.from({ length: others }, () => spot(0.4, 0.7, 34, 650));
+    this.pool = Array.from({ length: others }, () => spot(0.3, 0.7, LAMP.flash.dist, LAMP.flash.intensity));
     this.beamGeo = { flash: beamGeometry(1.05), head: beamGeometry(1.9) };
     this.beamMat = hasDom() ? { flash: beamMaterial(0.2), head: beamMaterial(0.11) } : { flash: new THREE.MeshBasicMaterial(), head: new THREE.MeshBasicMaterial() };
     this.beams = [];      // reusable cone meshes
@@ -365,9 +369,11 @@ export class LampRig {
       const o = others[i];
       if (!o) return;
       LampRig.aim(s, o.p, o.dir);
-      s.angle = o.kind === 'head' ? 0.64 : 0.36;
+      const k = LAMP[o.kind];
+      s.angle = o.kind === 'head' ? 0.55 : 0.3;
       s.penumbra = o.kind === 'head' ? 0.95 : 0.7;
-      s.intensity = s.userData.full * (o.kind === 'head' ? 0.55 : 1);
+      s.distance = k.dist;
+      s.intensity = k.intensity;
     });
   }
 
