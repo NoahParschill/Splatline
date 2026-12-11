@@ -55,6 +55,10 @@ for e in events:
             continue
         if n=='Bash':
             cmd=inp.get('command','')
+            if re.search(r'npm install ws@8 --save',cmd) and os.path.exists(path('package.json')):
+                pj=open(path('package.json')).read()
+                if '"ws"' not in pj:
+                    pj=pj.replace('"three": "^0.187.0"\n','"three": "^0.187.0",\n    "ws": "^8.23.1"\n'); open(path('package.json'),'w').write(pj); stats['npm-ws']+=1
             if not MOD.search(cmd): continue
             if 'paintball-claude' not in cmd and not re.match(r'\s*(python|sed|cat >|cp|mv|rm|perl)',cmd): 
                 # relies on default cwd; still run (cwd = project)

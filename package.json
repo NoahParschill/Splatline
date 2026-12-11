@@ -14,7 +14,8 @@
   },
   "dependencies": {
     "serve-static": "^2.2.1",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1"
