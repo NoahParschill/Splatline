@@ -231,12 +231,12 @@ def bell_pavilion():
     br.done()
     rope = Part('bell_rope', 'rope', rt)
     for dx in (0.9, 1.9):
-        cyl(rope, (dx, 2.03, 0), (dx, 3.05, 0), 0.02, 0.02, seg=6)
+        cyl(rope, (dx, 1.91, 0), (dx, 3.05, 0), 0.02, 0.02, seg=6)
     rope.done(weighted=False)
     log = Part('bell_log', 'log', rt)
-    cyl(log, (0.6, 2.0, 0), (2.2, 2.0, 0), 0.13, 0.13, seg=14)
-    torus(log, (0.9, 2.0, 0), 0.135, 0.02, axis=(1, 0, 0), seg=14, rseg=4)
-    torus(log, (1.9, 2.0, 0), 0.135, 0.02, axis=(1, 0, 0), seg=14, rseg=4)
+    cyl(log, (0.6, 1.88, 0), (2.2, 1.88, 0), 0.13, 0.13, seg=14)
+    torus(log, (0.9, 1.88, 0), 0.135, 0.02, axis=(1, 0, 0), seg=14, rseg=4)
+    torus(log, (1.9, 1.88, 0), 0.135, 0.02, axis=(1, 0, 0), seg=14, rseg=4)
     log.done()
 
 

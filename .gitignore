@@ -3,3 +3,4 @@ test-results/
 playwright-report/
 .pw-local.config.mjs
 .audit.mjs
+__pycache__/

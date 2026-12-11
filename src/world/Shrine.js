@@ -27,6 +27,9 @@ function hall(K) {
   for (const x of [-7.6, -3.8, 3.8, 7.6]) K.round(x, 16.5, 0.15, 4.0);
   K.solid([-9, 4.0, 15.8], [9, 4.4, 21], 'roof');
   K.solid([-1.0, 0, 16.6], [1.0, 0.85, 17.4], 'low');            // offering box
+  K.disc(0, 16.9, 0.44, 1.04, 'can', 2.9);                         // the big paper lantern
+  K.solid([1.36, 1.5, 16.86], [1.44, 3.9, 16.94], 'can');          // bell rope
+  if (K.team === 0) K.disc(5.6, 17.28, 0.15, 0.62);                // lucky cat
   if (!K.view) return;
   K.box([-7, 0, 17.8], [7, 0.35, 21], 'stone', STONE, { solid: false, uv: 1.5 });
   K.box([-7, 0.35, 17.9], [7, 4.0, 21], 'wood', darken(WOOD, 0.2), { solid: false, uv: 2 });
@@ -58,9 +61,9 @@ function hall(K) {
   // offering box, bell rope, a big paper lantern in the entrance
   K.box([-1.0, 0, 16.6], [1.0, 0.85, 17.4], 'wood', WOOD, { solid: false });
   for (let i = 0; i < 7; i++) K.geo('wood', colored(boxAt([-0.95 + i * 0.28, 0.85, 16.62], [-0.83 + i * 0.28, 0.9, 17.38]), 0x4a2a1a));
-  K.geo('paper', colored(new THREE.SphereGeometry(0.5, 16, 12).scale(1, 1.35, 1).translate(0, 3.0, 16.9), 0xff5a3a));
+  K.geo('paper', colored(new THREE.SphereGeometry(0.5, 16, 12).scale(1, 1.1, 1).translate(0, 3.4, 16.9), 0xff5a3a));
   K.geo('rope', colored(at(new THREE.CylinderGeometry(0.04, 0.04, 2.4, 6), 1.4, 2.7, 16.9), 0xd8c8a0));
-  lamp(K, 0, 2.8, 16.4, 0xffa060, 1.4, 6);
+  lamp(K, 0, 3.2, 16.4, 0xffa060, 1.4, 6);
   if (K.team === 0) {   // lucky cat waving on the veranda (its paw moves in the view)
     K.geo('paint', colored(new THREE.SphereGeometry(0.16, 12, 10).scale(1, 1.15, 0.9).translate(5.6, 0.2, 17.3), 0xfaf6ee));
     K.geo('paint', colored(new THREE.SphereGeometry(0.13, 12, 10).translate(5.6, 0.45, 17.28), 0xfaf6ee));
@@ -127,6 +130,7 @@ function lantern(K, x, z, glow = true) {
 function rock(K, x, z, r, h, seed) {
   K.disc(x, z, r * 0.78, h * 0.5, 'can');
   K.disc(x, z, r * 0.5, h * 0.25, 'can', h * 0.5);
+  K.disc(x, z, r * 0.3, h * 0.3, 'can', h * 0.75);
   if (!K.view) return;
   const g = new THREE.IcosahedronGeometry(1, 2);
   const p = g.attributes.position, rnd = lcg(seed);
@@ -161,6 +165,11 @@ function pagoda(K, cx, cz) {
     K.solid([cx - hw, y0, cz - hw], [cx + hw, y1, cz + hw], y0 ? 'roof' : 'tall');
     K.solid([cx - ew, y1, cz - ew], [cx + ew, y1 + 0.25, cz + ew], 'roof');
   }
+  if (K.team === 0) {   // the raccoon-dog statue
+    K.disc(cx - 2.0, cz + 3.1, 0.34, 0.7);
+    K.disc(cx - 2.0, cz + 3.1, 0.22, 0.54, 'can', 0.7);
+    K.disc(cx - 2.0, cz + 2.85, 0.2, 0.5);
+  }
   if (!K.view) return;
   if (!K.model('shrine_pagoda', cx, 0, cz, PAGODA)) pagodaFallback(K, cx, cz, tiers);
   if (K.team === 0) {   // raccoon-dog statue hiding behind the pagoda
@@ -191,6 +200,7 @@ function bellPavilion(K, cx, cz) {
   K.solid([cx - 2.3, 3.4, cz - 2.3], [cx + 2.3, 3.85, cz + 2.3], 'roof');
   K.disc(cx, cz, 0.56, 0.6, 'can', 1.3);
   K.disc(cx, cz, 0.42, 0.85, 'can', 1.9);
+  K.solid([cx + 0.6, 1.75, cz - 0.13], [cx + 2.2, 2.01, cz + 0.13], 'can');   // striker log
   if (!K.view) return;
   if (K.model('shrine_bell', cx, 0, cz, BELL)) return;
   K.box([cx - 2.2, 0, cz - 2.2], [cx + 2.2, 0.06, cz + 2.2], 'stone', STONE, { solid: false, uv: 1.5 });
@@ -202,7 +212,7 @@ function bellPavilion(K, cx, cz) {
   K.geo('bronze', colored(bell.translate(cx, 1.3, cz), 0x7a5a32));
   for (let i = 0; i < 4; i++) K.geo('bronze', colored(new THREE.TorusGeometry(0.47 + i * 0.03, 0.02, 4, 20).rotateX(Math.PI / 2).translate(cx, 1.6 + i * 0.3, cz), 0x5a4224));
   // the striker log on two ropes
-  K.geo('wood', colored(new THREE.CylinderGeometry(0.13, 0.13, 1.6, 10).rotateZ(Math.PI / 2).translate(cx + 1.4, 2.0, cz), 0x8a6a4a));
+  K.geo('wood', colored(new THREE.CylinderGeometry(0.13, 0.13, 1.6, 10).rotateZ(Math.PI / 2).translate(cx + 1.4, 1.88, cz), 0x8a6a4a));
   for (const dx of [0.9, 1.9]) K.geo('rope', colored(at(new THREE.CylinderGeometry(0.015, 0.015, 1.1, 4), cx + dx, 2.6, cz), 0xd8c8a0));
 }
 

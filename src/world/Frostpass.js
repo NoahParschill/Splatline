@@ -121,6 +121,8 @@ function lodge(K) {
   K.solid([-9.3, 3.0, 14.6], [9.3, 3.3, 18], 'roof');                // porch roof = balcony
   for (const x of [-8.4, -3.6, 3.6, 8.4]) K.box([x - 0.16, 0, 14.6], [x + 0.16, 3.0, 14.92], 'logs', WHITE, { kind: 'tall', uv: 1.2 });
   for (const [x0, x1] of [[-7.4, -5.6], [5.6, 7.4]]) K.box([x0, 0, 17.3], [x1, 0.5, 17.85], 'wood', 0xb98a5e);
+  skis(K, [8.995, 9.195, 9.445, 9.645], 17.55, 0.2);               // skis leaning on the wall
+  K.solid([-9.6, 0, 16.6], [-8.9, 0.32, 17.9], 'low');             // sled
   if (!K.view) return;
   K.box([-10.2, 0, 18], [10.2, 3.6, 19.6], 'stone', WHITE, { solid: false, uv: 2.4 });
   K.box([-10.3, 3.6, 18.15], [10.3, 7.4, 19.8], 'logs', WHITE, { solid: false, uv: 1.2 });
@@ -144,7 +146,7 @@ function lodge(K) {
   cap(K, [-9.35, 4.3, 14.55], [9.35, 4.44, 14.76], 0.08, 0);
   // knee braces under the balcony, porch floor
   for (const x of [-8.4, -3.6, 3.6, 8.4]) for (const d of [-1, 1]) {
-    const g = new THREE.BoxGeometry(0.12, 1.1, 0.14).rotateZ(d * 0.75).translate(x + d * 0.38, 2.6, 14.76);
+    const g = new THREE.BoxGeometry(0.12, 0.72, 0.14).rotateZ(d * 0.785).translate(x + d * 0.41, 2.75, 14.76);
     K.geo('logs', colored(worldUV(g, 1.2), WHITE));
   }
   K.box([-9.3, 0, 14.6], [9.3, 0.04, 18], 'wood', 0xb08560, { solid: false });
@@ -158,7 +160,7 @@ function lodge(K) {
   K.box([4.25, 13.9, 21.25], [5.95, 14.15, 22.95], 'stone', 0x8e8a84, { solid: false });
   cap(K, [4.25, 13.9, 21.25], [5.95, 14.15, 22.95], 0.12, 0);
   // skis and a sled by the wall
-  [[8.95, tc], [9.15, YEL], [9.4, 0x2a2a2a], [9.6, tc]].forEach(([x, col]) => K.geo('paint', colored(new THREE.BoxGeometry(0.09, 1.75, 0.035).translate(0, 0.875, 0).rotateX(0.2).translate(x, 0, 17.55), col)));
+  [[8.95, tc], [9.15, YEL], [9.4, 0x2a2a2a], [9.6, tc]].forEach(([x, col]) => K.geo('paint', colored(new THREE.BoxGeometry(0.09, 1.75, 0.035).translate(0, 0.875, 0).rotateX(0.2).translate(x + 0.045, 0, 17.55), col)));
   K.box([-9.6, 0.25, 16.6], [-8.9, 0.32, 17.9], 'wood', 0xb3402e, { solid: false });
   for (const x of [-9.55, -8.95]) K.geo('metal', colored(boxAt([x, 0, 16.6], [x + 0.05, 0.25, 17.9]), 0x9aa3ad));
 }
@@ -169,6 +171,8 @@ function woodshed(K) {
   for (const x of [-17, -12.7]) K.box([x, 0, 15.3], [x + 0.3, 3.0, 15.6], 'logs', WHITE, { kind: 'tall', uv: 1.2 });
   K.box([-16.7, 0, 17.2], [-12.9, 1.8, 18.4], 'firewood', WHITE, { kind: 'medium', uv: 2 });
   K.round(-14.2, 16.4, 0.38, 0.62);
+  for (const x of [-15.95, -13.85]) K.box([x, 0, 15.3], [x + 0.1, 2.35, 15.42], 'logs', WHITE, { kind: 'tall', uv: 1.2 });
+  K.solid([-15.95, 2.35, 15.3], [-13.75, 2.9, 15.42], 'medium');   // the sign board, on its posts
   if (!K.view) return;
   K.box([-17, 0, 18.4], [-12.4, 3.0, 19.6], 'wood', 0x8d6a4e, { solid: false });
   K.box([-17.3, 3.0, 15.2], [-12.1, 3.25, 19.7], 'wood', DARK, { solid: false });
@@ -195,7 +199,10 @@ function hut(K) {
   K.box([-24.7, 0, 6.0], [-24.15, 1.7, 10.0], 'wood', 0x6f5038, { kind: 'medium' });
   K.box([-23.4, 0, 9.4], [-20.8, 1.05, 10.1], 'wood', 0xb98a5e);
   K.round(-18.1, 9.9, 0.36, 1.3);
+  K.solid([-18.18, 1.3, 9.82], [-18.02, 3.2, 9.98], 'can');    // stove pipe
+  skis(K, [-19.755, -19.555, -19.305], 4.62, 0.2);              // skis by the door
   if (!K.view) return;
+  for (const x of [-25.55, -16.55]) K.geo('wood', colored(worldUV(boxAt([x, 3.3, 4.5], [x + 0.1, 3.56, 11.5]), 1.6), DARK));
   const tc = TEAM[K.team];
   K.box([-25, 3.2, 5], [-17, 3.3, 11], 'wood', DARK, { solid: false });
   gable(K, -25.7, -16.3, 4.3, 11.7, 3.3, 5.5, 'x', 0.34);
@@ -222,7 +229,7 @@ function hut(K) {
   K.geo('metal', colored(at(cyl(0.01, 0.6, 4), -21, 2.95, 8), 0x222222));
   lamp(K, -21, 2.55, 8, 2.4, 7.5);
   // outside: skis leaning by the door, a snow pile on the sills
-  [[-19.8, YEL], [-19.6, tc], [-19.35, 0x2a2a2a]].forEach(([x, col]) => K.geo('paint', colored(new THREE.BoxGeometry(0.09, 1.75, 0.035).translate(0, 0.875, 0).rotateX(-0.2).translate(x, 0, 4.85), col)));
+  [[-19.8, YEL], [-19.6, tc], [-19.35, 0x2a2a2a]].forEach(([x, col]) => K.geo('paint', colored(new THREE.BoxGeometry(0.09, 1.75, 0.035).translate(0, 0.875, 0).rotateX(0.2).translate(x + 0.045, 0, 4.62), col)));
   cap(K, [-22.4, 0, 10.7], [-19.6, 1.0, 11], 0.06, 0);
   cap(K, [-24.2, 0, 5], [-22.8, 1.0, 5.3], 0.06, 0);
 }
@@ -255,7 +262,9 @@ function snowcat(K) {
   K.solid([17.2, 0, 6.8], [17.8, 0.8, 9.0], 'low');        // tiller
   K.solid([12.5, 1.0, 6.8], [16.2, 1.7, 9.0]);             // body
   K.solid([13.4, 1.7, 6.9], [15.6, 2.95, 8.9]);            // cab
+  K.solid([12.0, 1.0, 7.3], [12.5, 1.45, 8.5], 'low');      // engine nose
   if (!K.view) return;
+  if (K.model('frost_snowcat', 0, 0, 0, SNOWCAT)) return;
   const BODY = 0xe2512a;
   for (const [z0, z1] of [[6.5, 7.3], [8.5, 9.3]]) {
     K.box([12.1, 0.05, z0], [17.1, 0.95, z1], 'paint', 0x262626, { solid: false });
@@ -296,9 +305,9 @@ function terrace(K) {
   for (const [a, b] of rails) {
     const alongX = b[0] - a[0] > b[2] - a[2];
     const L = alongX ? b[0] - a[0] : b[2] - a[2];
-    for (let s = 0.02; s < L - 0.1; s += 0.2) {
+    for (let s = 0; s < L - 0.01; s += 0.155) {
       const p = alongX ? [a[0] + s, a[1], a[2]] : [a[0], a[1], a[2] + s];
-      K.box(p, alongX ? [p[0] + 0.15, 2.05, b[2]] : [b[0], 2.05, p[2] + 0.15], 'wood', 0xc99a66, { solid: false, seg: 0 });
+      K.box(p, alongX ? [Math.min(b[0], p[0] + 0.15), 2.05, b[2]] : [b[0], 2.05, Math.min(b[2], p[2] + 0.15)], 'wood', 0xc99a66, { solid: false, seg: 0 });
     }
     K.box([a[0] - 0.02, 2.05, a[2] - 0.02], [b[0] + 0.02, 2.17, b[2] + 0.02], 'wood', DARK, { solid: false });
     cap(K, [a[0] - 0.02, 2.05, a[2] - 0.02], [b[0] + 0.02, 2.17, b[2] + 0.02], 0.07, 0);
@@ -342,12 +351,30 @@ function fence(K) {
   }
 }
 
+// skis leaning on a wall: each ski is solid, in four slices that follow the lean (toward +z, dz per metre)
+function skis(K, xs, z0, dz) {
+  for (const x of xs) for (let i = 0; i < 4; i++) {
+    const y0 = i * 0.4375, y1 = y0 + 0.4375;
+    K.solid([x - 0.05, y0, z0 + dz * y0 - 0.025], [x + 0.05, y1, z0 + dz * y1 + 0.025], 'low');
+  }
+}
+
 function bench(K, x0, z0) {
-  K.box([x0, 0, z0], [x0 + 2.4, 0.5, z0 + 0.5], 'wood', 0xb98a5e);
+  K.solid([x0, 0, z0], [x0 + 2.4, 0.5, z0 + 0.5]);
+  K.solid([x0 + 0.1, 0.55, z0 + 0.46], [x0 + 2.3, 0.95, z0 + 0.565]);   // backrest
   if (!K.view) return;
+  if (K.model('frost_bench', x0, 0, z0, BENCH)) return;
+  K.box([x0, 0, z0], [x0 + 2.4, 0.5, z0 + 0.5], 'wood', 0xb98a5e, { solid: false });
   K.box([x0 + 0.1, 0.5, z0 + 0.42], [x0 + 2.3, 0.95, z0 + 0.5], 'wood', 0xb98a5e, { solid: false });
   cap(K, [x0, 0.42, z0], [x0 + 2.4, 0.5, z0 + 0.42], 0.06, -0.02);
 }
+
+// Blender models (tools/blender/frost.py -> assets/models/frost.glb): role -> [bucket, colour, uv tile]
+const PINE = { bark: ['paint', 0x5b3d27], needles: ['pine', 0x29452f, 1.5], snow: ['snow', 0xeef3fa, 4] };
+const SNOWCAT = { body: ['paint', 0xe2512a], white: ['paint', 0xf2f2f2], dark: ['paint', 0x262626], metal: ['metal', 0x4a4f55], steel: ['metal', 0x9aa1a8],
+  glass: ['paint', 0x1d2c3a], yellow: ['paint', YEL], glow: ['glow', 0xffb22e], rubber: ['paint', 0x1a1a1a], snow: ['snow', SNOW, 4] };
+const STREETLAMP = { iron: ['metal', IRON], snow: ['snow', SNOW, 4] };
+const BENCH = { wood: ['wood', 0xb98a5e, 1], iron: ['metal', IRON], snow: ['snow', SNOW, 4] };
 
 function snowman(K, x, z, hat = true) {
   K.disc(x, z, 0.6, 0.22);                    // three snowballs as stacked octagons, the hat on top
@@ -357,6 +384,8 @@ function snowman(K, x, z, hat = true) {
   if (hat) K.solid([x - 0.24, 2.3, z - 0.24], [x + 0.24, 2.69, z + 0.24], 'can');
   if (!K.view) return;
   const tc = TEAM[K.team];
+  if (K.model(hat ? 'frost_snowman_hat' : 'frost_snowman', x, 0, z, { snow: ['snow', SNOW, 4], coal: ['paint', 0x151515], carrot: ['paint', 0xf07a1e],
+    scarf: ['paint', tc], twig: ['wood', 0x4b3424, 1], hat: ['paint', 0x1d1d1d], band: ['paint', 0x8a1a1a] })) return;
   for (const [r, y] of [[0.72, 0.62], [0.52, 1.45], [0.36, 2.0]]) K.geo('snow', colored(at(new THREE.SphereGeometry(r, 22, 14), x, y, z), SNOW));
   K.geo('paint', colored(at(new THREE.ConeGeometry(0.06, 0.32, 8).rotateX(-Math.PI / 2), x, 2.0, z - 0.5), 0xf07a1e));
   for (const dx of [-0.13, 0.13]) K.geo('paint', colored(at(new THREE.SphereGeometry(0.045, 8, 6), x + dx, 2.1, z - 0.32), 0x151515));
@@ -372,20 +401,24 @@ function snowman(K, x, z, hat = true) {
 
 function firewood(K, min, max) {
   K.box(min, max, 'firewood', WHITE, { kind: 'medium', uv: 2 });
+  for (const x of [min[0] - 0.12, max[0]]) K.box([x, 0, min[2] - 0.05], [x + 0.12, max[1] + 0.25, max[2] + 0.05], 'logs', WHITE, { kind: 'medium' });
+  K.box([min[0] - 0.2, max[1] + 0.25, min[2] - 0.2], [max[0] + 0.2, max[1] + 0.33, max[2] + 0.2], 'wood', DARK, { kind: 'roof' });
   if (!K.view) return;
-  for (const x of [min[0] - 0.12, max[0]]) K.box([x, 0, min[2] - 0.05], [x + 0.12, max[1] + 0.25, max[2] + 0.05], 'logs', WHITE, { solid: false });
-  K.box([min[0] - 0.2, max[1] + 0.25, min[2] - 0.2], [max[0] + 0.2, max[1] + 0.33, max[2] + 0.2], 'wood', DARK, { solid: false });
   cap(K, [min[0] - 0.2, max[1] + 0.25, min[2] - 0.2], [max[0] + 0.2, max[1] + 0.33, max[2] + 0.2], 0.16, 0);
 }
 
 function signpost(K, x, z) {
   K.round(x, z, 0.09, 2.7);
+  for (const [y, dir] of [[1.98, -1], [1.58, 1]]) K.solid([x + dir * 0.82 - 0.75, y - 0.19, z - 0.11], [x + dir * 0.82 + 0.75, y + 0.19, z + 0.11], 'low');
+  K.solid([x - 0.11, 1.0, z - 1.57], [x + 0.11, 1.37, z - 0.07], 'low');
   if (!K.view) return;
   K.geo('wood', colored(at(cyl(0.09, 2.7, 8), x, 1.35, z), 0x6e4a30));
+  for (const [y, dir] of [[1.98, -1], [1.58, 1]]) for (const e of [0.07, 1.57]) K.geo('wood', colored(boxAt([x + dir * e - 0.01, y - 0.19, z - 0.11], [x + dir * e + 0.01, y + 0.19, z + 0.11]), 0x6e4a30));
+  K.geo('wood', colored(boxAt([x - 0.11, 1.0, z - 1.58], [x + 0.11, 1.37, z - 1.56]), 0x6e4a30));
   cap(K, [x - 0.1, 2.6, z - 0.1], [x + 0.1, 2.7, z + 0.1], 0.06, 0.02);
   // arrows: to the lift (west), to the rink (south), to the piste (east)
   // (cells point right; the *L cells point left: a sign seen from behind shows the other cell)
-  for (const [R, Lf, y, dir] of [[SIGN.lift, SIGN.liftL, 2.3, -1], [SIGN.piste, SIGN.pisteL, 1.9, 1], [SIGN.rink, SIGN.rinkL, 1.5, 0]]) {
+  for (const [R, Lf, y, dir] of [[SIGN.lift, SIGN.liftL, 1.98, -1], [SIGN.piste, SIGN.pisteL, 1.58, 1], [SIGN.rink, SIGN.rinkL, 1.18, 0]]) {
     if (dir) {
       K.geo('sign', at(panel(1.5, 0.38, signUV(dir > 0 ? Lf : R)).rotateY(Math.PI), x + dir * 0.82, y, z - 0.11));
       K.geo('sign', at(panel(1.5, 0.38, signUV(dir > 0 ? R : Lf)), x + dir * 0.82, y, z + 0.11));
@@ -400,6 +433,11 @@ function streetLamp(K, x, z) {
   K.disc(x, z, 0.16, 0.4);
   K.round(x, z, 0.085, 3.4);
   if (!K.view) return;
+  if (K.model('frost_streetlamp', x, 0, z, STREETLAMP)) {
+    lantern(K, x, 3.45, z, false);
+    cap(K, [x - 0.2, 3.72, z - 0.2], [x + 0.2, 3.76, z + 0.2], 0.06, 0);
+    return;
+  }
   K.geo('metal', colored(at(cyl(0.08, 3.2, 8), x, 1.6, z), IRON));
   K.geo('metal', colored(at(cyl(0.16, 0.4, 10), x, 0.2, z), IRON));
   lantern(K, x, 3.45, z, false);
@@ -425,6 +463,7 @@ function tree(K, x, z, h, r, seed) {
     y = y1;
   }
   if (!K.view) return;
+  if (K.model(seed % 2 ? 'frost_pine_a' : 'frost_pine_b', x, 0, z, PINE, seed * 1.3, [r / 1.25, h / 6, r / 1.25])) return;
   for (const g of pine(x, 0, z, h, r, seed)) K.geo('pine', g);
 }
 
@@ -441,7 +480,7 @@ function perimeter(K) {
   const logs = (x0, z0, x1, z1) => {
     const L = Math.hypot(x1 - x0, z1 - z0), n = Math.round(L / 0.3);
     for (let i = 0; i < n; i++) {
-      const t = (i + 0.5) / n, x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t, h = 3.05 + rnd() * 0.35, r = 0.14 + rnd() * 0.03;
+      const t = (i + 0.5) / n, x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t, h = 3.22 + rnd() * 0.2, r = 0.14 + rnd() * 0.03;
       K.geo('logs', colored(at(new THREE.CylinderGeometry(r, r, h, 7, 1, true), x, h / 2, z), new THREE.Color(0xd8cbbd).offsetHSL(0, 0, (rnd() - 0.5) * 0.08).getHex()));
       K.geo('logs', colored(at(new THREE.ConeGeometry(r, 0.3, 7, 1, true), x, h + 0.15, z), 0xbfae9c));
       K.geo('snow', colored(at(new THREE.SphereGeometry(r * 1.05, 6, 2, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.7, 1), x, h + 0.12, z), SNOW));
@@ -453,6 +492,11 @@ function perimeter(K) {
     }
   };
   logs(-30, 19.75, -10.3, 19.75); logs(10.3, 19.75, 30, 19.75);
+  // a snowy walkway behind the palisade, flush with the top of its hitbox
+  for (const [a, b] of [[[-31, 3.08, 19.85], [-10.2, 3.22, 21]], [[10.2, 3.08, 19.85], [31, 3.22, 21]], [[-31, 3.08, 0], [-29.85, 3.22, 19.85]], [[29.85, 3.08, 0], [31, 3.22, 19.85]]]) {
+    K.box(a, b, 'wood', 0x8a6a4e, { solid: false, uv: 1.6 });
+    cap(K, a, b, 0.05, 0);
+  }
   logs(-29.75, 0, -29.75, 19.6); logs(29.75, 0, 29.75, 19.6);
   sign(K, SIGN.avalanche, -29.5, 1.8, 3.2, 2.0, 0.5, 1, 0, false);
 }
@@ -482,6 +526,7 @@ function gazebo(K) {
   for (const a of [-2.85, 2.85]) for (const [b0, b1] of [[-2.72, -1.13], [1.13, 2.72]]) { rails.push([[b0, 0.6, a - 0.05], [b1, 1.5, a + 0.05]]); rails.push([[a - 0.05, 0.6, b0], [a + 0.05, 1.5, b1]]); }
   for (const [a, b] of rails) K.solid(a, b);
   K.solid([-3.4, 3.4, -3.4], [3.4, 3.75, 3.4], 'roof');
+  K.solid([-0.15, 2.88, -0.15], [0.15, 3.4, 0.15], 'can');      // lantern under the roof
   if (!K.view) return;
   K.box([-3.05, 0.55, -3.05], [3.05, 0.66, 3.05], 'wood', 0xb98a5e, { solid: false });
   for (const [a, b] of rails) {
@@ -491,6 +536,7 @@ function gazebo(K) {
       K.geo('paint', colored(at(cyl(0.035, 0.78, 6), p[0] + (alongX ? 0 : 0.03), 1.05, p[2] + (alongX ? 0.03 : 0)), TRIM));
     }
     K.box([a[0] - 0.02, 1.42, a[2] - 0.02], [b[0] + 0.02, 1.52, b[2] + 0.02], 'paint', TRIM, { solid: false });
+    K.box([a[0] + 0.01, 0.6, a[2] + 0.01], [b[0] - 0.01, 1.42, b[2] - 0.01], 'paint', darken(TRIM, 0.12), { solid: false });
     cap(K, [a[0] - 0.02, 1.42, a[2] - 0.02], [b[0] + 0.02, 1.52, b[2] + 0.02], 0.05, 0);
   }
   K.box([-3.4, 3.4, -3.4], [3.4, 3.6, 3.4], 'wood', DARK, { solid: false });
@@ -499,7 +545,7 @@ function gazebo(K) {
   K.geo('metal', colored(at(new THREE.BoxGeometry(0.9, 0.22, 0.02), 0.2, 6.65, 0), IRON));
   K.geo('metal', colored(at(new THREE.ConeGeometry(0.1, 0.3, 4).rotateZ(Math.PI / 2), -0.35, 6.65, 0), IRON));
   K.geo('metal', colored(at(cyl(0.012, 0.55, 4), 0, 3.12, 0), IRON));
-  lantern(K, 0, 2.6, 0);
+  lantern(K, 0, 3.12, 0);
   for (const [x, z] of [[-1.2, -1.6], [1.4, 0.8]]) K.geo('snow', colored(at(new THREE.SphereGeometry(0.5, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.18, 1), x, 0.66, z), SNOW));
 }
 

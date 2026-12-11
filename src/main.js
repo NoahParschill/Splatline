@@ -32,7 +32,7 @@ if (params.get('headless') === '1') {
 } else {
   // Blender-built models (weapons, props); missing ones fall back to the procedural builders
   const { loadModelLib } = await import('./world/ModelLib.js');
-  await loadModelLib(['assets/models/weapons.glb', 'assets/models/hangar.glb', 'assets/models/props.glb', 'assets/models/cove.glb', 'assets/models/starship.glb', 'assets/models/shrine.glb']);
+  await loadModelLib(['assets/models/weapons.glb', 'assets/models/hangar.glb', 'assets/models/props.glb', 'assets/models/cove.glb', 'assets/models/starship.glb', 'assets/models/shrine.glb', 'assets/models/frost.glb']);
   const { Game } = await import('./Game.js');
   const game = new Game(document.getElementById('app'), {
     seed, quality: params.get('quality') || undefined, autostart: params.get('autostart') === '1',
