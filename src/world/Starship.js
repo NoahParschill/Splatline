@@ -116,8 +116,12 @@ function console_(K, x0, z0, x1, z1, h, facing, screen, col = 0x3a4250) {
   // body + a slanted screen top facing `facing` ([nx, nz]); hitbox = the body
   K.solid([x0, 0, z0], [x1, h, z1], 'low');
   if (!K.view) return;
-  K.box([x0, 0, z0], [x1, h - 0.12, z1], 'metal', col, { solid: false });
   const [nx, nz] = facing;
+  const rot = nz < 0 ? 0 : nz > 0 ? Math.PI : nx > 0 ? -Math.PI / 2 : Math.PI / 2, along = nz !== 0;
+  const scale = [along ? x1 - x0 : z1 - z0, (h - 0.12) / 0.92, along ? z1 - z0 : x1 - x0];
+  if (!K.model('ship_console', (x0 + x1) / 2, 0, (z0 + z1) / 2, { body: ['metal', col], frame: ['metal', 0x8a92a0], dark: ['metal', 0x1a1e26], glow: ['glow', PANEL] }, rot, scale)) {
+    K.box([x0, 0, z0], [x1, h - 0.12, z1], 'metal', col, { solid: false });
+  }
   const y0 = h - 0.12, y1 = h;
   // slanted top: higher at the back
   const pts = nz !== 0
@@ -130,6 +134,15 @@ function console_(K, x0, z0, x1, z1, h, facing, screen, col = 0x3a4250) {
   K.geo('screen', colored(scr, 0xffffff));
 }
 function chair(K, x, z, rot, col = 0x2a3040) {
+  // swivel chair (starship.py chair(), sitter facing local -z): the seat as a disc on its column,
+  // the backrest (local z 0.17..0.26, x +-0.25) in three pieces that follow any turn
+  K.disc(x, z, 0.24, 0.09, 'low', 0.455);
+  K.round(x, z, 0.04, 0.455);
+  const c = Math.cos(rot), sn = Math.sin(rot), P = (lx, lz) => [x + lx * c + lz * sn, z - lx * sn + lz * c];
+  for (let i = 0; i < 3; i++) {
+    const q = [P(-0.25 + i / 6, 0.17), P(-0.25 + (i + 1) / 6, 0.17), P(-0.25 + i / 6, 0.26), P(-0.25 + (i + 1) / 6, 0.26)];
+    K.solid([Math.min(...q.map((p) => p[0])), 0.6, Math.min(...q.map((p) => p[1]))], [Math.max(...q.map((p) => p[0])), 1.08, Math.max(...q.map((p) => p[1]))], 'low');
+  }
   if (!K.view) return;
   if (K.model('ship_chair', x, 0, z, { seat: ['fabric', col], frame: ['metal', 0xd8dee8], base: ['metal', 0x3a4250] }, rot)) return;
   const parts = [
@@ -141,10 +154,17 @@ function chair(K, x, z, rot, col = 0x2a3040) {
 // Command chair in the middle of the bridge, turned toward the window (+z).
 function captainChair(K) {
   const cx = 0, cz = 19.4;
-  K.disc(cx, cz, 0.55, 1.3);
-  K.disc(-1.6, 19.0, 0.32, 1.05);           // second seat beside it
-  if (!K.view) return;
   const col = K.team ? 0x8a3a30 : 0x3a5080;
+  // the command chair and a smaller second seat beside it (starship.py captain(), scaled)
+  for (const [x, z, k] of [[cx, cz, 1], [-1.6, 19.0, 0.72]]) {
+    K.disc(x, z, 0.34 * k, 0.45 * k);
+    K.solid([x - 0.43 * k, 0.45 * k, z - 0.37 * k], [x + 0.43 * k, 0.61 * k, z + 0.41 * k], 'low');
+    K.solid([x - 0.45 * k, 0.61 * k, z - 0.44 * k], [x + 0.45 * k, 1.49 * k, z - 0.3 * k], 'low');
+    K.solid([x - 0.25 * k, 1.49 * k, z - 0.45 * k], [x + 0.25 * k, 1.68 * k, z - 0.29 * k], 'low');
+  }
+  if (!K.view) return;
+  const roles = (c) => ({ seat: ['fabric', c], frame: ['metal', 0xe8ecf2], base: ['metal', 0x3a4250], trim: ['glow', TEAM[K.team]] });
+  if (K.model('ship_captain', cx, 0, cz, roles(col)) && K.model('ship_captain', -1.6, 0, 19.0, roles(darken(col, 0.15)), 0, [0.72, 0.72, 0.72])) { captainExtras(K, cx, cz); return; }
   K.geo('metal', colored(at(new THREE.CylinderGeometry(0.3, 0.42, 0.45, 16), cx, 0.22, cz), 0x3a4250));
   K.geo('fabric', colored(at(new THREE.BoxGeometry(0.9, 0.16, 0.8), cx, 0.53, cz), col));
   K.geo('fabric', colored(at(new THREE.BoxGeometry(0.9, 0.9, 0.16), cx, 1.02, cz - 0.38), col));
@@ -157,6 +177,9 @@ function captainChair(K) {
   K.geo('metal', colored(at(new THREE.CylinderGeometry(0.18, 0.28, 0.42, 12), -1.6, 0.21, 19.0), 0x3a4250));
   K.geo('fabric', colored(at(new THREE.BoxGeometry(0.62, 0.14, 0.6), -1.6, 0.49, 19.0), darken(col, 0.15)));
   K.geo('fabric', colored(at(new THREE.BoxGeometry(0.62, 0.62, 0.12), -1.6, 0.85, 18.72), darken(col, 0.15)));
+  captainExtras(K, cx, cz);
+}
+function captainExtras(K, cx, cz) {
   if (K.team === 0) {   // the ship's cat, asleep on the seat
     const fur = 0xe0802a;
     K.geo('fabric', colored(new THREE.SphereGeometry(0.2, 14, 10).scale(1.35, 0.6, 1).translate(cx, 0.68, cz + 0.02), fur));
@@ -168,8 +191,19 @@ function captainChair(K) {
     K.geo('paint', colored(new THREE.TorusGeometry(0.03, 0.008, 6, 10).rotateY(Math.PI / 2).translate(cx + 0.52, 0.89, cz - 0.17), 0xf4f0e8));
   }
 }
-// Curved railing round the command circle (open toward the doors). Thin: no hitbox.
+// Curved railing round the command circle (open toward the doors): a thin box per post and per
+// stretch of the hand rail between two posts.
 function railing(K, cx, cz, r) {
+  for (const [a0, a1] of [[Math.PI * 1.08, Math.PI * 1.38], [Math.PI * 1.62, Math.PI * 1.92]]) {
+    const n = 7, pt = (i) => { const a = a0 + (a1 - a0) * (i / n); return [cx + Math.cos(a) * r, cz + Math.sin(a) * r]; };
+    for (let i = 0; i <= n; i++) {
+      const [x, z] = pt(i);
+      K.solid([x - 0.035, 0, z - 0.035], [x + 0.035, 0.92, z + 0.035], 'low');
+      if (i === n) continue;
+      const [x2, z2] = pt(i + 1);
+      K.solid([Math.min(x, x2) - 0.04, 0.92, Math.min(z, z2) - 0.04], [Math.max(x, x2) + 0.04, 1.04, Math.max(z, z2) + 0.04], 'low');
+    }
+  }
   if (!K.view) return;
   for (const [a0, a1] of [[Math.PI * 1.08, Math.PI * 1.38], [Math.PI * 1.62, Math.PI * 1.92]]) {
     const n = 7;
@@ -191,6 +225,9 @@ function railing(K, cx, cz, r) {
 // that sweeps down toward the corners, raked mullions. The hitbox is the flat wall behind the glass.
 function bridgeWindow(K) {
   K.solid([-16.4, 0, 24], [16.4, 5.9, 24.6], 'tall');
+  K.solid([-16.4, 0, 23.75], [16.4, 0.7, 24], 'tall');            // dado under the glass
+  K.solid([-6.4, 0.7, 23.4], [6.4, 0.86, 24], 'low');             // the central pane's sill
+  K.solid([-6.2, 4.8, 23.4], [6.2, 5.5, 24], 'roof');             // and its deep top bezel
   if (!K.view) return;
   const Z = 23.98, W = 0xd8dee8;
   K.geo('glass', colored(face([-16.4, 0.7, Z], [16.4, 0.7, Z], [16.4, 5.5, Z], [-16.4, 5.5, Z], [0, 0, -1]), 0x9ad0ff));
@@ -216,9 +253,10 @@ function bridgeWindow(K) {
   K.geo('wall', colored(boxAt([-6.4, 0.7, 23.4], [6.4, 0.86, 24.0]), W));
 }
 function holoTable(K, x, z) {
-  K.disc(x, z, 0.75, 1.0);
+  // the pedestal of starship.py holotable(): waisted, flaring out to the top
+  for (const [y0, y1, r] of [[0, 0.08, 0.55], [0.08, 0.7, 0.43], [0.7, 0.85, 0.55], [0.85, 1.0, 0.74]]) K.disc(x, z, r, y1 - y0, 'can', y0);
   if (!K.view) return;
-  K.geo('metal', colored(at(new THREE.CylinderGeometry(0.8, 0.55, 1.0, 20), x, 0.5, z), 0x3a4250));
+  if (!K.model('ship_holotable', x, 0, z, { base: ['metal', 0x3a4250], frame: ['metal', 0x8a92a0], glow: ['glow', CORE] })) K.geo('metal', colored(at(new THREE.CylinderGeometry(0.8, 0.55, 1.0, 20), x, 0.5, z), 0x3a4250));
   K.geo('glow', colored(at(new THREE.CylinderGeometry(0.7, 0.7, 0.02, 20), x, 1.01, z), darken(CORE, 0.4)));
   K.holos.push(new THREE.Vector3(x * K.s, 1.75, z * K.s));
 }
@@ -323,6 +361,7 @@ function mess(K) {   // north-east room (x 2.2..16, z 9.4..15.2)
     K.round(x, z, 0.12, 0.77);
   }
   bench(K, 4.6, 14.5, 7.8, 15.2);
+  for (const [x, z] of [[7.0, 12.4], [11.0, 11.6]]) for (let i = 0; i < 3; i++) { const a = i * 2.09 + 0.4; chair(K, x + Math.cos(a) * 1.05, z + Math.sin(a) * 1.05, -a - Math.PI / 2, 0x4a5a7a); }
   if (!K.view) return;
   K.box([2.2, 0, 10.6], [3.3, 1.0, 14.4], 'wall', 0xc8ccd4, { solid: false });
   K.box([2.15, 1.0, 10.55], [3.35, 1.1, 14.45], 'metal', 0x5a6270, { solid: false });
@@ -331,7 +370,6 @@ function mess(K) {   // north-east room (x 2.2..16, z 9.4..15.2)
   for (const [x, z] of [[7.0, 12.4], [11.0, 11.6]]) {
     K.geo('wall', colored(at(new THREE.CylinderGeometry(0.66, 0.66, 0.06, 20), x, 0.8, z), 0xe8ecf2));
     K.geo('metal', colored(at(new THREE.CylinderGeometry(0.1, 0.25, 0.77, 10), x, 0.385, z), 0x4a5260));
-    for (let i = 0; i < 3; i++) { const a = i * 2.09 + 0.4; chair(K, x + Math.cos(a) * 1.05, z + Math.sin(a) * 1.05, -a - Math.PI / 2, 0x4a5a7a); }
   }
   // tea, hot (steam rises in the view)
   K.geo('paint', colored(at(new THREE.CylinderGeometry(0.05, 0.04, 0.09, 12), 2.75, 1.145, 12.2), 0xf4f0e8));
@@ -416,7 +454,15 @@ function promenades(K) {
   // east (north half): bench at the windows, a plant, a telescope near the bow; mid-ship cover
   bench(K, 20.7, 6.0, 21.7, 8.8);
   pot(K, 17.0, 1.4);
-  K.round(21.0, 21.6, 0.07, 1.15);                                          // telescope: post and tube
+  // telescope (starship.py telescope()): tripod legs in short pieces, the post, the tube
+  for (let k = 0; k < 3; k++) {
+    const a = k * 2 * Math.PI / 3 + 0.5, fx = Math.cos(a) * 0.32, fz = Math.sin(a) * 0.32;
+    for (let i = 0; i < 3; i++) {
+      const u0 = i / 3, u1 = (i + 1) / 3, xa = 21.0 + fx * u0, xb = 21.0 + fx * u1, za = 21.6 + fz * u0, zb = 21.6 + fz * u1;
+      K.solid([Math.min(xa, xb) - 0.025, 0.9 * (1 - u1), Math.min(za, zb) - 0.025], [Math.max(xa, xb) + 0.025, 0.9 * (1 - u0), Math.max(za, zb) + 0.025], 'can');
+    }
+  }
+  K.solid([20.94, 0.9, 21.54], [21.06, 1.18, 21.66], 'can');
   K.solid([20.75, 1.18, 21.48], [21.55, 1.42, 21.72], 'can');
   K.solid([18.4, 0, -0.7], [19.8, 1.1, 0.7], 'low');
   // west (north half): cargo cases and a bench
@@ -427,10 +473,12 @@ function promenades(K) {
   K.box([18.4, 0, -0.7], [19.8, 1.1, 0.7], 'wall', 0xd8dce4, { solid: false });
   K.geo('glow', colored(boxAt([18.35, 0.9, -0.5], [18.4, 0.96, 0.5]), CORE));
   // telescope on a tripod, aimed out of the window
-  K.geo('metal', colored(at(new THREE.CylinderGeometry(0.3, 0.36, 0.1, 12), 21.0, 0.05, 21.6), 0x3a4250));
-  K.geo('metal', colored(at(new THREE.CylinderGeometry(0.05, 0.07, 1.1, 8), 21.0, 0.6, 21.6), 0x5a6270));
-  K.geo('paint', colored(new THREE.CylinderGeometry(0.09, 0.13, 0.9, 12).rotateZ(Math.PI / 2 - 0.35).translate(21.15, 1.3, 21.6), 0xe8e4dc));
-  K.geo('glass', colored(new THREE.CircleGeometry(0.12, 12).rotateY(Math.PI / 2).rotateZ(0.35).translate(21.58, 1.46, 21.6), 0x5ab8ff));
+  if (!K.model('ship_telescope', 21.0, 0, 21.6, { base: ['metal', 0x3a4250], tube: ['paint', 0xe8e4dc], frame: ['metal', 0x8a92a0], lens: ['glass', 0x5ab8ff] })) {
+    K.geo('metal', colored(at(new THREE.CylinderGeometry(0.3, 0.36, 0.1, 12), 21.0, 0.05, 21.6), 0x3a4250));
+    K.geo('metal', colored(at(new THREE.CylinderGeometry(0.05, 0.07, 1.1, 8), 21.0, 0.6, 21.6), 0x5a6270));
+    K.geo('paint', colored(new THREE.CylinderGeometry(0.09, 0.13, 0.9, 12).rotateZ(Math.PI / 2 - 0.35).translate(21.15, 1.3, 21.6), 0xe8e4dc));
+    K.geo('glass', colored(new THREE.CircleGeometry(0.12, 12).rotateY(Math.PI / 2).rotateZ(0.35).translate(21.58, 1.46, 21.6), 0x5ab8ff));
+  }
   label(K, LABEL.nowater, 0.5, 0.17, 17.0, 0.4, 1.06, 0, -1);
 }
 
@@ -441,13 +489,16 @@ function layout(K) {
   }
   K.s = 1;
   // reactor core in the middle of the atrium, under the skylight
-  K.disc(0, 0, 1.85, 6.5);
+  K.disc(0, 0, 2.0, 6.5);              // the glass column (r 1.95) with its ribs
+  K.disc(0, 0, 2.45, 0.55);             // the base ring
   if (K.view) {
-    K.geo('metal', colored(at(new THREE.CylinderGeometry(2.3, 2.5, 0.55, 32), 0, 0.275, 0), 0x3a4250));
-    K.geo('metal', colored(at(new THREE.CylinderGeometry(2.3, 2.1, 0.5, 32), 0, 6.25, 0), 0x3a4250));
+    if (!K.model('ship_core', 0, 0, 0, { base: ['metal', 0x3a4250], dark: ['metal', 0x1a1e26], frame: ['metal', 0x5a6270], pipe: ['metal', 0x8a6a3a] })) {
+      K.geo('metal', colored(at(new THREE.CylinderGeometry(2.3, 2.5, 0.55, 32), 0, 0.275, 0), 0x3a4250));
+      K.geo('metal', colored(at(new THREE.CylinderGeometry(2.3, 2.1, 0.5, 32), 0, 6.25, 0), 0x3a4250));
+      for (const y of [1.6, 3.3, 5.0]) K.geo('metal', colored(new THREE.TorusGeometry(1.97, 0.07, 6, 40).rotateX(Math.PI / 2).translate(0, y, 0), 0x5a6270));
+      for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; K.geo('metal', colored(at(new THREE.BoxGeometry(0.12, 5.5, 0.12), Math.cos(a) * 1.97, 3.3, Math.sin(a) * 1.97), 0x5a6270)); }
+    }
     K.geo('glass', colored(at(new THREE.CylinderGeometry(1.95, 1.95, 5.5, 32, 1, true), 0, 3.3, 0), 0x9ad8ff));
-    for (const y of [1.6, 3.3, 5.0]) K.geo('metal', colored(new THREE.TorusGeometry(1.97, 0.07, 6, 40).rotateX(Math.PI / 2).translate(0, y, 0), 0x5a6270));
-    for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; K.geo('metal', colored(at(new THREE.BoxGeometry(0.12, 5.5, 0.12), Math.cos(a) * 1.97, 3.3, Math.sin(a) * 1.97), 0x5a6270)); }
     K.geo('glow', colored(new THREE.RingGeometry(2.6, 2.75, 48).rotateX(-Math.PI / 2).translate(0, 0.012, 0), darken(CORE, 0.45)));
     lamp(K, 0, 3.2, 2.6, CORE, 2.2, 14); lamp(K, 0, 3.2, -2.6, CORE, 2.2, 14);
     label(K, LABEL.core, 1.6, 0.44, 0, 0.32, 2.51, 0, 1);
@@ -584,7 +635,7 @@ export function buildStarshipView(arena) {
   core2.position.copy(core.position); core2.renderOrder = 3;
   group.add(core, core2);
   // holograms over the holo tables
-  const holos = K.holos.map((p) => { const h = new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 1), M.holo); h.position.copy(p); h.renderOrder = 3; group.add(h); return h; });
+  const holos = K.holos.map((p) => { const h = new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 1), M.holo); h.name = 'holo'; h.position.copy(p); h.renderOrder = 3; group.add(h); return h; });
   // tea steam
   const steamN = 24, stG = new THREE.BufferGeometry(), stP = new Float32Array(K.steam.length * steamN * 3);
   stG.setAttribute('position', new THREE.BufferAttribute(stP, 3));
@@ -667,6 +718,7 @@ export function buildStarshipView(arena) {
     ],
     decalAmbient: 0.9,
   };
+  update(0, 0);   // the whale starts out in space, not in the middle of the ship
   group.userData = { lampSpots: [], sky, field: arena.field, sunDir: KEY_DIR, env, paintable: [M.floor], update, weapons: 'pulse' };
   return group;
 }
