@@ -16,6 +16,12 @@ export const NADE_UI = {
 };
 const WHEEL_ORDER = ['splat', 'flash', 'smoke', 'freeze'];   // index = wheel direction
 
+// power-up chips: label and colour
+export const POWER_UI = {
+  jetpack: { name: 'JETPACK', color: '#ffb347' }, broom: { name: 'BROOM', color: '#ffb347' },
+  shield: { name: 'SHIELD', color: '#7ee0ff' }, speed: { name: 'SPEED', color: '#8dff7a' },
+  rapid: { name: 'RAPID FIRE', color: '#ff7ae0' }, armor: { name: 'ARMOR', color: '#7ec8ff' }, supply: { name: 'SUPPLY', color: '#ffe07a' },
+};
 const CLASS_TAG = { spring: 'SNIPER', pump: 'PUMP', auto: 'AUTO' };
 const hex = (c) => `#${c.toString(16).padStart(6, '0')}`;
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -60,6 +66,10 @@ export class HUD {
         <div class="h-slots" data-hud="slots">${GUN_ORDER.map((g, i) => `<div data-slot="${g}"><span>${i + 1}</span>${GUNS[g].name}<b>0</b></div>`).join('')}</div>
       </div>
       <div class="h-pill" data-hud="pill">● ALIVE</div>
+      <div class="h-marks" data-hud="marks"></div>
+      <div class="h-powers" data-hud="powers"></div>
+      <div class="h-vitals" data-hud="vitals"><div class="num"><span>HP <b data-hud="hp">100</b></span><span data-hud="armor"></span></div><div class="bar"><i data-hud="hpbar"></i><em data-hud="armorbar"></em></div></div>
+      <div class="h-fpsc" data-hud="fpsc"></div>
       <div class="crosshair" data-hud="crosshair"><i></i><i></i><i></i><i></i></div>
       <div class="h-dmg" data-hud="dmg"></div>
       <div class="hitmarker" data-hud="hitmarker"><i></i><i></i><i></i><i></i></div>
@@ -72,7 +82,7 @@ export class HUD {
       <div class="h-flash" data-hud="flash"></div>
       <div class="h-wheel" data-hud="wheel">${WHEEL_ORDER.map((k, i) => `<div class="w-${NADE_UI[k].pos}" data-wheel="${i}"><i>${NADE_UI[k].icon}</i><span>${NADE_UI[k].name}</span><b data-wcount="${k}">2</b></div>`).join('')}<em data-hud="wheeldot"></em></div>
       <div class="ai-debug" data-hud="ai"></div>
-      <div class="hint" data-hud="hint">Click to play · WASD move · Shift sprint · C/Ctrl crouch (slide while sprinting) · Space jump / climb · Mouse aim · LMB fire · RMB sights · R reload · G grenade (hold G + mouse: choose) · 1/2/3 · Esc options</div>
+      <div class="hint" data-hud="hint">Click to play · WASD move · Shift sprint · C/Ctrl crouch (slide while sprinting) · Space jump / climb (hold: jetpack) · Q/E lean · Mouse aim · LMB fire · RMB sights · R reload · G grenade (hold G + mouse: choose) · 1/2/3 · X next weapon · H other hand · Esc options &amp; keys</div>
     `;
     root.appendChild(this.el);
     this.q = (k) => this.el.querySelector(`[data-hud="${k}"]`);
@@ -180,6 +190,43 @@ export class HUD {
 
   setHint(visible) { this.q('hint').style.display = visible ? '' : 'none'; }
 
+  // HP / armour bar (100 HP mode or while armoured), active power-ups, revive markers, FPS counter.
+  updateExtras(player, time, { hitMode, marks = [], fpsCounter = false, perf = null, dt = 0 }) {
+    const showHp = player.alive && (hitMode === 'hp' || player.armor > 0);
+    const v = this.q('vitals');
+    v.style.display = showHp ? 'block' : 'none';
+    if (showHp) {
+      const hp = Math.max(0, Math.round(player.hp));
+      this.q('hp').textContent = hitMode === 'hp' ? hp : '1 HIT';
+      const bar = this.q('hpbar');
+      bar.style.width = `${hitMode === 'hp' ? hp : 100}%`;
+      bar.classList.toggle('low', hitMode === 'hp' && hp < 35);
+      this.q('armor').textContent = player.armor > 0 ? `ARMOR ${hitMode === 'hp' ? Math.round(player.armor) : '✓'}` : '';
+      this.q('armorbar').style.width = `${hitMode === 'hp' ? Math.min(100, player.armor * 2) : player.armor > 0 ? 100 : 0}%`;
+    }
+    const pw = [];
+    if (player.alive) for (const k of ['jetpack', 'shield', 'speed', 'rapid']) if (player.power[k] > time) pw.push([k === 'jetpack' && this.weaponStyle === 'wand' ? 'broom' : k, player.power[k] - time]);
+    const key = pw.map(([k, t]) => `${k}${t.toFixed(0)}`).join('|');
+    if (key !== this._powKey) {
+      this._powKey = key;
+      this.q('powers').innerHTML = pw.map(([k, t]) => `<span style="--pc:${POWER_UI[k].color}">${POWER_UI[k].name}<b>${Math.ceil(t)}</b></span>`).join('');
+    }
+    const mk = this.q('marks');
+    while (mk.children.length < marks.length) mk.appendChild(document.createElement('div'));
+    while (mk.children.length > marks.length) mk.lastChild.remove();
+    marks.forEach((m, i) => {
+      const el = mk.children[i];
+      el.style.left = `${m.x}px`; el.style.top = `${m.y}px`;
+      el.className = m.cls || '';
+      const html = `${m.text}${m.progress >= 0 ? `<i><b style="width:${Math.round(m.progress * 100)}%"></b></i>` : ''}`;
+      if (el._h !== html) { el._h = html; el.innerHTML = html; }
+    });
+    const fc = this.q('fpsc');
+    fc.style.display = fpsCounter ? 'block' : 'none';
+    this._fpsAcc = (this._fpsAcc || 0) + dt;
+    if (fpsCounter && perf && this._fpsAcc > 0.25) { this._fpsAcc = 0; fc.textContent = `${perf.stats().fps.toFixed(0)} FPS`; }
+  }
+
   update(dt, { perf, player, players, points, ai, ads, time, roundTime, prompt, hz = 144, wheel = null, fx = null }) {
     const a = player.ammo;
     const st = this.weaponStyle, wand = st === 'wand';
@@ -206,11 +253,11 @@ export class HUD {
     if (this.bannerTimer <= 0) this.q('banner').classList.remove('show');
 
     // shield / status / prompt
-    const sh = player.shielded(time) ? player.shieldUntil - time : 0;
+    const sh = player.shielded(time) && player.shieldUntil > time ? player.shieldUntil - time : 0;
     const shEl = this.q('shield');
     shEl.style.display = sh > 0 ? '' : 'none';
     if (sh > 0) shEl.querySelector('b').textContent = sh.toFixed(1);
-    const status = !player.alive ? 'OUT' : sh > 0 ? 'SHIELD' : 'ALIVE';
+    const status = !player.alive ? (player.downed ? 'DOWNED' : 'OUT') : player.shielded(time) ? 'SHIELD' : 'ALIVE';
     this.q('status').textContent = status;
     this.q('status').className = `h-chip ${status.toLowerCase()}`;
     this.q('pill').textContent = `● ${status}`;
@@ -243,12 +290,12 @@ export class HUD {
     this.q('deaths').textContent = player.stats.deaths;
     this.q('score').textContent = ffa ? `${points.kills[me] ?? 0}/${points.target}` : String(points.score[me] ?? 0).padStart(4, '0');
 
-    const boardKey = live.map((p) => `${p.id}${p.alive}${p.joining}${p.stats.eliminations}${points.score[p.id]}${points.kills[p.id]}${p.shielded(time) ? 's' : ''}`).join('|');
+    const boardKey = live.map((p) => `${p.id}${p.alive}${p.downed}${p.joining}${p.stats.eliminations}${points.score[p.id]}${points.kills[p.id]}${p.shielded(time) ? 's' : ''}`).join('|');
     if (boardKey !== this._boardKey) {
       this._boardKey = boardKey;
       const rows = ffa ? [...live].sort((a, b) => (points.kills[b.id] ?? 0) - (points.kills[a.id] ?? 0)) : live;
       this.q('board').innerHTML = rows.map((p) => {
-        const st = p.joining ? 'NEXT' : p.alive ? (p.shielded(time) ? 'SHIELD' : '') : 'OUT';
+        const st = p.joining ? 'NEXT' : p.alive ? (p.shielded(time) ? 'SHIELD' : '') : p.downed ? 'DOWN' : 'OUT';
         const tag = p.human && p.id !== me ? ' ●' : '';
         return `<div class="${p.alive ? '' : 'out'}${p.id === me ? ' me' : ''}"><i style="background:${hex(p.color)}"></i><span>${esc(p.name)}${tag}</span><em>${st}</em><b>${ffa ? points.kills[p.id] ?? 0 : p.stats.eliminations}</b><b>${ffa ? p.stats.deaths : points.score[p.id] ?? 0}</b></div>`;
       }).join('');

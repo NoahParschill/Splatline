@@ -12,6 +12,8 @@ export class Loop {
     this.running = false;
     this.ticks = 0;
     this._raf = 0;
+    this.fpsLimit = 0;      // render at most this many frames per second (0 = every display frame)
+    this._lastFrame = 0;
     this._frame = this._frame.bind(this);
   }
 
@@ -30,6 +32,12 @@ export class Loop {
   _frame() {
     if (!this.running) return;
     this._raf = requestAnimationFrame(this._frame);
+    if (this.fpsLimit > 0) {
+      // skip display frames until the next one is due (a little early is fine: rAF is quantised)
+      const now = performance.now(), due = 1000 / this.fpsLimit;
+      if (now - this._lastFrame < due - 1.5) return;
+      this._lastFrame = now - Math.min(due, Math.max(0, now - this._lastFrame - due));
+    }
     const dt = this.clock.delta();
     this.acc += dt;
     let n = 0;

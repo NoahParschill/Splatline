@@ -1,6 +1,7 @@
 // Browser game: renders the deterministic Sim, maps human input to commands, owns HUD/options/audio.
 import * as THREE from 'three';
-import { Sim } from './core/Sim.js';
+import { Sim, REVIVE } from './core/Sim.js';
+import { oneHanded } from './weapon/Guns.js';
 import { Loop, TICK_DT } from './core/Loop.js';
 import { Clock } from './core/Clock.js';
 import { Input } from './core/Input.js';
@@ -15,6 +16,7 @@ import { PaintMarks } from './world/PaintMarks.js';
 import { PaintLayer } from './world/PaintLayer.js';
 import { Tracers } from './world/Tracers.js';
 import { GrenadeView } from './world/GrenadeView.js';
+import { PickupView } from './world/PickupView.js';
 import { CharacterView } from './actor/CharacterView.js';
 import { ANIMATION_NAMES } from './actor/AnimationController.js';
 import { ViewModel } from './weapon/ViewModel.js';
@@ -23,12 +25,11 @@ import { NADES } from './weapon/Grenades.js';
 import { Perf } from './perf/Perf.js';
 import { Quality } from './perf/Quality.js';
 import { analyzeBudget, measureDisplayHz } from './perf/FrameBudget.js';
-import { HUD } from './ui/HUD.js';
+import { HUD, POWER_UI } from './ui/HUD.js';
 import { Options } from './ui/Options.js';
 import { loadSettings, saveSettings } from './ui/Settings.js';
 import { NetClient, NetSim, netUrl } from './net/NetSim.js';
 
-const BASE_FOV = 75;
 
 export class Game {
   constructor(container, { seed = 1234, quality, aiEnabled = true, autostart = false } = {}) {
@@ -36,12 +37,14 @@ export class Game {
     this.seed = seed;
     this.touch = isTouchDevice();
     document.body.classList.toggle('touch', this.touch);
-    this.settings = loadSettings();
-    // PC (a mouse is the main pointer, also on laptops with a touch screen): always start on Ultra.
-    // Phones and tablets keep their saved preset (default High). A ?quality= URL parameter still wins (tests).
+    // A PC (a mouse is the main pointer, also on laptops with a touch screen) and a phone / tablet
+    // keep separate settings. Default preset: Ultra on a PC, High on touch devices. A ?quality=
+    // URL parameter still wins (tests).
     const pc = !this.touch || !!window.matchMedia?.('(pointer: fine)').matches;
-    this.quality = new Quality(quality || (pc ? 'ultra' : this.settings.preset || 'high'));
-    if (!quality && !pc && this.settings.overrides && Object.keys(this.settings.overrides).length) this.quality.override(this.settings.overrides);
+    this.device = pc ? 'pc' : 'touch';
+    this.settings = loadSettings(this.device);
+    this.quality = new Quality(quality || this.settings.preset || (pc ? 'ultra' : 'high'));
+    if (!quality && this.settings.overrides && Object.keys(this.settings.overrides).length) this.quality.override(this.settings.overrides);
     this.aiEnabled = aiEnabled;
     this.fxRng = new Rng(seed ^ 0xabcdef);
 
@@ -66,7 +69,7 @@ export class Game {
     const urlMap = new URLSearchParams(location.search).get('map');
     if (urlMap && MAPS[urlMap]) this.settings.map = urlMap;
 
-    this.camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.03, 400);
+    this.camera = new THREE.PerspectiveCamera(this.settings.fov || 75, 1, 0.03, 400);
     this.camera.layers.enable(1);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
@@ -78,6 +81,7 @@ export class Game {
     this.fx = new PaintSplat(this.scene, this.paintMarks, this.fxRng, this.paintLayer);
     this.tracers = new Tracers(this.scene);
     this.grenadeView = new GrenadeView(this.scene);
+    this.pickupView = new PickupView(this.scene);
     this.viewModel = new ViewModel(this.camera, this.mats);
     this.audio = new GameAudio();
     this.audio.setVolume(this.settings.volume);
@@ -88,6 +92,7 @@ export class Game {
     this.input.mouseSensitivity = this.settings.mouse;
     this.input.touchSensitivity = this.settings.touchSens;
     this.input.invertY = this.settings.invertY;
+    this.input.setBindings(this.settings.keys);
     this.input.attachDesktop(window, this.renderer.domElement);
     this.ui = document.createElement('div');
     this.ui.className = 'ui-root';
@@ -99,7 +104,9 @@ export class Game {
     this.touchUI.setScale(this.settings.touchScale);
     if (this.touch) this.hud.setHint(false);
     this.options = new Options(this.ui, {
-      quality: this.quality, input: this.input, touch: this.touchUI, hud: this.hud, audio: this.audio, settings: this.settings,
+      quality: this.quality, input: this.input, touch: this.touchUI, hud: this.hud, audio: this.audio, settings: this.settings, device: this.device,
+      onRules: (r) => { if (this.sim?.net) this.sim.configure(r); else this.newMatch(); },
+      onFps: (n) => { this.loop.fpsLimit = n; },
       onClose: () => { this.paused = false; this.input.enabled = true; },
       onChange: () => this.applyQuality(),
       onBots: (n) => { if (this.sim?.net) this.sim.configure({ bots: n }); else this.newMatch(); },
@@ -131,6 +138,7 @@ export class Game {
     this.perf = new Perf(240);
     this.clock = new Clock();
     this.loop = new Loop({ step: (dt) => this.step(dt), render: (a, dt) => this.render(a, dt), clock: this.clock });
+    this.loop.fpsLimit = this.settings.fpsLimit || 0;
     this.paused = !autostart;
     this.netUrl = new URLSearchParams(location.search).get('net') || netUrl();
     this.pendingEdges = {};
@@ -152,7 +160,8 @@ export class Game {
   // Local match (solo): co-op vs 1-6 bots or free-for-all with 3 bots.
   newMatch() {
     this.leaveNet(false);
-    const sim = new Sim({ seed: this.seed, bots: this.settings.bots, difficulty: this.settings.difficulty, mode: this.settings.mode, map: this.settings.map, humans: [{ name: 'You' }] });
+    const st = this.settings;
+    const sim = new Sim({ seed: this.seed, bots: st.bots, difficulty: st.difficulty, mode: st.mode, map: st.map, hitMode: st.hitMode, powerups: st.powerups, humans: [{ name: 'You' }] });
     for (const c of sim.ai) c.frozen = !this.aiEnabled;
     this.attachSim(sim);
   }
@@ -166,7 +175,7 @@ export class Game {
     this.setArena(sim.arena);
     sim.onRoster = () => this.syncViews();
     this.syncViews();
-    this.paintMarks.clear(); this.paintLayer.clear(); this.fx.clear(); this.tracers.clear(); this.grenadeView.clear();
+    this.paintMarks.clear(); this.paintLayer.clear(); this.fx.clear(); this.tracers.clear(); this.grenadeView.clear(); this.pickupView.clear();
     this.look = { yaw: this.me.yaw, pitch: 0, dx: 0, dy: 0 };
     this.stepDist = new Map();
     this.prev = {};
@@ -215,6 +224,7 @@ export class Game {
     if (style === this.weaponStyle) return;
     this.weaponStyle = style;
     this.viewModel.setStyle(style);
+    this.pickupView?.setStyle(style);
     this.hud.setWeaponStyle(style);
     this.tracers.setStyle(style === 'wand' ? 'spell' : style === 'blaster' || style === 'pulse' ? 'laser' : 'gun');
     if (this.views?.length) {   // characters carry the other weapons now
@@ -263,7 +273,7 @@ export class Game {
         const sub = ffa ? `${k} / ${this.sim.points.target} KILLS` : e.zone === 'head' ? 'HEADSHOT +150' : nade ? 'GRENADE +75' : 'ELIMINATION +100';
         this.hud.banner(`${e.target.name.toUpperCase()} OUT`, 1.6, sub, 'good');
       }
-      if (isMe(e.target)) { this.audio.play('out'); this.hud.banner('ELIMINATED', 2.4, `PAINTED BY ${e.shooter.name.toUpperCase()}`, 'bad'); this.hud.direction(this.angleTo(e.shooter.pos), true); }
+      if (isMe(e.target)) { this.audio.play('out'); this.hud.banner(e.target.downed ? 'DOWNED' : 'ELIMINATED', 2.4, `PAINTED BY ${e.shooter.name.toUpperCase()}`, 'bad'); this.hud.direction(this.angleTo(e.shooter.pos), true); }
     });
     ev.on('bounce', (e) => {
       this.fx.burst(e.point, new THREE.Vector3(0, 1, 0), e.shooter.color, 0.6);
@@ -300,6 +310,33 @@ export class Game {
       this.hud.banner(won ? 'YOU WIN' : `${e.winner.name.toUpperCase()} WINS`, 5.5, `${this.sim.points.target} KILLS · NEXT MATCH IN 6 S`, won ? 'good' : 'bad');
       this.audio.play('round');
     });
+    ev.on('damage', (e) => {
+      if (isMe(e.shooter)) { this.hud.hitMarker(false); this.audio.play('hitmarker'); }
+      if (isMe(e.target)) { this.audio.play('hurt'); this.hud.direction(this.angleTo(e.shooter.pos), true); }
+      const view = this.views[e.target.id];
+      if (view && e.zone !== 'grenade') this.fx.character(view, e.point, e.shooter.color, { scale: 0.7, blobs: 1 });
+    });
+    ev.on('armorBreak', (e) => {
+      this.fx.burst(e.point, new THREE.Vector3(0, 1, 0), 0x7ec8ff, 0.8);
+      this.audio.play('armorBreak', { pos: e.point });
+      if (isMe(e.shooter)) this.hud.banner('ARMOR', 0.8, 'THEIR ARMOR TOOK IT');
+      if (isMe(e.target)) this.hud.banner('ARMOR BROKEN', 1.2, 'THAT WAS CLOSE', 'bad');
+    });
+    ev.on('pickup', (e) => {
+      this.audio.play('pickup', { pos: isMe(e.actor) ? null : e.actor.pos });
+      this.pickupView?.flash(e.spot);
+      if (isMe(e.actor)) {
+        const k = e.type === 'jetpack' && this.weaponStyle === 'wand' ? 'broom' : e.type;
+        const sub = { jetpack: 'HOLD SPACE TO FLY', broom: 'HOLD SPACE TO FLY', shield: 'NOTHING GETS THROUGH', speed: 'FASTER FEET', rapid: 'DOUBLE FIRE RATE', armor: this.sim.hitMode === 'hp' ? '+50 ARMOR' : 'STOPS ONE HIT', supply: 'AMMO, GRENADES & HEALTH' }[k];
+        this.hud.banner(POWER_UI[k].name, 1.4, sub, 'gold');
+      }
+    });
+    ev.on('revive', (e) => {
+      this.audio.play('revive', { pos: isMe(e.actor) ? null : e.actor.pos });
+      if (isMe(e.actor)) this.hud.banner('REVIVED', 1.6, e.by ? `BY ${e.by.name.toUpperCase()}` : '', 'good');
+      else if (e.by && isMe(e.by)) this.hud.banner(`${e.actor.name.toUpperCase()} IS BACK`, 1.4, 'REVIVE', 'good');
+      this.views[e.actor.id]?.clearSplats();
+    });
     ev.on('grenadeThrow', (e) => this.audio.play('grenadeThrow', { pos: at(e.owner) }));
     ev.on('grenadeBounce', (e) => this.audio.play('grenadeBounce', { pos: e.point }));
     ev.on('grenadeBurst', (e) => {
@@ -320,7 +357,7 @@ export class Game {
     await client.connect();
     const ans = client.wait(['welcome', 'error']);
     if (code) client.send({ t: 'join', code: String(code), name });
-    else client.send({ t: 'create', name, mode: this.settings.mode, bots: this.settings.bots, difficulty: this.settings.difficulty, map: this.settings.map });
+    else client.send({ t: 'create', name, mode: this.settings.mode, bots: this.settings.bots, difficulty: this.settings.difficulty, map: this.settings.map, hitMode: this.settings.hitMode, powerups: this.settings.powerups });
     const m = await ans;
     if (m.t === 'error') { client.close(); throw new Error(m.msg); }
     this.leaveNet(false);
@@ -520,7 +557,7 @@ export class Game {
     if (this.paused) {
       // online matches keep running while the menu is open (the player just stands still)
       if (!this.sim.net) return;
-      cmd.moveX = 0; cmd.moveY = 0; cmd.fire = false; cmd.aim = false; cmd.sprint = false;
+      cmd.moveX = 0; cmd.moveY = 0; cmd.fire = false; cmd.aim = false; cmd.sprint = false; cmd.fly = false; cmd.leanL = false; cmd.leanR = false;
       this.sim.step(dt);
       return;
     }
@@ -530,6 +567,8 @@ export class Game {
     cmd.moveX = s.moveX || 0; cmd.moveY = s.moveY || 0;
     cmd.fire = !!s.fire || (this.options.autoFire && this.touch && this.crosshairOnEnemy());
     cmd.aim = !!s.aim; cmd.crouch = !!s.crouch; cmd.sprint = !!s.sprint;
+    cmd.fly = !!s.jumpHeld; cmd.leanL = !!s.leanL; cmd.leanR = !!s.leanR;
+    cmd.lefty = this.settings.hand === 'left';
     // edges: deliver once
     const e = this.pendingEdges;
     for (const k of ['reload', 'jump', 'nextWeapon', 'grenade', 'slide']) if (e[k]) { cmd[k] = true; e[k] = false; }
@@ -564,10 +603,15 @@ export class Game {
     if (s.weaponSlot >= 0) this.pendingEdges.weaponSlot = s.weaponSlot;
     if (s.nadeType >= 0) this.pendingEdges.nadeType = s.nadeType;
     if (s.nadeCycle) this.pendingEdges.nadeType = (NADES.indexOf(this.me.nadeType) + 1) % NADES.length;
+    if (s.hand && !this.paused) {
+      this.settings.hand = this.settings.hand === 'left' ? 'right' : 'left';
+      saveSettings(this.settings);
+      if (oneHanded(this.me.gun, this.weaponStyle)) this.hud.banner(this.settings.hand === 'left' ? 'LEFT HAND' : 'RIGHT HAND', 0.8);
+    }
 
     const sim = this.sim;
     const me = this.me;
-    if (!this.paused && me.alive) {
+    if (!this.paused) {
       // look applied at render rate for responsiveness; ADS slows it proportionally to zoom
       const zoom = 1 + (this.adsZoom(me) - 1) * me.ads;
       this.look.yaw -= s.lookDX / zoom;
@@ -583,13 +627,14 @@ export class Game {
     const sprintBob = me.sprinting ? Math.sin(sim.time * 13) * 0.025 : 0;
     this.camera.position.set(pos.x, pos.y + me.eyeHeight - kick * 0.07 + Math.abs(sprintBob), pos.z);
     this.camera.rotation.set(this.look.pitch + me.recoil * 0.5 - kick * 0.05, this.look.yaw, -0.09 * me.slideBlend + sprintBob * 0.3);
-    if (!me.alive) {
-      // death cam: sink and tilt
-      const k = Math.min(1, (sim.time - me.lastHitTime) / 0.8);
-      this.camera.position.y = pos.y + me.eyeHeight * (1 - 0.6 * k);
-      this.camera.rotation.z = 0.5 * k;
-    }
+    if (me.alive) {
+      // leaning: the eye moves sideways (sim) and the view rolls a little
+      this.camera.position.x += me.leanX; this.camera.position.z += me.leanZ;
+      this.camera.rotation.z -= 0.16 * me.lean;
+      this.spec = null;
+    } else this.spectate(me, pos, frameDt, s);
     const zoom = 1 + (this.adsZoom(me) - 1) * me.ads;
+    const BASE_FOV = this.baseFov;
     const fov = BASE_FOV / zoom + 6 * (me.sprinting ? 1 : 0) * (1 - me.ads) + 8 * me.slideBlend;
     this.fovNow = this.fovNow === undefined ? fov : this.fovNow + (fov - this.fovNow) * (1 - Math.exp(-frameDt * 14));
     const f = me.ads > 0.01 ? BASE_FOV / zoom : this.fovNow;   // ADS FOV is exact (sight alignment tests)
@@ -601,7 +646,7 @@ export class Game {
     for (let i = 0; i < this.views.length; i++) {
       const v = this.views[i], p = sim.players[i];
       if (!v || !p) continue;
-      const show = i !== this.meId && !p.left && !p.joining;   // first person: own body hidden
+      const show = (i !== this.meId || (!p.alive && this.spec?.free)) && !p.left && !p.joining;   // first person: own body hidden (seen while spectating)
       v.root.visible = show; v.paint.visible = show;
       if (show) v.update(p, alpha, frameDt, sim.time);
     }
@@ -609,6 +654,7 @@ export class Game {
     this.fx.trail(sim.ballistics.balls);
     this.camera.updateMatrixWorld();
     this.tracers.update(sim.ballistics.balls, alpha, frameDt, this.camera.position);
+    this.pickupView.update(sim.pickups, sim.time, frameDt);
     this.grenadeView.update(sim.grenades.list, alpha, frameDt, sim.time, { clouds: sim.grenades.clouds, players: sim.players, camera: this.camera, meId: me.id });
     this.updateAudio(me, frameDt);
     this.checkNearMisses(me);
@@ -628,13 +674,16 @@ export class Game {
     let prompt = mp ? (this.touch ? `CLIMB · ${mp.kind.toUpperCase()}` : `▲ ${mp.kind === 'climb' ? 'CLIMB' : 'VAULT'}  ·  SPACE`) : '';
     if (!me.alive) {
       if (me.respawnAt > sim.time) prompt = `RESPAWN IN ${(me.respawnAt - sim.time).toFixed(1)}`;
+      else if (me.downed) prompt = me.reviveT > 0 ? 'BEING REVIVED …' : `DOWNED · A TEAMMATE CAN REVIVE YOU · ${Math.max(0, me.downUntil - sim.time).toFixed(0)} S`;
       else if (me.joining || sim.mode !== 'ffa') prompt = me.joining ? 'YOU ENTER AT THE NEXT ROUND' : 'OUT · WAITING FOR THE NEXT ROUND';
-    }
+      if (this.spec?.free && !this.touch) prompt += '  ·  FREE CAM: WASD · SPACE / C · SHIFT';
+    } else if (me.power.jetpack > sim.time && !mp) prompt = this.weaponStyle === 'wand' ? 'BROOM · HOLD SPACE TO RISE' : 'JETPACK · HOLD SPACE TO RISE';
     // grenade effects on the own view: flash (white), freeze (frost at the edges), standing in smoke (grey)
     const t = sim.time, alive = me.alive;
     const blind = alive && me.blindUntil > t ? me.blindK * Math.min(1, (me.blindUntil - t) / (me.blindDur * 0.65)) : 0;
     const frost = alive && me.slowUntil > t ? Math.min(1, (me.slowUntil - t) / 0.6) : 0;
     const smoke = this.grenadeView.smokeAt(this.camera.position, sim.grenades.clouds);
+    this.hud.updateExtras(me, sim.time, { hitMode: sim.hitMode, marks: this.worldMarks(me), fpsCounter: this.settings.fpsCounter, perf: this.perf, dt: frameDt });
     this.hud.update(frameDt, {
       perf: this.perf, player: me, players: sim.players, points: sim.points, ai: this.aiDebugText(), ads: me.ads,
       time: sim.time, roundTime: sim.time - sim.roundStartTime, prompt,
@@ -669,6 +718,56 @@ export class Game {
       const stride = a.sprinting ? 2.6 : 2.1;
       if (d > stride) { this.stepDist.set(a, 0); this.audio.play('step', { pos: a === me ? null : a.pos, gain: a === me ? 0.6 : a.crouch > 0.5 ? 0.3 : 1 }); } else this.stepDist.set(a, d);
     }
+  }
+
+  get baseFov() { return this.settings.fov || 75; }
+
+  // Out of play: a moment of death cam, then a free camera (WASD, Space up, C down, Shift fast).
+  spectate(me, pos, dt, s) {
+    const since = this.sim.time - me.lastHitTime;
+    if (!this.spec) this.spec = { free: false, pos: new THREE.Vector3() };
+    const sp = this.spec;
+    if (!sp.free) {
+      const k = Math.min(1, since / 0.8);
+      this.camera.position.y = pos.y + me.eyeHeight * (1 - 0.6 * k);
+      this.camera.rotation.z = 0.5 * k;
+      if (since > 1.2 || me.joining) { sp.free = true; sp.pos.copy(this.camera.position); sp.pos.y += 0.6; }
+      return;
+    }
+    if (!this.paused) {
+      const fast = s.sprint ? 16 : 7;
+      const cy = Math.cos(this.look.yaw), sy = Math.sin(this.look.yaw), cp = Math.cos(this.look.pitch), spch = Math.sin(this.look.pitch);
+      const fx = -sy * cp, fy = spch, fz = -cy * cp;          // view direction
+      const rx = cy, rz = -sy;                                 // right
+      const up = (s.jumpHeld ? 1 : 0) - (s.crouch ? 1 : 0);
+      sp.pos.x += (fx * (s.moveY || 0) + rx * (s.moveX || 0)) * fast * dt;
+      sp.pos.y += (fy * (s.moveY || 0) + up) * fast * dt;
+      sp.pos.z += (fz * (s.moveY || 0) + rz * (s.moveX || 0)) * fast * dt;
+      const b = this.sim.occ.bounds;
+      sp.pos.x = clamp(sp.pos.x, b.minX - 12, b.maxX + 12);
+      sp.pos.z = clamp(sp.pos.z, b.minZ - 12, b.maxZ + 12);
+      sp.pos.y = clamp(sp.pos.y, 0.3, 40);
+    }
+    this.camera.position.copy(sp.pos);
+    this.camera.rotation.set(this.look.pitch, this.look.yaw, 0);
+  }
+
+  // Screen markers: downed teammates (revive progress), and yourself while you wait for one.
+  worldMarks(me) {
+    const out = [];
+    if (this.sim.mode === 'ffa') return out;
+    const w = this.container.clientWidth || window.innerWidth, h = this.container.clientHeight || window.innerHeight;
+    const v = this._mv || (this._mv = new THREE.Vector3());
+    for (const p of this.sim.players) {
+      if (!p || !p.downed || p.left || p.team !== me.team) continue;
+      if (p === me && !this.spec?.free) continue;
+      v.set(p.pos.x, p.pos.y + 0.9, p.pos.z).project(this.camera);
+      if (v.z > 1 || Math.abs(v.x) > 1.1 || Math.abs(v.y) > 1.1) continue;
+      const left = Math.max(0, p.downUntil - this.sim.time);
+      const d = this.camera.position.distanceTo(p.pos);
+      out.push({ x: (v.x + 1) / 2 * w, y: (1 - v.y) / 2 * h, text: `${p === me ? 'YOU' : 'REVIVE ' + p.name.toUpperCase()} · ${left.toFixed(0)}S${p === me ? '' : ` · ${d.toFixed(0)}M`}`, progress: p.reviveT / REVIVE.time, cls: p === me ? 'me' : '' });
+    }
+    return out;
   }
 
   // Screen angle (0 = ahead, + = right) from the camera to a world point.

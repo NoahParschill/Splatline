@@ -16,6 +16,7 @@
 import * as THREE from 'three';
 import { GUN_ORDER } from '../weapon/Guns.js';
 import { NADES } from '../weapon/Grenades.js';
+import { POWERUPS } from '../core/Pickups.js';
 import { TICK_DT } from '../core/Loop.js';
 
 export const NET = {
@@ -29,7 +30,7 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 const r2 = (v) => Math.round(v * 100) / 100;
 
 // ---- commands -------------------------------------------------------------------------------
-const CMD_BITS = ['fire', 'aim', 'crouch', 'sprint', 'slide', 'jump', 'reload', 'grenade', 'nextWeapon'];
+const CMD_BITS = ['fire', 'aim', 'crouch', 'sprint', 'slide', 'jump', 'reload', 'grenade', 'nextWeapon', 'fly', 'leanL', 'leanR', 'lefty'];
 
 export function packCmd(c) {
   let b = 0;
@@ -69,7 +70,7 @@ export function snapshotOf(sim, acks = null) {
     const a = p.ammo;
     players.push([
       p.id, r3(p.pos.x), r3(p.pos.y), r3(p.pos.z), r3(p.yaw), r3(p.pitch),
-      (p.alive ? 1 : 0) | (p.sprinting ? 2 : 0) | (p.onGround ? 4 : 0) | (p.joining ? 8 : 0),
+      (p.alive ? 1 : 0) | (p.sprinting ? 2 : 0) | (p.onGround ? 4 : 0) | (p.joining ? 8 : 0) | (p.leftHand ? 16 : 0) | (p.downed ? 32 : 0),
       r2(p.crouch), r2(p.slideBlend), r2(p.ads),
       GUN_ORDER.indexOf(p.weaponId), p.states.state,
       r2(Math.max(0, p.shieldUntil - t)),
@@ -83,12 +84,18 @@ export function snapshotOf(sim, acks = null) {
       // everybody else on the server clock
       r3(acks && acks[p.id] !== undefined ? acks[p.id] * TICK_DT : t),
       p.slowUntil > t ? r2(p.slowUntil - t) : 0,
+      r2(p.lean), Math.round(p.hp), Math.round(p.armor),
+      ['jetpack', 'shield', 'speed', 'rapid'].map((k) => (p.power[k] > t ? r2(p.power[k] - t) : 0)),
+      p.downed ? [r2(Math.max(0, p.downUntil - t)), r2(p.reviveT)] : 0,
+      r2(p.crouchH),
     ]);
   }
   const pts = sim.points;
   return {
     t: 'snap', tick: sim.tick, time: r3(t), round: pts.round, roundT: r2(t - sim.roundStartTime),
     p: players, acks,
+    pk: sim.pickups ? sim.pickups.list.map((k) => [r2(k.pos.x), r2(k.pos.z), k.type ? POWERUPS.indexOf(k.type) : -1, r2(Math.max(0, k.readyAt - t)), sim.pickups.enabled ? 1 : 0, r2(k.pos.y)]) : null,
+    hm: sim.hitMode,
     sc: { score: pts.score, kills: pts.kills, rounds: pts.rounds, winner: pts.winner, target: pts.target, feed: pts.feed.slice(-5).map((f) => [f.t, f.shooter, f.target, f.zone]) },
   };
 }
@@ -97,8 +104,9 @@ export function snapshotOf(sim, acks = null) {
 export const P = {
   id: 0, x: 1, y: 2, z: 3, yaw: 4, pitch: 5, flags: 6, crouch: 7, slide: 8, ads: 9, weapon: 10, state: 11,
   shield: 12, mantle: 13, reload: 14, vx: 15, vy: 16, vz: 17, grenades: 18, mag: 19, reserve: 20, respawnIn: 21,
-  elims: 22, deaths: 23, ts: 24, frozen: 25,
+  elims: 22, deaths: 23, ts: 24, frozen: 25, lean: 26, hp: 27, armor: 28, power: 29, down: 30, crouchH: 31,
 };
+export const POWER_KEYS = ['jetpack', 'shield', 'speed', 'rapid'];
 
 // ---- events ---------------------------------------------------------------------------------
 const v3 = (v) => [r3(v.x), r3(v.y), r3(v.z)];
@@ -121,6 +129,11 @@ export function packEvent(type, e) {
     case 'roundEnd': return { k: type, winner: e.winner, timeout: !!e.timeout };
     case 'matchEnd': return { k: type, winner: e.winner.id, kills: e.kills };
     case 'respawn': return { k: type, id: e.actor.id };
+    case 'damage': return { k: type, tg: e.target.id, sh: e.shooter.id, z: e.zone, p: v3(e.point), a: e.amount, hp: e.hp };
+    case 'armorBreak': return { k: type, tg: e.target.id, sh: e.shooter.id, p: v3(e.point) };
+    case 'pickup': return { k: type, o: e.actor.id, ty: POWERUPS.indexOf(e.type), sp: e.spot };
+    case 'revive': return { k: type, o: e.actor.id, by: e.by.id };
+    case 'bleedOut': return { k: type, o: e.actor.id };
     case 'grenadeThrow': return { k: type, o: e.owner.id, p: v3(e.grenade.pos), v: v3(e.grenade.vel), ty: NADES.indexOf(e.grenade.type) };
     default: return null;
   }

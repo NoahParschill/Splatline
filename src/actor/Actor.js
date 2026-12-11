@@ -10,11 +10,23 @@ import { clamp, DEG, dirFromYawPitch, segmentAABB } from '../core/math.js';
 export const ACTOR = {
   radius: 0.36,
   height: 1.8,
-  crouchHeight: 1.25,
+  crouchHeight: 0.98,    // crouched in the open; next to low cover lower still (see coverCrouch)
+  crouchMin: 0.74,       // lowest crouch (behind cover just tall enough to hide the head)
   slideHeight: 1.1,
   eyeStand: 1.62,
-  eyeCrouch: 1.12,
+  eyeCrouch: 0.84,       // crouchHeight - 0.14
   eyeSlide: 0.92,
+  leanDist: 0.42,        // Q / E: eye and head move this far sideways ...
+  leanRate: 6,           // ... at this rate (1/s)
+  maxHp: 100,            // 100 HP mode
+  regenDelay: 5,         // s without damage before health comes back ...
+  regenRate: 20,         // ... at HP per second
+  jetThrust: 27,         // jetpack: up acceleration while jump is held (gravity still pulls)
+  jetMaxUp: 6,
+  jetFall: 4.5,          // slowest fall while not thrusting (it glides)
+  jetAir: 22,            // air control with the jetpack
+  speedMul: 1.35,        // speed power-up
+  rapidMul: 0.5,         // rapid-fire power-up: time between shots
   runSpeed: 5.2,
   sprintSpeed: 7.6,
   crouchSpeed: 2.3,
@@ -46,6 +58,7 @@ export const ACTOR = {
 };
 
 const smoothstep = (t) => t * t * (3 - 2 * t);
+const _la = new THREE.Vector3(), _lb = new THREE.Vector3();
 
 // Turns the unit vector `dir` by the angle r (rad) toward the side given by `ang` (around dir).
 const _UP = new THREE.Vector3(0, 1, 0), _right = new THREE.Vector3(), _realUp = new THREE.Vector3();
@@ -102,6 +115,13 @@ export class Actor {
     this.lastSpawn = -1;
     this.time = 0;
     this.splats = [];      // paint on this character: { local: Vector3, color, zone }
+    this.hp = ACTOR.maxHp; this.armor = 0; this.lastDamage = -10;
+    this.power = { jetpack: -1, shield: -1, speed: -1, rapid: -1 };   // power-ups: active until
+    this.downed = false; this.downUntil = -1; this.reviveT = 0;        // team mode: waiting for a revive
+    this.lean = 0; this.leanX = 0; this.leanZ = 0;                     // Q / E lean (world offset of the eye)
+    this.leftHand = false;           // one-handed weapons in the left hand
+    this.crouchH = ACTOR.crouchHeight;
+    this.ceiling = 30;               // the map's flight ceiling (set by the Sim)
     this.stats = { shots: 0, hits: 0, eliminations: 0, deaths: 0, mantles: 0, slides: 0, grenades: 0 };
     this._v = new THREE.Vector3();
   }
@@ -120,18 +140,47 @@ export class Actor {
   get grenades() { return this.nades[this.nadeType]; }
   set grenades(v) { this.nades[this.nadeType] = v; }
   get frozen() { return this.time < this.slowUntil; }
+  powered(kind, time = this.time) { return time < this.power[kind]; }
   get ammo() { return this.weapons[this.weaponId]; }
   get eyeHeight() {
-    const e = ACTOR.eyeStand + (ACTOR.eyeCrouch - ACTOR.eyeStand) * this.crouch;
+    const e = ACTOR.eyeStand + (this.crouchH - 0.14 - ACTOR.eyeStand) * this.crouch - 0.05 * Math.abs(this.lean);
     return e + (Math.min(e, ACTOR.eyeSlide) - e) * this.slideBlend;
   }
   get bodyHeight() {
-    const h = ACTOR.height + (ACTOR.crouchHeight - ACTOR.height) * this.crouch;
+    const h = ACTOR.height + (this.crouchH - ACTOR.height) * this.crouch;
     return h + (Math.min(h, ACTOR.slideHeight) - h) * this.slideBlend;
   }
-  shielded(time = this.time) { return this.alive && time < this.shieldUntil; }
+  // spawn protection or the shield power-up
+  shielded(time = this.time) { return this.alive && (time < this.shieldUntil || time < this.power.shield); }
 
-  eye(out = new THREE.Vector3()) { return out.set(this.pos.x, this.pos.y + this.eyeHeight, this.pos.z); }
+  // Crouched next to low cover the actor gets down below its top edge (head included), so cover
+  // from ~0.75 m up hides a crouched player completely. Deterministic from the position.
+  coverCrouch(occ) {
+    let h = ACTOR.crouchHeight;
+    const r = ACTOR.radius + 0.45;
+    for (const b of occ.boxes) {
+      const top = b.max.y;
+      if (b.min.y > this.pos.y + 0.05 || top - this.pos.y < 0.72 || top - this.pos.y > ACTOR.crouchHeight + 0.02 || b.kind === 'net') continue;
+      if (this.pos.x < b.min.x - r || this.pos.x > b.max.x + r || this.pos.z < b.min.z - r || this.pos.z > b.max.z + r) continue;
+      h = Math.min(h, top - this.pos.y - 0.03);
+    }
+    this.crouchH = Math.max(ACTOR.crouchMin, h);
+  }
+
+  // Lean (Q / E): the eye moves sideways, but never into a wall.
+  updateLean(occ) {
+    const d = this.lean * ACTOR.leanDist;
+    if (Math.abs(d) < 1e-3) { this.leanX = 0; this.leanZ = 0; return; }
+    const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);   // right of the view
+    const y = this.pos.y + this.eyeHeight;
+    const a = _la.set(this.pos.x, y, this.pos.z), b = _lb.set(this.pos.x + rx * (d + Math.sign(d) * 0.15), y, this.pos.z + rz * (d + Math.sign(d) * 0.15));
+    const hit = occ.raycast(a, b);
+    let k = d;
+    if (hit) k = Math.sign(d) * Math.max(0, hit.t * (Math.abs(d) + 0.15) - 0.15);
+    this.leanX = rx * k; this.leanZ = rz * k;
+  }
+
+  eye(out = new THREE.Vector3()) { return out.set(this.pos.x + this.leanX, this.pos.y + this.eyeHeight, this.pos.z + this.leanZ); }
   forward(out = new THREE.Vector3()) { return dirFromYawPitch(this.yaw, this.pitch, out); }
 
   spawn(sp, time = 0) {
@@ -152,13 +201,32 @@ export class Actor {
     this.states.state = STATE.IDLE;
     this.splats.length = 0;
     this.time = time;
+    this.hp = ACTOR.maxHp; this.armor = 0; this.lastDamage = -10;
+    for (const k of Object.keys(this.power)) this.power[k] = -1;
+    this.downed = false; this.downUntil = -1; this.reviveT = 0;
+    this.lean = 0; this.leanX = 0; this.leanZ = 0;
+    this.crouchH = ACTOR.crouchHeight;
+  }
+
+  // Team mode: a teammate brought this player back where it went down.
+  revive(time) {
+    this.alive = true;
+    this.downed = false; this.downUntil = -1; this.reviveT = 0;
+    this.hp = Math.round(ACTOR.maxHp / 2); this.armor = 0; this.lastDamage = time;
+    this.vel.set(0, 0, 0); this.prevPos.copy(this.pos);
+    this.crouch = 0; this.slide = null; this.slideBlend = 0; this.mantle = null;
+    this.shieldUntil = time + 1.5;
+    this.states.state = STATE.IDLE;
+    this.splats.length = 0;
+    this.time = time;
   }
 
   hitVolumes() {
     const h = this.bodyHeight;
+    const lx = this.leanX, lz = this.leanZ;   // leaning: the head goes out all the way, the body half
     return {
-      head: { c: new THREE.Vector3(this.pos.x, this.pos.y + h - 0.14, this.pos.z), r: 0.14 },
-      body: { x: this.pos.x, z: this.pos.z, y0: this.pos.y + 0.25, y1: this.pos.y + h - 0.42, r: 0.27 },
+      head: { c: new THREE.Vector3(this.pos.x + lx, this.pos.y + h - 0.14 - 0.05 * Math.abs(this.lean), this.pos.z + lz), r: 0.14 },
+      body: { x: this.pos.x + lx * 0.45, z: this.pos.z + lz * 0.45, y0: this.pos.y + 0.25, y1: this.pos.y + Math.max(0.4, h - 0.42), r: 0.27 },
     };
   }
 
@@ -265,7 +333,13 @@ export class Actor {
       this.stats.slides++;
       this.sprinting = false;
     }
+    this.coverCrouch(occ);
     this.crouch += clamp((this.wantCrouch && !this.slide ? 1 : 0) - this.crouch, -dt * 6, dt * 6);
+    // lean: not while sprinting, sliding or climbing
+    const leanWish = this.sprinting || this.slide || this.mantle ? 0 : (cmd.leanR ? 1 : 0) - (cmd.leanL ? 1 : 0);
+    this.lean += clamp(leanWish - this.lean, -dt * ACTOR.leanRate, dt * ACTOR.leanRate);
+    this.leftHand = !!cmd.lefty;
+    if (this.hp < ACTOR.maxHp && time - this.lastDamage > ACTOR.regenDelay) this.hp = Math.min(ACTOR.maxHp, this.hp + ACTOR.regenRate * dt);
     this.slideBlend += clamp((this.slide ? 1 : 0) - this.slideBlend, -dt * 7, dt * 12);
     const adsRate = 1 / this.gun.adsTime;
     this.ads += clamp((this.wantAds && !this.ammo.isReloading ? 1 : 0) - this.ads, -dt * adsRate * 1.5, dt * adsRate);
@@ -293,6 +367,8 @@ export class Actor {
     } else {
       this.tickMove(cmd, mx, mz, dt, occ, time);
     }
+
+    this.updateLean(occ);
 
     // --- local velocity for animation
     const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
@@ -334,6 +410,7 @@ export class Actor {
     }
     if (cmd.fire && this.switchTimer <= 0 && !this.mantle && this.ammo.canFire()) {
       this.ammo.consume();
+      if (this.powered('rapid', time)) this.ammo.cooldown *= ACTOR.rapidMul;
       this.lastShotTime = time;
       this.stats.shots++;
       this.recoil += this.gun.recoil;
@@ -360,6 +437,7 @@ export class Actor {
 
   tickMove(cmd, mx, mz, dt, occ, time) {
     const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
+    const jet = this.powered('jetpack', time);
     if (this.slide) {
       // slide: momentum along the slide direction decays; little steering
       const s = this.slide;
@@ -369,23 +447,33 @@ export class Actor {
       if (s.t >= ACTOR.slideTime || sp < 3) { this.slide = null; this.slideCd = ACTOR.slideCooldown; }
     } else {
       const base = this.crouch > 0.5 ? ACTOR.crouchSpeed : this.sprinting ? ACTOR.sprintSpeed : ACTOR.runSpeed;
-      const speed = base * (1 - (1 - ACTOR.adsSpeedMul) * this.ads) * (this.frozen ? ACTOR.frozenSpeedMul : 1);
+      const speed = base * (1 - (1 - ACTOR.adsSpeedMul) * this.ads) * (this.frozen ? ACTOR.frozenSpeedMul : 1) * (this.powered('speed', time) ? ACTOR.speedMul : 1);
       // forward = (-sin, -cos), right = (cos, -sin)
       const wx = (-sin * mz + cos * mx) * speed;
       const wz = (-cos * mz - sin * mx) * speed;
-      const a = (this.onGround ? ACTOR.accel : ACTOR.airAccel) * dt;
+      const a = (this.onGround ? ACTOR.accel : jet ? ACTOR.jetAir : ACTOR.airAccel) * dt;
       this.vel.x += clamp(wx - this.vel.x, -a, a);
       this.vel.z += clamp(wz - this.vel.z, -a, a);
     }
     if (this.jumpBuf > 0 && (this.onGround || this.coyote > 0) && this.crouch < 0.3) {
-      this.vel.y = ACTOR.jumpVel * (this.frozen ? ACTOR.frozenJumpMul : 1);
+      this.vel.y = ACTOR.jumpVel * (this.frozen ? ACTOR.frozenJumpMul : 1) * (this.powered('speed', time) ? 1.15 : 1);
       this.onGround = false; this.coyote = 0; this.jumpBuf = 0;
       this.lastJumpTime = time;
       if (this.slide) { this.slide = null; this.slideCd = ACTOR.slideCooldown; } // slide-jump keeps momentum
     }
     this.vel.y -= ACTOR.gravity * dt;
+    if (jet) {
+      // jetpack (a broom on the wizard map): hold jump to rise, let go to glide down
+      if (cmd.fly && !this.frozen) { this.vel.y = Math.min(ACTOR.jetMaxUp, this.vel.y + ACTOR.jetThrust * dt); this.onGround = false; }
+      else if (!this.onGround) this.vel.y = Math.max(this.vel.y, -ACTOR.jetFall);
+    }
     const prevY = this.pos.y;
     this.pos.addScaledVector(this.vel, dt);
+    if (this.vel.y > 0) {
+      // head against a roof / the underside of something, or the map's flight ceiling
+      const top = Math.min(this.ceiling, occ.ceilingAbove(this.pos.x, this.pos.z, ACTOR.radius * 0.7, prevY + this.bodyHeight - 0.02));
+      if (this.pos.y + this.bodyHeight > top) { this.pos.y = Math.max(prevY, top - this.bodyHeight); this.vel.y = 0; }
+    }
     const support = occ.supportHeight(this.pos.x, this.pos.z, ACTOR.radius * 0.6, prevY);
     if (this.pos.y <= support) {
       if (!this.onGround && this.vel.y < -1.5) { this.landImpact = clamp(-this.vel.y / 9, 0, 1); this.lastLandTime = time; }

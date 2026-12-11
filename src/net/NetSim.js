@@ -15,7 +15,8 @@ import { Ballistics } from '../weapon/Ballistics.js';
 import { Grenades, NADES, applyNadeEffects } from '../weapon/Grenades.js';
 import { GUN_ORDER } from '../weapon/Guns.js';
 import { Points } from '../ui/Points.js';
-import { NET, P, applyCmd, packCmd, vec, unpackNades } from './Protocol.js';
+import { NET, P, POWER_KEYS, applyCmd, packCmd, vec, unpackNades } from './Protocol.js';
+import { POWERUPS } from '../core/Pickups.js';
 
 export function netUrl(loc = globalThis.location) {
   return `${loc.protocol === 'https:' ? 'wss' : 'ws'}://${loc.host}/net`;
@@ -78,6 +79,10 @@ export class NetSim {
     this.mode = welcome.mode;
     this.botsSetting = welcome.bots;
     this.difficulty = welcome.difficulty;
+    this.hitMode = welcome.hitMode === 'hp' ? 'hp' : 'one';
+    this.powerupsSetting = welcome.powerups !== false;
+    // power-up spots as the server shows them (see applySnap)
+    this.pickups = { list: [], enabled: true, ready: (p, time) => this.pickups.enabled && !!p.type && time >= p.readyAt };
     this.arena = createArena(welcome.map);
     this.map = this.arena.map;
     this.occ = this.arena.occluders;
@@ -112,6 +117,7 @@ export class NetSim {
         a = new Actor({ id: r.id, team: r.team, name: r.name, color: r.color, rng: new Rng(1000 + r.id), kit: this.arena.kit });
         a.netBuf = [];
         a.alive = false;
+        a.ceiling = this.arena.ceiling ?? 14;
         this.players[r.id] = a;
       }
       a.name = r.name; a.team = r.team; a.color = r.color; a.human = r.human; a.left = r.left;
@@ -185,6 +191,15 @@ export class NetSim {
     pts.round = s.round;
     pts.feed = s.sc.feed.map(([t, shooter, target, zone]) => ({ t, shooter, target, zone }));
     this.roundStartTime = this.time - s.roundT;
+    if (s.pk) {
+      const L = this.pickups.list;
+      s.pk.forEach(([x, z, ty, readyIn, en, y = 0], i) => {
+        const p = L[i] || (L[i] = { id: i, pos: new THREE.Vector3(x, y, z), type: null, readyAt: 0 });
+        p.pos.set(x, y, z); p.type = ty >= 0 ? POWERUPS[ty] : null; p.readyAt = this.time + readyIn;
+        this.pickups.enabled = !!en;
+      });
+      L.length = s.pk.length;
+    }
     for (const row of s.p) {
       const a = this.players[row[P.id]];
       if (!a) continue;
@@ -242,6 +257,16 @@ export class NetSim {
       case 'roundEnd': this.events.emit('roundEnd', { winner: e.winner, timeout: e.timeout }); return;
       case 'matchEnd': this.events.emit('matchEnd', { winner: A(e.winner), kills: e.kills }); return;
       case 'respawn': if (e.id === this.meId) this.forceSpawn = true; return;
+      case 'damage': {
+        const target = A(e.tg), shooter = A(e.sh); if (!target || !shooter) return;
+        target.hp = e.hp; target.lastDamage = this.time;
+        this.events.emit('damage', { target, shooter, zone: e.z, point: vec(e.p), amount: e.a, hp: e.hp });
+        return;
+      }
+      case 'armorBreak': { const target = A(e.tg), shooter = A(e.sh); if (target && shooter) { target.armor = 0; this.events.emit('armorBreak', { target, shooter, point: vec(e.p) }); } return; }
+      case 'pickup': { const a = A(e.o); if (a) this.events.emit('pickup', { actor: a, type: POWERUPS[e.ty], spot: e.sp }); return; }
+      case 'revive': { const a = A(e.o), by = A(e.by); if (a) { if (e.o === this.meId) this.forceSpawn = true; this.events.emit('revive', { actor: a, by }); } return; }
+      case 'bleedOut': { const a = A(e.o); if (a) { a.downed = false; this.events.emit('bleedOut', { actor: a }); } return; }
       case 'grenadeThrow': { const a = A(e.o); if (a) this.grenades.spawn(a, vec(e.p), vec(e.v), NADES[e.ty] || 'splat'); return; }
       default:
     }
@@ -311,6 +336,7 @@ export class NetSim {
     unpackNades(row[P.grenades], me);   // the selected kind stays this client's own choice
     if (row[P.frozen] > 0) me.slowUntil = Math.max(me.slowUntil, this.time + row[P.frozen]);
     me.joining = !!(row[P.flags] & 8);
+    this.applyExtras(me, row);
     me.respawnAt = row[P.respawnIn] >= 0 ? this.time + row[P.respawnIn] : 0;
     me.stats.eliminations = row[P.elims]; me.stats.deaths = row[P.deaths];
   }
@@ -329,6 +355,17 @@ export class NetSim {
     a.reserve = Math.max(0, a.reserve + dr);
     this.ammoFixSeq = this.seq;
     this.stats.ammoFixes++;
+  }
+
+  // HP, armour, power-ups and the downed state (team mode) as the server has them.
+  applyExtras(a, row) {
+    if (row[P.hp] === undefined) return;
+    a.hp = row[P.hp]; a.armor = row[P.armor];
+    const pw = row[P.power] || [];
+    POWER_KEYS.forEach((k, i) => { a.power[k] = pw[i] > 0 ? this.time + pw[i] : -1; });
+    const d = row[P.down];
+    a.downed = !!(row[P.flags] & 32);
+    if (d) { a.downUntil = this.time + d[0]; a.reviveT = d[1]; } else { a.reviveT = 0; }
   }
 
   // Each remote player has their own clock (see Protocol snapshot 'ts'). Per player we track
@@ -402,6 +439,11 @@ export class NetSim {
       const cos = Math.cos(a.yaw), sin = Math.sin(a.yaw);
       a.localVel = { x: a.vel.x * cos - a.vel.z * sin, z: -(a.vel.x * sin + a.vel.z * cos) };
       unpackNades(rb[P.grenades], a, true);
+      this.applyExtras(a, rb);
+      a.lean = ra[P.lean] + (rb[P.lean] - ra[P.lean]) * k;
+      a.leftHand = !!(rb[P.flags] & 16);
+      a.crouchH = rb[P.crouchH] ?? a.crouchH;
+      if (a.lean) a.updateLean(this.occ); else { a.leanX = 0; a.leanZ = 0; }
       a.slowUntil = rb[P.frozen] > 0 ? this.time + rb[P.frozen] : -1;
       a.respawnAt = rb[P.respawnIn] >= 0 ? this.time + rb[P.respawnIn] : 0;
       a.stats.eliminations = rb[P.elims]; a.stats.deaths = rb[P.deaths];

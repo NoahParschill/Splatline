@@ -37,12 +37,24 @@ export class AnimationController {
     this.lastShot = -1;
     this.dead = false;
     this.w = { idle: 1, run: 0, strafe: 0, reload: 0 };
+    // The mixer only writes a bone when its blended value changed since the last frame, so a pose
+    // added on top (aim twist here, crouch / lean / broom in CharacterView) would pile up frame after
+    // frame on a bone whose animation stands still. Each frame starts from the mixer's last output.
+    this.bones = Object.values(character.bones);
+    this.clean = this.bones.map((b) => [b.quaternion.clone(), b.position.clone()]);
+  }
+
+  restore() { this.bones.forEach((b, i) => { b.quaternion.copy(this.clean[i][0]); b.position.copy(this.clean[i][1]); }); }
+  mix(dt) {
+    this.mixer.update(dt);
+    this.bones.forEach((b, i) => { this.clean[i][0].copy(b.quaternion); this.clean[i][1].copy(b.position); });
   }
 
   // Called each render frame with interpolated actor data.
   update(actor, dt, time, yaw) {
     const A = this.actions;
     const st = actor.states.state;
+    this.restore();
 
     if (!actor.alive) {
       if (!this.dead) {
@@ -51,7 +63,7 @@ export class AnimationController {
         A.death.reset().setEffectiveWeight(1).play();
         for (const n of ['idle', 'run', 'strafe', 'aimUp', 'aimDown', 'reload']) A[n].setEffectiveWeight(0);
       }
-      this.mixer.update(dt);
+      this.mix(dt);
       return;
     }
     if (this.dead) { this.dead = false; A.death.stop(); A.hit.stop(); this.bodyYaw = yaw; }
@@ -89,7 +101,7 @@ export class AnimationController {
       A.shoot.reset().setEffectiveWeight(1).play();
     }
 
-    this.mixer.update(dt);
+    this.mix(dt);
 
     // --- shoulder-pivot yaw: body follows aim with lag, upper body covers the rest
     if (speed > 0.6) this.bodyYaw = approach(this.bodyYaw, yaw, dt * 6);

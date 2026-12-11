@@ -229,6 +229,18 @@ export class GameAudio {
         this.tone(o, t, { f: 520, a: 0.02, d: 0.3, peak: g(0.1) });
         this.tone(o, t, { f: 780, a: 0.02, d: 0.3, peak: g(0.08) });
         break;
+      case 'pickup':     // a bright rising arpeggio
+        this.tone(o, t, { type: 'triangle', f: 660, d: 0.08, peak: g(0.16) });
+        this.tone(o, t + 0.07, { type: 'triangle', f: 880, d: 0.08, peak: g(0.16) });
+        this.tone(o, t + 0.14, { type: 'triangle', f: 1320, d: 0.16, peak: g(0.16) });
+        break;
+      case 'revive':     // warm two-note chime
+        this.tone(o, t, { f: 523, a: 0.02, d: 0.35, peak: g(0.16) });
+        this.tone(o, t + 0.12, { f: 784, a: 0.02, d: 0.45, peak: g(0.16) });
+        break;
+      case 'hurt': this.noiseBurst(o, t, { type: 'lowpass', f: 900, f2: 300, d: 0.14, peak: g(0.3) }); break;
+      case 'armorBreak': this.tone(o, t, { type: 'square', f: 1200, f2: 300, d: 0.18, peak: g(0.12) }); break;
+      case 'jet': this.noiseBurst(o, t, { type: 'bandpass', f: 700, f2: 500, a: 0.02, d: 0.18, peak: g(0.1) }); break;
       default: break;
     }
   }

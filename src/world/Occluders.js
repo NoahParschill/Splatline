@@ -195,6 +195,16 @@ export class Occluders {
     return h;
   }
 
+  // Lowest underside of a box over the disc (x, z, r) that starts above `y` (Infinity if none).
+  ceilingAbove(x, z, r, y) {
+    let c = Infinity;
+    for (const b of this.boxes) {
+      if (b.min.y < y || b.min.y >= c) continue;
+      if (x > b.min.x - r && x < b.max.x + r && z > b.min.z - r && z < b.max.z + r) c = b.min.y;
+    }
+    return c;
+  }
+
   // Is there room for a standing cylinder at (x, y, z)? (no box overlaps it above y)
   clearAt(x, y, z, r, height) {
     for (const b of this.boxes) {

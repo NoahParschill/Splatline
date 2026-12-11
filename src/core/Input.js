@@ -9,24 +9,43 @@
 // mouse no longer turns the view: a push up / right / down / left picks splat / flash / smoke / freeze,
 // which is selected when the key is let go (nothing is thrown then).
 
-export const KEY_BINDINGS = {
-  KeyW: 'forward', ArrowUp: 'forward',
-  KeyS: 'back', ArrowDown: 'back',
-  KeyA: 'left', ArrowLeft: 'left',
-  KeyD: 'right', ArrowRight: 'right',
-  Space: 'jump',
-  KeyC: 'crouch', ControlLeft: 'crouch',
-  ShiftLeft: 'sprint', ShiftRight: 'sprint',
-  KeyG: 'grenade',
-  KeyV: 'jump',            // climb / vault (same as Space near a ledge)
-  KeyR: 'reload',
-  KeyQ: 'nextWeapon',
-  Digit1: 'slot0', Digit2: 'slot1', Digit3: 'slot2',
-  KeyF: 'fire', // keyboard fire for accessibility / tests
-  KeyE: 'aim',
+// Actions that can be bound (PC), in the order the options menu lists them, with their default
+// keys. Mouse buttons are 'Mouse0' (left), 'Mouse1' (middle), 'Mouse2' (right), 'Mouse3', 'Mouse4'.
+export const ACTIONS = [
+  ['forward', 'Move forward'], ['back', 'Move back'], ['left', 'Move left'], ['right', 'Move right'],
+  ['jump', 'Jump · climb · jetpack'], ['crouch', 'Crouch · slide'], ['sprint', 'Sprint'],
+  ['fire', 'Fire'], ['aim', 'Aim (sights)'], ['leanL', 'Lean left'], ['leanR', 'Lean right'], ['reload', 'Reload'], ['grenade', 'Grenade (hold: wheel)'],
+  ['nextWeapon', 'Next weapon'], ['slot0', 'Weapon 1'], ['slot1', 'Weapon 2'], ['slot2', 'Weapon 3'],
+  ['hand', 'Other hand (one-handed weapons)'], ['scores', 'Scoreboard'],
+];
+export const DEFAULT_KEYS = {
+  forward: ['KeyW', 'ArrowUp'], back: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
+  jump: ['Space', 'KeyV'], crouch: ['KeyC', 'ControlLeft'], sprint: ['ShiftLeft', 'ShiftRight'],
+  fire: ['Mouse0', 'KeyF'], aim: ['Mouse2'], leanL: ['KeyQ'], leanR: ['KeyE'], reload: ['KeyR'], grenade: ['KeyG'],
+  nextWeapon: ['KeyX'], slot0: ['Digit1'], slot1: ['Digit2'], slot2: ['Digit3'],
+  hand: ['KeyH'], scores: ['Tab'],
 };
 
-export const MOUSE_BINDINGS = { 0: 'fire', 2: 'aim' };
+// code -> action for a set of bindings (defaults with the player's changes on top)
+export function bindingMap(overrides = {}) {
+  const map = {};
+  for (const [a] of ACTIONS) for (const code of overrides[a] || DEFAULT_KEYS[a] || []) if (code) map[code] = a;
+  return map;
+}
+const DEFAULT_MAP = bindingMap();
+export const KEY_BINDINGS = Object.fromEntries(Object.entries(DEFAULT_MAP).filter(([c]) => !c.startsWith('Mouse')));
+export const MOUSE_BINDINGS = Object.fromEntries(Object.entries(DEFAULT_MAP).filter(([c]) => c.startsWith('Mouse')).map(([c, a]) => [Number(c.slice(5)), a]));
+
+// Readable name of a key code for the options menu.
+export function keyLabel(code) {
+  if (!code) return '—';
+  if (code.startsWith('Mouse')) return ['LMB', 'MMB', 'RMB', 'MOUSE 4', 'MOUSE 5'][Number(code.slice(5))] || code.toUpperCase();
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code.startsWith('Arrow')) return { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' }[code];
+  if (code.startsWith('Numpad')) return 'NUM ' + code.slice(6);
+  return code.replace(/Left$/, ' L').replace(/Right$/, ' R').toUpperCase();
+}
 
 // Mouse jumps (see Input.mouseMove)
 const SPIKE_MIN = 200;     // px in one event: smaller moves are always taken
@@ -59,7 +78,12 @@ export class Input {
     this.lookSpikes = 0;     // mouse jumps dropped
     this.wheel = null;       // grenade key held: { t0, x, y } (mouse travel in px)
     this._nadePick = -1;
+    this.keyMap = DEFAULT_MAP;
+    this.capture = null;     // options menu waiting for a key: fn(code) gets the next key / button
   }
+
+  // The player's key bindings (action -> [code, code]) on top of the defaults.
+  setBindings(overrides = {}) { this.keyMap = bindingMap(overrides); this.held.clear(); }
 
   // ---- grenade wheel ----
   wheelDown(t = performance.now()) { if (!this.wheel) this.wheel = { t0: t, x: 0, y: 0 }; }
@@ -143,6 +167,10 @@ export class Input {
       sprint: this.isHeld('sprint') || this.touchSprint,
       reload: this.edges.has('reload'),
       jump: this.edges.has('jump'),
+      jumpHeld: this.isHeld('jump'),          // jetpack thrust, spectator camera up
+      hand: this.edges.has('hand'),
+      leanL: this.isHeld('leanL'), leanR: this.isHeld('leanR'),
+      scores: this.isHeld('scores'),
       slide: this.edges.has('slide'),
       grenade: this.edges.has('grenade'),
       nadeType: this._nadePick,
@@ -160,22 +188,27 @@ export class Input {
   attachDesktop(target, canvas) {
     const on = (el, type, fn, opt) => { el.addEventListener(type, fn, opt); this._listeners.push(() => el.removeEventListener(type, fn, opt)); };
     on(target, 'keydown', (e) => {
-      const a = KEY_BINDINGS[e.code];
+      if (this.capture) { e.preventDefault(); e.stopImmediatePropagation(); const f = this.capture; this.capture = null; f(e.code === 'Escape' ? null : e.code); return; }
+      const a = this.keyMap[e.code];
       if (!a || !this.enabled) return;
       if (e.repeat) { e.preventDefault(); return; }
       if (a === 'grenade') this.wheelDown(); else this.press(a);
       e.preventDefault();
     });
-    on(target, 'keyup', (e) => { const a = KEY_BINDINGS[e.code]; if (a === 'grenade') this.wheelUp(); else if (a) this.release(a); });
+    on(target, 'keyup', (e) => { const a = this.keyMap[e.code]; if (a === 'grenade') this.wheelUp(); else if (a) this.release(a); });
+    on(target, 'mousedown', (e) => {
+      if (!this.capture) return;
+      e.preventDefault(); e.stopImmediatePropagation(); const f = this.capture; this.capture = null; f(`Mouse${e.button}`);
+    }, true);
     on(canvas, 'mousedown', (e) => {
       if (!this.enabled) return;
-      const a = MOUSE_BINDINGS[e.button];
-      if (a) this.press(a);
+      const a = this.keyMap[`Mouse${e.button}`];
+      if (a === 'grenade') this.wheelDown(); else if (a) this.press(a);
       if (document.pointerLockElement !== canvas && canvas.requestPointerLock && !this.noPointerLock) {
         try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch { /* ignore */ }
       }
     });
-    on(target, 'mouseup', (e) => { const a = MOUSE_BINDINGS[e.button]; if (a) this.release(a); });
+    on(target, 'mouseup', (e) => { const a = this.keyMap[`Mouse${e.button}`]; if (a === 'grenade') this.wheelUp(); else if (a) this.release(a); });
     on(target, 'mousemove', (e) => {
       if (!this.enabled) return;
       if (document.pointerLockElement === canvas || this.noPointerLock) this.mouseMove(e.movementX, e.movementY, e.timeStamp);

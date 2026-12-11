@@ -7,7 +7,7 @@ import { buildGunModel } from './GunModels.js';
 import { buildWandModel } from './WandModels.js';
 import { buildBlasterModel, buildPulseModel } from './SciFiModels.js';
 import { acogReticleTexture, holoReticleTexture, ScopeRenderer } from './Sights.js';
-import { GUN_ORDER } from './Guns.js';
+import { GUN_ORDER, oneHanded } from './Guns.js';
 import { lerp, clamp } from '../core/math.js';
 
 const HIP = new THREE.Vector3(0.2, -0.21, -0.44);
@@ -88,6 +88,8 @@ export class ViewModel {
     const g = this.guns[this.current];
     const s = g.userData.sight;
     this.root.visible = actor.alive;
+    // one-handed weapons in the left hand (H / options): the whole first-person view is mirrored
+    this.root.scale.x = actor.leftHand && oneHanded(actor.gun, this.style) ? -1 : 1;
     if (s.type === 'blade') { this.updateBlade(actor, dt, look, time, g); return; }
 
     // ADS target: optical axis on camera axis, eye at the sight's eye relief

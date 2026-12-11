@@ -14,7 +14,8 @@ import { AIController } from '../ai/AIController.js';
 import { Squad } from '../ai/Squad.js';
 import { Points } from '../ui/Points.js';
 import { PAINT_COLORS, BOT_NAMES, MAX_HUMANS, MAX_BOTS } from '../world/Materials.js';
-import { BOUNCE_CHANCE, BLOCK_CHANCE } from '../weapon/Guns.js';
+import { BOUNCE_CHANCE, BLOCK_CHANCE, HEAD_MUL, GRENADE_DAMAGE } from '../weapon/Guns.js';
+import { Pickups, POWER } from './Pickups.js';
 import { TICK_DT } from './Loop.js';
 
 // Lag compensation: how far back hit volumes are kept, and the most a hit may be rewound.
@@ -24,6 +25,9 @@ const LAG_HIST_TICKS = 36;
 const LAG_MAX_TICKS = 30;
 
 export const ROUND_RESTART_DELAY = 3;
+// Team mode: a teammate standing next to a downed player for REVIVE.time brings them back;
+// after REVIVE.bleed s nobody came and they are out for the round.
+export const REVIVE = { time: 3, bleed: 15, reach: 1.7 };
 export const ROUND_TIME_LIMIT = 180;
 // Free-for-all: 4 slots (humans first, bots fill the rest), first to 20 eliminations wins.
 export const FFA = { players: 4, target: 20, respawn: 3, joinDelay: 1.5, matchRestart: 6 };
@@ -34,11 +38,11 @@ export const DIFFICULTY = {
 };
 
 export function emptyCmd(yaw = 0, pitch = 0) {
-  return { moveX: 0, moveY: 0, yaw, pitch, fire: false, aim: false, crouch: false, sprint: false, slide: false, jump: false, reload: false, grenade: false, nadeType: -1, weaponSlot: -1, nextWeapon: false };
+  return { moveX: 0, moveY: 0, yaw, pitch, fire: false, aim: false, crouch: false, sprint: false, slide: false, jump: false, reload: false, grenade: false, nadeType: -1, weaponSlot: -1, nextWeapon: false, fly: false, leanL: false, leanR: false, lefty: false };
 }
 
 export class Sim {
-  constructor({ seed = 1234, botVsBot = false, difficulty = 'normal', bots = 1, humans = null, mode = 'coop', ffaTarget = FFA.target, map = 'yard' } = {}) {
+  constructor({ seed = 1234, botVsBot = false, difficulty = 'normal', bots = 1, humans = null, mode = 'coop', ffaTarget = FFA.target, map = 'yard', hitMode = 'one', powerups = true } = {}) {
     const aiSkill = DIFFICULTY[difficulty].skill;
     this.aiSkill = aiSkill;
     this.mode = mode === 'ffa' ? 'ffa' : 'coop';
@@ -63,6 +67,9 @@ export class Sim {
     this.bounceRng = this.rng.fork(9);
     this.blockRng = this.rng.fork(11);
     this.splats = 0;
+    this.hitMode = hitMode === 'hp' ? 'hp' : 'one';     // one broken ball = out, or 100 HP
+    this.pickups = new Pickups(this.arena, this.ffaSpots(), this.rng.fork(13));
+    this.pickups.enabled = powerups !== false;
 
     // co-op: humans = team 0 vs bots = team 1. FFA: every player is its own team (team = id).
     const humanList = (humans && humans.length ? humans : [{ name: 'You' }]).slice(0, ffa ? FFA.players : MAX_HUMANS);
@@ -94,6 +101,7 @@ export class Sim {
     this.lagHist = null;       // online: recent hit volumes per tick (lag compensation)
     this._frozenCmd = emptyCmd();
 
+    for (const p of this.players) p.ceiling = this.arena.ceiling ?? 14;
     this.setDifficulty(difficulty);
     this.events.on('hit', (e) => this.onHit(e));
     this.ballistics.deflect = (b, a, point) => this.tryDeflect(b, a, point);
@@ -115,6 +123,7 @@ export class Sim {
 
   // Adds an actor mid-match (benched until it enters play) and introduces it to every bot.
   _join(a) {
+    a.ceiling = this.arena.ceiling ?? 14;
     a.bench(this.time);
     a.joining = true;
     const sp = this.arena.spawns.find((s) => s.team === (this.ffa ? 0 : a.team));
@@ -268,6 +277,7 @@ export class Sim {
     }
     this.ballistics.clear();
     this.grenades.clear();
+    this.pickups.reset(this.time);
     for (const c of this.ai) c.reset();
     this.roundOverAt = -1;
     this.roundStartTime = this.time;
@@ -285,7 +295,9 @@ export class Sim {
       if (ball) this.notifyNear(point, ball);
       return;
     }
-    if (zone === 'body' && this.bounceRng.chance(this.bounceChance)) {
+    if (this.hitMode === 'hp' || target.armor > 0) {
+      if (!this.damage(target, shooter, zone, point, dir, ball)) return;
+    } else if (zone === 'body' && this.bounceRng.chance(this.bounceChance)) {
       // ball bounced without breaking: no elimination, but the target noticed it
       shooter.stats.bounces = (shooter.stats.bounces || 0) + 1;
       this.events.emit('bounce', { target, shooter, point });
@@ -295,8 +307,69 @@ export class Sim {
     this.eliminate(target, shooter, zone, point, dir);
   }
 
+  // Armour and the 100 HP mode. Returns true when the hit takes the target out.
+  damage(target, shooter, zone, point, dir, ball) {
+    const g = ball?.gun || shooter.gunFor(shooter.weaponId);
+    let amount = zone === 'grenade' ? GRENADE_DAMAGE : (g?.damage ?? 100) * (zone === 'head' ? HEAD_MUL : 1);
+    if (this.hitMode === 'one') {          // armour stops one whole hit
+      target.armor = 0;
+      this.events.emit('armorBreak', { target, shooter, point });
+      if (ball) this.notifyNear(point, ball);
+      return false;
+    }
+    const soak = Math.min(target.armor, amount);
+    target.armor -= soak; amount -= soak;
+    target.hp -= amount;
+    target.lastDamage = this.time;
+    shooter.stats.damage = (shooter.stats.damage || 0) + amount + soak;
+    if (target.hp > 0.5) {
+      this.events.emit('damage', { target, shooter, zone, point, amount: Math.round(amount + soak), hp: Math.round(target.hp), armor: Math.round(target.armor) });
+      if (ball) this.notifyNear(point, ball);
+      const c = this.controllerFor(target);
+      if (c) c.perception.onIncoming(point, dir || new THREE.Vector3(), this.time);
+      return false;
+    }
+    target.hp = 0;
+    return true;
+  }
+
+  // Power-up taken (see Pickups).
+  givePower(a, type, spot) {
+    const t = this.time;
+    if (type === 'armor') a.armor = POWER.armor;
+    else if (type === 'supply') {
+      for (const w of Object.values(a.weapons)) w.reset();
+      for (const k of Object.keys(a.nades)) a.nades[k] = Math.max(a.nades[k], 2);
+      a.hp = Math.max(a.hp, Math.min(100, a.hp + 50));
+    } else a.power[type] = t + POWER[type];
+    this.events.emit('pickup', { actor: a, type, spot: spot.id });
+  }
+
+  // Team mode: downed players next to a teammate come back; the others bleed out.
+  stepRevives(dt) {
+    for (const p of this.players) {
+      if (!p.downed || p.left) continue;
+      if (this.time >= p.downUntil || this.roundOverAt >= 0) { p.downed = false; p.reviveT = 0; this.events.emit('bleedOut', { actor: p }); continue; }
+      let helper = null;
+      for (const q of this.players) {
+        if (q === p || !q.alive || q.team !== p.team) continue;
+        if (Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z) < REVIVE.reach && Math.abs(q.pos.y - p.pos.y) < 1.2) { helper = q; break; }
+      }
+      p.reviver = helper ? helper.id : -1;
+      if (helper) p.reviveT += dt; else p.reviveT = Math.max(0, p.reviveT - dt * 2);
+      if (p.reviveT >= REVIVE.time) {
+        p.revive(this.time);
+        helper.stats.revives = (helper.stats.revives || 0) + 1;
+        const c = this.controllerFor(p); if (c) c.reset();
+        const cmd = this.cmds.get(p.id); if (cmd) { cmd.yaw = p.yaw; cmd.pitch = 0; }
+        this.events.emit('revive', { actor: p, by: helper });
+      }
+    }
+  }
+
   eliminate(target, shooter, zone, point, dir) {
     target.eliminate(this.time);
+    if (!this.ffa && this.aliveCount(target.team) > 0) { target.downed = true; target.downUntil = this.time + REVIVE.bleed; target.reviveT = 0; }
     shooter.stats.hits++;
     shooter.stats.eliminations++;
     target.splats.push({ point: point.clone(), local: point.clone().sub(target.pos), color: shooter.color, zone });
@@ -358,7 +431,9 @@ export class Sim {
     for (const { actor, point } of ev.affected) {
       if (!actor.alive) continue;
       if (actor.shielded(this.time)) { this.events.emit('shieldBlock', { target: actor, shooter: ev.owner, point }); continue; }
-      this.eliminate(actor, ev.owner, 'grenade', point, point.clone().sub(ev.pos).normalize());
+      const dir = point.clone().sub(ev.pos).normalize();
+      if ((this.hitMode === 'hp' || actor.armor > 0) && !this.damage(actor, ev.owner, 'grenade', point, dir, null)) continue;
+      this.eliminate(actor, ev.owner, 'grenade', point, dir);
     }
   }
 
@@ -394,6 +469,8 @@ export class Sim {
       }
     }
     this.grenades.step(dt, this.players, (ev) => this.onBurst(ev));
+    this.pickups.step(this.time, this.players, (a, type, spot) => this.givePower(a, type, spot));
+    if (!this.ffa) this.stepRevives(dt);
     for (const s of this.squads) s.share(this.time);
     if (this.roundCheckPending) { this.roundCheckPending = false; this.checkRoundEnd(); }
 

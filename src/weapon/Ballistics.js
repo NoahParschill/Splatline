@@ -22,7 +22,7 @@ export class Ballistics {
       id: this.nextId++, owner, color,
       pos: origin.clone(), prev: origin.clone(), origin: origin.clone(),
       vel: dir.clone().multiplyScalar(speed),
-      life: 0, alive: true,
+      life: 0, alive: true, gun: owner?.gun || null,   // the marker it came from (damage in the 100 HP mode)
     };
     this.balls.push(b);
     return b;

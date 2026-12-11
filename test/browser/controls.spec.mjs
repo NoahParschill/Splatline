@@ -69,7 +69,7 @@ test.describe('desktop controls (keyboard + mouse)', () => {
     expect((await state(page)).player.weapon).toBe('spring');
     await page.keyboard.press('Digit2'); await wait(100);
     expect((await state(page)).player.weapon).toBe('pump');
-    await page.keyboard.press('KeyQ'); await wait(100);
+    await page.keyboard.press('KeyX'); await wait(100);
     expect((await state(page)).player.weapon).toBe('auto');
   });
 

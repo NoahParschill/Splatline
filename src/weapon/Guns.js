@@ -11,6 +11,7 @@ export const GUNS = {
     magSize: 5, reserveMags: 6, reloadTime: 2.6,
     sight: 'acog', adsZoom: 4.0, adsTime: 0.28,
     recoil: 0.045, sound: 46, preferredRange: [25, 70],
+    damage: 80,           // HP per ball in the 100 HP mode (head: x HEAD_MUL)
     color: 0x3b3f46,
   },
   pump: {
@@ -22,6 +23,7 @@ export const GUNS = {
     magSize: 8, reserveMags: 6, reloadTime: 2.1,
     sight: 'iron', adsZoom: 1.1, adsTime: 0.18,
     recoil: 0.05, sound: 40, preferredRange: [3, 20],
+    damage: 18,           // per pellet
     color: 0x5a3d2b,
   },
   auto: {
@@ -31,6 +33,7 @@ export const GUNS = {
     magSize: 45, reserveMags: 5, reloadTime: 2.9,
     sight: 'holo', adsZoom: 1.15, adsTime: 0.2,
     recoil: 0.012, sound: 34, preferredRange: [0, 22],
+    damage: 20,
     color: 0x22262b,
   },
 };
@@ -45,6 +48,7 @@ GUNS.blade = {
   magSize: 1, reserveMags: 0, reloadTime: 0.1,
   sight: 'none', adsZoom: 1, adsTime: 0.12,
   recoil: 0, sound: 22, preferredRange: [0, 3.5],
+  damage: 55,
   color: 0x2a2a2e,
 };
 // Pulse pistol (STARSHIP): one small pistol with three firing modes on the three slots.
@@ -59,6 +63,12 @@ export const KITS = {
   pulse: { spring: 'pulsePrecise', pump: 'pulseSpread', auto: 'pulseAuto' },
 };
 export const BLOCK_CHANCE = 0.7;
+// 100 HP mode: head hits count this much more, a paint grenade takes GRENADE_DAMAGE.
+export const HEAD_MUL = 1.6;
+export const GRENADE_DAMAGE = 70;
+// One-handed weapons (the other hand can hold them, see Actor.leftHand): wands, the pulse
+// pistol and the energy blade.
+export function oneHanded(gun, style) { return style === 'wand' || style === 'pulse' || !!gun?.melee || String(gun?.id).startsWith('pulse'); }
 export const GRAVITY = 9.81;
 // Real paintballs sometimes bounce off without breaking (glancing hits on soft gear).
 export const BOUNCE_CHANCE = 0.18;
