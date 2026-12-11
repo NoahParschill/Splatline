@@ -26,6 +26,25 @@ function lamp(K, x, y, z, color, power, range, los = false) {
 const lathe = (pts, seg = 20) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg);
 
 // ------------------------------------------------------------------ pitch pieces (north half)
+// Blender models (tools/blender/stadium.py -> assets/models/stadium.glb): role -> [bucket, colour, uv tile]
+const CAULDRON = { iron: ['iron', 0x4a4a52], dark: ['iron', 0x2a2a2e], stone: ['stone', 0x8a8478, 1], potion: ['potion', 0x4fd060], glow: ['glow', 0xff8a30], wood: ['wood', 0x3a2416, 1] };
+const HOOP = { gold: ['gold', GOLD], stone: ['stone', 0x9a9288, 1], wood: ['wood', 0x6a4428, 1] };
+const CRATE = { wood: ['wood', 0x6a4226, 1], darkwood: ['wood', 0x4a2e18, 1], iron: ['iron', 0x3a3a3e], gold: ['gold', 0xa88238], leather: ['leather', 0x9a2a22, 1], strap: ['leather', 0x3a2414, 1] };
+const chessRoles = (col) => ({ marble: ['marble', col, 1.5], trim: ['gold', GOLD], eye: ['iron', 0x151515] });
+
+// a ring in the x-y plane (centre cx, cy; radius R, tube r) as a chain of boxes, each resting on the
+// one below (no box hangs in the air: see the maps test); the lowest rests on y0
+function ringSolids(K, cx, cy, cz, R, r, y0, n = 24) {
+  for (let i = 0; i < n; i++) {
+    const a0 = -Math.PI / 2 + 2 * Math.PI * i / n, a1 = a0 + 2 * Math.PI / n;
+    const x0 = cx + R * Math.cos(a0), x1 = cx + R * Math.cos(a1), y_0 = cy + R * Math.sin(a0), y_1 = cy + R * Math.sin(a1);
+    let lo = Math.min(y_0, y_1), hi = Math.max(y_0, y_1);
+    if (i === 0 || i === n - 1) lo = y0;                    // the bottom ones sit on the post
+    if (hi - lo < 0.02) hi = lo + r;                          // flat at the very top
+    K.solid([Math.min(x0, x1) - r, lo, cz - r], [Math.max(x0, x1) + r, hi, cz + r], 'can');
+  }
+}
+
 function goals(K) {
   for (const [x, h] of [[-5, 9.5], [0, 12.5], [5, 9.5]]) {
     const z = 18.6;
@@ -53,6 +72,11 @@ function spawnArea(K) {
   for (const x of [-9.8, -8.4, -7.0]) K.solid([x - 0.06, 0, 13.35], [x + 0.06, 0.42, 13.85], 'low');
   for (const x of [7.0, 9.8]) K.solid([x - 0.08, 0, 13.42], [x + 0.08, 1.25, 13.58], 'medium');   // the broom rack: posts, rail
   K.solid([6.9, 1.08, 13.42], [9.9, 1.2, 13.58], 'medium');
+  for (let i = 0; i < 6; i++) {   // brooms leaning on the rail: straw at the bottom, the stick in slices up to the rail
+    const x = 7.3 + i * 0.47;
+    K.solid([x - 0.09, 0, 12.88], [x + 0.09, 0.5, 13.06], 'low');
+    for (let k = 0; k < 3; k++) { const y0 = 0.5 + k * 0.4, y1 = y0 + 0.4; K.solid([x - 0.035, y0, 13.0 + (y0 - 0.5) * 0.3], [x + 0.035, y1, 13.07 + (y1 - 0.5) * 0.3], 'low'); }
+  }
   if (!K.view) return;
   const tc = TEAM[K.team];
   K.box([-10, 0.42, 13.3], [-6.8, 0.52, 13.85], 'wood', 0x8a5a32, { solid: false });
@@ -62,11 +86,11 @@ function spawnArea(K) {
   for (const x of [7.0, 9.8]) K.box([x - 0.08, 0, 13.42], [x + 0.08, 1.25, 13.58], 'wood', 0x5a3a22, { solid: false });
   K.box([6.9, 1.08, 13.42], [9.9, 1.2, 13.58], 'wood', 0x6a4428, { solid: false });
   for (let i = 0; i < 6; i++) {   // brooms leaning on the rail
-    const x = 7.3 + i * 0.47, lean = 0.22;
-    const stick = new THREE.CylinderGeometry(0.025, 0.03, 1.75, 6).rotateX(-lean).translate(x, 0.86, 13.3 - Math.sin(lean) * 0.86 + 0.02);
+    const x = 7.3 + i * 0.47, lean = Math.atan(0.3);           // dz/dy = 0.3: the top rests on the rail
+    const stick = new THREE.CylinderGeometry(0.025, 0.03, 1.25, 6).rotateX(lean).translate(x, 1.12, 13.035 + 0.62 * 0.3);
     K.geo('wood', colored(stick, 0x7a5232));
-    K.geo('straw', colored(new THREE.ConeGeometry(0.13, 0.55, 8, 1, true).rotateX(-lean).translate(x, 0.24, 13.08), 0xc89a52));
-    K.geo('wood', colored(new THREE.CylinderGeometry(0.035, 0.035, 0.08, 6).rotateX(-lean).translate(x, 0.5, 13.15), 0x3a2a1a));
+    K.geo('straw', colored(new THREE.CylinderGeometry(0.09, 0.13, 0.5, 12).translate(x, 0.25, 12.97), 0xc89a52));
+    K.geo('wood', colored(new THREE.CylinderGeometry(0.035, 0.035, 0.08, 6).rotateX(lean).translate(x, 0.52, 13.04), 0x3a2a1a));
   }
   // rune circle on the ground at the spawn, in the team colour
   K.geo('rune', colored(at(new THREE.CircleGeometry(3.6, 48).rotateX(-Math.PI / 2), 0, 0.012, 15.6), tc));
@@ -94,7 +118,18 @@ function chess(K) {
   for (const [x0, x1, r] of [[-15.4, -15.16, 0.5], [-15.16, -12.85, 0.36]]) for (const [a, b] of [[0.92, 0.38], [0.38, 0.92], [0.7, 0.7]]) {
     K.solid([x0, Math.max(0, 0.5 - a * r), 2.15 - b * r], [x1, 0.5 + a * r, 2.15 + b * r], 'low');
   }
+  K.solid([-12.7, 0.35, 2.0], [-12.2, 0.65, 2.3], 'low');          // the broken-off cross: stub and arm
+  K.solid([-11.9, 0, 2.6], [-11.4, 0.28, 3.1], 'low');
   if (!K.view) return;
+  const R = chessRoles(col);
+  if (K.model('stadium_rook', -7, 0, 3.5, R)) {
+    K.model('stadium_knight', 8.5, 0, 5.5, R);
+    for (const [x, z] of [[-2.8, 8.6], [3.6, 9.4]]) K.model('stadium_pawn', x, 0, z, R);
+    K.model('stadium_king', -15.4, 0, 2.15, R);
+    K.model('stadium_cross', 0, 0, 0, R);
+    for (const [x, z, r] of [[-13.2, 3.4, 0.16], [-11.0, 1.4, 0.12], [-6.0, 4.7, 0.14]]) K.geo('marble', colored(at(new THREE.DodecahedronGeometry(r), x, r * 0.6, z), col));
+    return;
+  }
   const base = (x, z, r, y0 = 0) => [[0, y0], [r, y0], [r, y0 + 0.16], [r * 0.9, y0 + 0.24], [r * 0.92, y0 + 0.36], [r * 0.78, y0 + 0.42]];
   K.geo('marble', colored(at(lathe([...base(0, 0, 0.98), [0.72, 0.6], [0.66, 2.4], [0.86, 2.55], [0.9, 3.1], [0, 3.1]], 24), -7, 0, 3.5), col));
   for (let i = 0; i < 6; i++) {
@@ -116,7 +151,7 @@ function chess(K) {
   const king = lathe([[0, 0], [0.55, 0], [0.55, 0.14], [0.46, 0.24], [0.36, 1.6], [0.5, 1.72], [0.34, 1.84], [0.4, 2.4], [0.3, 2.6], [0, 2.62]], 20);
   K.geo('marble', colored(king.rotateZ(-Math.PI / 2).translate(-15.4, 0.5, 2.15), col));
   K.geo('marble', colored(boxAt([-12.7, 0.35, 2.0], [-12.2, 0.65, 2.3]), col));
-  K.geo('marble', colored(boxAt([-11.9, 0, 2.6], [-11.4, 0.28, 3.1]).rotateY(0.4), col));
+  K.geo('marble', colored(boxAt([-11.9, 0, 2.6], [-11.4, 0.28, 3.1]), col));
   for (const [x, z, r] of [[-13.2, 3.4, 0.16], [-11.0, 1.4, 0.12], [-6.0, 4.7, 0.14]]) K.geo('marble', colored(at(new THREE.DodecahedronGeometry(r), x, r * 0.6, z), col));
 }
 
@@ -124,6 +159,10 @@ function cauldron(K, x, z) {
   K.disc(x, z, 0.62, 0.45);
   K.disc(x, z, 0.95, 0.83, 'can', 0.45);
   if (!K.view) return;
+  lamp(K, x, 1.6, z, 0x6aff8a, 2.0, 6.5);
+  lamp(K, x, 0.4, z, 0xff8a30, 1.2, 3.5);
+  K.bubbles.push([x * K.s, 1.15, z * K.s]);
+  if (K.model('stadium_cauldron', x, 0, z, CAULDRON, x)) return;
   K.geo('iron', colored(at(lathe([[0, 0.25], [0.55, 0.28], [0.9, 0.5], [1.02, 0.8], [0.96, 1.08], [0.86, 1.18], [0.95, 1.22], [0.95, 1.28], [0.8, 1.26], [0.78, 1.12]], 24), x, 0, z), 0x4a4a52));
   for (let i = 0; i < 3; i++) {
     const a = i * 2.094 + 0.3;
@@ -136,9 +175,6 @@ function cauldron(K, x, z) {
     K.geo('wood', colored(new THREE.CylinderGeometry(0.06, 0.07, 0.8, 6).rotateZ(Math.PI / 2).rotateY(a).translate(x, 0.07, z), 0x3a2416));
   }
   for (let i = 0; i < 4; i++) K.geo('glow', colored(at(new THREE.ConeGeometry(0.12, 0.32, 6), x + Math.cos(i * 1.6) * 0.25, 0.22, z + Math.sin(i * 1.6) * 0.25), i % 2 ? 0xffa030 : 0xff6a1a));
-  lamp(K, x, 1.6, z, 0x6aff8a, 2.0, 6.5);
-  lamp(K, x, 0.4, z, 0xff8a30, 1.2, 3.5);
-  K.bubbles.push([x * K.s, 1.15, z * K.s]);
 }
 
 function ruins(K) {
@@ -193,8 +229,11 @@ function books(K) {
 function trunks(K) {
   for (const [x0, z0, rot] of [[-21.2, 14.6, 0], [0.6, 11.4, 1], [22.6, 13.2, 0]]) {
     const w = rot ? 0.95 : 1.7, d = rot ? 1.7 : 0.95;
-    K.box([x0, 0, z0], [x0 + w, 0.88, z0 + d], 'leather', [0x5a3020, 0x2a3a4a, 0x4a2a3a][Math.abs(Math.round(x0)) % 3], { kind: 'low', uv: 1 });
+    const lc = [0x5a3020, 0x2a3a4a, 0x4a2a3a][Math.abs(Math.round(x0)) % 3];
+    K.solid([x0, 0, z0], [x0 + w, 0.88, z0 + d], 'low');
     if (!K.view) continue;
+    if (K.model('stadium_trunk', rot ? x0 + w : x0, 0, z0, { leather: ['leather', lc, 1], strap: ['leather', 0x2a1a12, 1], gold: ['gold', 0xb08a3a] }, rot ? -Math.PI / 2 : 0)) continue;
+    K.box([x0, 0, z0], [x0 + w, 0.88, z0 + d], 'leather', lc, { solid: false, uv: 1 });
     K.box([x0 - 0.02, 0.62, z0 - 0.02], [x0 + w + 0.02, 0.7, z0 + d + 0.02], 'gold', 0xb08a3a, { solid: false });
     for (const k of [0.25, 0.75]) {
       if (rot) K.box([x0 - 0.015, 0, z0 + d * k - 0.05], [x0 + w + 0.015, 0.89, z0 + d * k + 0.05], 'leather', 0x2a1a12, { solid: false });
@@ -207,17 +246,22 @@ function trunks(K) {
 function hoops(K) {
   for (const [x, z] of [[-10.5, 9.8], [13.2, 2.2]]) {
     K.round(x, z, 0.16, 0.95);
+    ringSolids(K, x, 2.0, z, 1.0, 0.085, 0.95);
     if (!K.view) continue;
+    if (K.model('stadium_hoop', x, 0, z, HOOP)) continue;
     K.geo('wood', colored(at(new THREE.CylinderGeometry(0.08, 0.12, 0.95, 8), x, 0.47, z), 0x6a4428));
     K.geo('stone', colored(at(new THREE.CylinderGeometry(0.4, 0.46, 0.14, 14), x, 0.07, z), 0x9a9288));
-    K.geo('gold', colored(at(new THREE.TorusGeometry(1.0, 0.06, 8, 36).rotateY(x < 0 ? 0.6 : -0.4), x, 2.0, z), GOLD));
+    K.geo('gold', colored(at(new THREE.TorusGeometry(1.0, 0.06, 8, 36), x, 2.0, z), GOLD));
     K.geo('gold', colored(at(new THREE.CylinderGeometry(0.05, 0.05, 0.12, 6), x, 0.98, z), GOLD));
   }
 }
 
 function centre(K) {
   K.solid([-1.45, 0, -0.85], [1.45, 1.05, 0.85], 'low');
+  K.disc(-0.6, 0, 0.3, 0.58, 'can', 1.05);                         // the balls strapped on top
+  for (const x of [0.35, 0.95]) K.disc(x, 0, 0.22, 0.44, 'can', 1.05);
   if (!K.view) return;
+  if (K.model('stadium_crate', 0, 0, 0, CRATE)) return;
   K.box([-1.45, 0, -0.85], [1.45, 0.85, 0.85], 'wood', 0x6a4226, { solid: false, uv: 1 });
   K.box([-1.5, 0.85, -0.9], [1.5, 1.05, 0.9], 'wood', 0x5a3a20, { solid: false, uv: 1 });
   for (const x of [-1.0, 0, 1.0]) K.box([x - 0.07, -0.01, -0.87], [x + 0.07, 1.07, 0.87], 'iron', 0x3a3a3e, { solid: false });
@@ -385,6 +429,7 @@ function stadiumMaterials() {
     feather: std({ map: T.feather, vertexColors: true, roughness: 0.8, side: THREE.DoubleSide, alphaTest: 0.4 }),
     banner: std({ map: T.banners, vertexColors: true, roughness: 0.85, alphaTest: 0.5, side: THREE.DoubleSide }),
     glow: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
+    potion: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),   // a liquid you can paint (not a light)
     rune: new THREE.MeshBasicMaterial({ map: T.runeCircle, vertexColors: true, ...add }),
     runes: new THREE.MeshBasicMaterial({ map: T.runes, vertexColors: true, ...add }),
     sky: new THREE.MeshBasicMaterial({ map: T.sky, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false }),
