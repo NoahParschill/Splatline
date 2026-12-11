@@ -117,6 +117,7 @@ export class CharacterView {
     // LED vest (team colour, or own colour in free for all) and the head lamp
     this.vest = buildVest(vestColor(actor, ffa));
     this.character.bones.chest.add(this.vest);
+    for (const e of this.vest.userData.extras) this.character.bones[e.bone].add(e.obj);   // shoulders, hips
     this.headLamp = buildHeadLamp();
     this.character.bones.head.add(this.headLamp);
     this.current = null;
@@ -283,6 +284,8 @@ export class CharacterView {
     this.paint.material.dispose();
     this.shield.material.dispose();
     this.jet.traverse((n) => { if (n.material) n.material.dispose(); });
+    for (const k of ['hot', 'led', 'screen', 'housing']) this.vest.userData[k].dispose();
+    for (const s of this.vest.userData.glows) s.material.dispose();
     this.paint.dispose();
   }
 }

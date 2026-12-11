@@ -1,6 +1,7 @@
 // LED vests, weapon lights, head lamps and lasers (looks only: the sim just carries flashOn /
 // headOn / laserOn per player).
-//  - vest: five LEDs across the chest, front and back, plus a soft glow. Team games: the team's
+//  - vest: a big lit plate in the middle of the torso front and back, an LED on each shoulder and
+//    one low at the front, each with a soft glow. Team games: the team's
 //    colour for everybody in it; free for all: the player's own paint colour.
 //  - weapon kit: a small light and a laser module on the side of every marker (L / F)
 //  - head lamp on the mask (H)
@@ -25,52 +26,116 @@ function glowTexture() {
 }
 const hasDom = () => typeof document !== 'undefined';
 
-// Vest for the chest bone (chest-local: -z is the front; the torso surface is at z -0.152 / +0.125).
+// LED vest, like a laser-tag vest: a big lit plate in the middle of the torso front and back
+// (a screen framed by LED bars), an LED pod on each shoulder and one low at the front of the hips.
+// Returns the chest part; userData.extras lists the parts for other bones ({ bone, obj }).
+// Bone-local: -z is the front. In the bind pose the chest bone is at y 1.30, the torso surface at
+// y 1.22 is at z -0.135 (front) / +0.118 (back); the shoulder bones are at x +-0.17, y 1.48.
+function ledBox(parent, mat, w, h, d, x, y, z, rz = 0) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z); m.rotation.z = rz;
+  parent.add(m);
+  return m;
+}
 export function buildVest(color) {
+  const base = new THREE.Color(color);
+  const housing = new THREE.MeshStandardMaterial({ color: 0x121419, roughness: 0.45, metalness: 0.35 });
+  const hot = new THREE.MeshBasicMaterial({ toneMapped: false });      // bright core of the LED bars (nearly white)
+  const led = new THREE.MeshBasicMaterial({ toneMapped: false });      // coloured edge of the LEDs
+  const screen = new THREE.MeshBasicMaterial({ toneMapped: false });   // the display, dimly lit
+  const glows = [];
+  const glow = (parent, w, h, x, y, z, op) => {
+    if (!hasDom()) return;
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color, transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    s.scale.set(w, h, 1); s.position.set(x, y, z);
+    s.userData.op = op;
+    parent.add(s); glows.push(s);
+  };
+
   const g = new THREE.Group();
   g.name = 'ledVest';
-  const panelMat = new THREE.MeshStandardMaterial({ color: 0x15181e, roughness: 0.55, metalness: 0.2 });
-  const led = new THREE.MeshBasicMaterial({ color, toneMapped: false });
-  const trim = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(0.7), toneMapped: false });
-  const glows = [];
+  const Y = -0.08;   // middle of the torso (world y 1.22)
   for (const side of [-1, 1]) {   // -1 front, +1 back
-    // front: high on the chest, above the arms holding the marker; back: mid back
-    const z0 = side < 0 ? -0.124 : 0.129, y = side < 0 ? 0.195 : 0.06;
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.1, 0.05), panelMat);   // reaches into the torso: no gap
-    panel.position.set(0, y, z0 - side * 0.009);
-    g.add(panel);
-    for (let i = 0; i < 5; i++) {
-      const l = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.04, 0.012), led);
-      l.position.set(-0.13 + i * 0.065, y, z0 + side * 0.019);
-      g.add(l);
+    const plate = new THREE.Group();
+    plate.position.set(0, Y, side < 0 ? -0.135 : 0.118);
+    if (side > 0) plate.rotation.y = Math.PI;   // plate-local -z faces out
+    g.add(plate);
+    const f = -0.042;                            // outer face of the housing
+    ledBox(plate, housing, 0.29, 0.25, 0.05, 0, 0, -0.017);         // reaches into the torso: no gap
+    ledBox(plate, screen, 0.15, 0.12, 0.006, 0, 0.014, f);          // display
+    ledBox(plate, hot, 0.11, 0.014, 0.007, 0, 0.03, f - 0.001);     // logo lines on it
+    ledBox(plate, hot, 0.07, 0.01, 0.007, 0, 0.0, f - 0.001);
+    for (const sx of [-1, 1]) {
+      ledBox(plate, led, 0.044, 0.22, 0.01, sx * 0.117, 0, f);      // side bars
+      ledBox(plate, hot, 0.026, 0.2, 0.012, sx * 0.117, 0, f - 0.002);
+      ledBox(plate, led, 0.09, 0.028, 0.01, sx * 0.043, -0.084, f, sx * 0.3);   // chevron below the display
+      ledBox(plate, hot, 0.078, 0.013, 0.012, sx * 0.043, -0.084, f - 0.002, sx * 0.3);
     }
-    for (const dy of [-0.046, 0.046]) {
-      const t = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.009, 0.006), trim);
-      t.position.set(0, y + dy, z0 + side * 0.018);
-      g.add(t);
-    }
-    if (hasDom()) {
-      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
-      s.scale.set(0.62, 0.24, 1);
-      s.position.set(0, y, z0 + side * 0.05);
-      g.add(s);
-      glows.push(s);
-    }
+    ledBox(plate, led, 0.18, 0.02, 0.01, 0, 0.094, f);              // top bar
+    ledBox(plate, hot, 0.16, 0.009, 0.012, 0, 0.094, f - 0.002);
+    glow(plate, 0.95, 0.8, 0, 0, f - 0.06, 1);
+    glow(plate, 0.42, 0.38, 0, 0, f - 0.04, 0.9);
   }
-  g.traverse((o) => { o.castShadow = false; });
-  g.userData = { led, trim, glows, base: new THREE.Color(color), state: 'on' };
+
+  const extras = [];
+  for (const [bone, sx] of [['shoulder.L', -1], ['shoulder.R', 1]]) {
+    const p = new THREE.Group();
+    p.position.set(sx * 0.035, 0.072, 0);   // on top of the shoulder (world y ~1.55)
+    ledBox(p, housing, 0.075, 0.026, 0.11, 0, 0, 0);
+    ledBox(p, led, 0.055, 0.012, 0.085, 0, 0.016, 0);
+    ledBox(p, hot, 0.035, 0.014, 0.065, 0, 0.017, 0);
+    for (const z of [-0.056, 0.056]) ledBox(p, led, 0.055, 0.016, 0.008, 0, 0.002, z);   // front / back edge
+    glow(p, 0.38, 0.3, 0, 0.03, 0, 1);
+    extras.push({ bone, obj: p });
+  }
+  {
+    const p = new THREE.Group();
+    p.position.set(0, -0.115, -0.138);   // low at the front of the hips (world y ~0.865)
+    ledBox(p, housing, 0.085, 0.06, 0.025, 0, 0, 0);
+    ledBox(p, led, 0.06, 0.036, 0.008, 0, 0, -0.014);
+    ledBox(p, hot, 0.04, 0.018, 0.01, 0, 0, -0.016);
+    glow(p, 0.34, 0.26, 0, 0, -0.05, 1);
+    extras.push({ bone: 'hips', obj: p });
+  }
+
+  for (const o of [g, ...extras.map((e) => e.obj)]) o.traverse((m) => { m.castShadow = false; });
+  g.userData = { hot, led, screen, glows, extras, base, housing };
+  setVest(g, 'on', 0);
   return g;
 }
 
 // on: lit; off: dark (out); blink: downed or spawn-protected
+const _white = new THREE.Color(0xffffff), _navy = new THREE.Color(0x0a1220);
 export function setVest(vest, state, time) {
   const u = vest.userData;
-  const k = state === 'off' ? 0.12 : state === 'blink' ? (Math.sin(time * 14) > 0 ? 1 : 0.2) : 1;
+  const k = state === 'off' ? 0.1 : state === 'blink' ? (Math.sin(time * 14) > 0 ? 1 : 0.18) : 1;
   if (u.k === k) return;
   u.k = k;
   u.led.color.copy(u.base).multiplyScalar(k);
-  u.trim.color.copy(u.base).multiplyScalar(0.7 * k);
-  for (const s of u.glows) s.material.opacity = 0.55 * k;
+  u.hot.color.copy(u.base).lerp(_white, 0.6).multiplyScalar(k);
+  u.screen.color.copy(u.base).multiplyScalar(0.3 * k).lerp(_navy, 0.4);
+  for (const s of u.glows) s.material.opacity = s.userData.op * (k < 0.5 ? k * 0.4 : k);
+}
+
+// Lens of a lamp: dark glass when off; on, a warm white face with a hot core inside a metal bezel.
+const LENS_OFF = 0x34373c, LENS_ON = 0xfff3dc;
+function lampHead(parent, r, z, body, bezelMat) {
+  const lens = new THREE.MeshBasicMaterial({ color: LENS_OFF, toneMapped: false });
+  const core = new THREE.MeshBasicMaterial({ color: 0x1c1d20, toneMapped: false });
+  const bezel = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.28, r * 1.18, 0.014, 18, 1, true).rotateX(Math.PI / 2), bezelMat);
+  bezel.position.z = z - 0.003;
+  const back = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.18, r * 1.05, 0.02, 18).rotateX(Math.PI / 2), body);
+  back.position.z = z + 0.013;
+  const face = new THREE.Mesh(new THREE.CircleGeometry(r, 18), lens);
+  face.position.z = z; face.rotation.y = Math.PI;
+  const hot = new THREE.Mesh(new THREE.CircleGeometry(r * 0.45, 14), core);
+  hot.position.z = z - 0.0005; hot.rotation.y = Math.PI;
+  parent.add(bezel, back, face, hot);
+  return { lens, core };
+}
+function setLens(u, on) {
+  u.lens.color.setHex(on ? LENS_ON : LENS_OFF);
+  u.core.color.setHex(on ? 0xffffff : 0x1c1d20);
 }
 
 // Light + laser module for the side of a weapon (gun-local: -z forward).
@@ -78,19 +143,25 @@ export function buildGunKit() {
   const g = new THREE.Group();
   g.name = 'gunKit';
   const body = new THREE.MeshStandardMaterial({ color: 0x1b1e24, roughness: 0.45, metalness: 0.6 });
-  const lens = new THREE.MeshBasicMaterial({ color: 0x3a3c40, toneMapped: false });
+  const bezel = new THREE.MeshStandardMaterial({ color: 0x8a9099, roughness: 0.3, metalness: 0.9 });
   const laserLens = new THREE.MeshBasicMaterial({ color: 0x401010, toneMapped: false });
-  const torch = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.015, 0.1, 12).rotateX(Math.PI / 2), body);
-  const face = new THREE.Mesh(new THREE.CircleGeometry(0.014, 14), lens);
-  face.position.z = -0.0505; face.rotation.y = Math.PI;
+  const torch = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.014, 0.085, 14).rotateX(Math.PI / 2), body);
+  torch.position.z = 0.005;
+  const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.012, 10).rotateX(Math.PI / 2), bezel);
+  tail.position.z = 0.052;
+  for (const z of [0.0, 0.02]) {   // grip rings
+    const r = new THREE.Mesh(new THREE.CylinderGeometry(0.0168, 0.0168, 0.004, 14).rotateX(Math.PI / 2), bezel);
+    r.position.z = z; g.add(r);
+  }
+  const lamp = lampHead(g, 0.015, -0.0535, body, bezel);
   const box = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.02, 0.06), body);
   box.position.set(0, -0.03, 0.01);
   const dot = new THREE.Mesh(new THREE.CircleGeometry(0.005, 8), laserLens);
   dot.position.set(0, -0.03, -0.0205); dot.rotation.y = Math.PI;
   const lampAt = new THREE.Object3D(); lampAt.position.z = -0.06;
   const laserAt = new THREE.Object3D(); laserAt.position.set(0, -0.03, -0.025);
-  g.add(torch, face, box, dot, lampAt, laserAt);
-  g.userData = { lens, laserLens, lampAt, laserAt };
+  g.add(torch, tail, box, dot, lampAt, laserAt);
+  g.userData = { ...lamp, laserLens, lampAt, laserAt };
   return g;
 }
 
@@ -110,43 +181,62 @@ export function mountGunKit(gun, kit) {
 
 export function setKit(kit, flash, laser) {
   const u = kit.userData;
-  u.lens.color.setHex(flash ? 0xfff6e0 : 0x3a3c40);
+  setLens(u, flash);
   u.laserLens.color.setHex(laser ? 0xff2a2a : 0x401010);
 }
 
-// Small lamp on the mask (head-bone local: the face is at -z).
+// Head lamp on the helmet (head-bone local: the face is at -z): a housing with a big round lens on
+// a clip, side knobs to tilt it.
 export function buildHeadLamp() {
   const g = new THREE.Group();
   g.name = 'headLamp';
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.035, 0.03), new THREE.MeshStandardMaterial({ color: 0x1b1e24, roughness: 0.5 }));
-  const lens = new THREE.MeshBasicMaterial({ color: 0x3a3c40, toneMapped: false });
-  const face = new THREE.Mesh(new THREE.CircleGeometry(0.013, 12), lens);
-  face.position.z = -0.0155; face.rotation.y = Math.PI;
-  const at = new THREE.Object3D(); at.position.z = -0.03;
-  g.add(body, face, at);
-  g.position.set(0, 0.188, -0.13);   // on the helmet, above the visor brim
-  g.userData = { lens, at };
+  const body = new THREE.MeshStandardMaterial({ color: 0x1b1e24, roughness: 0.5, metalness: 0.3 });
+  const bezel = new THREE.MeshStandardMaterial({ color: 0x8a9099, roughness: 0.3, metalness: 0.9 });
+  const housing = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.042, 0.03), body);
+  housing.position.z = 0.002;
+  const clip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.012, 0.04), body);
+  clip.position.set(0, -0.024, 0.01);
+  for (const sx of [-1, 1]) {
+    const k = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.008, 10).rotateZ(Math.PI / 2), bezel);
+    k.position.x = sx * 0.036; g.add(k);
+  }
+  const lamp = lampHead(g, 0.016, -0.026, body, bezel);
+  const at = new THREE.Object3D(); at.position.z = -0.035;
+  g.add(housing, clip, at);
+  g.position.set(0, 0.19, -0.128);   // on the helmet, above the visor brim
+  g.userData = { ...lamp, at };
   return g;
 }
-export function setHeadLamp(h, on) { h.userData.lens.color.setHex(on ? 0xfff6e0 : 0x3a3c40); }
+export function setHeadLamp(h, on) { setLens(h.userData, on); }
 
 // ------------------------------------------------------------------ Game side
-const BEAM_LEN = 7.5;
+const BEAM_LEN = 8;
 function beamGeometry(radius) {
   // open cone, tip at the origin, opening along -z; uv.y 0 at the tip
-  const g = new THREE.CylinderGeometry(radius, 0.03, BEAM_LEN, 20, 1, true);
+  const g = new THREE.CylinderGeometry(radius, 0.03, BEAM_LEN, 28, 1, true);
   g.translate(0, BEAM_LEN / 2, 0).rotateX(-Math.PI / 2);
   return g;
 }
-let _beamTex = null;
-function beamTexture() {
-  if (_beamTex || !hasDom()) return _beamTex;
-  const c = document.createElement('canvas'); c.width = 4; c.height = 64;
-  const g = c.getContext('2d'), r = g.createLinearGradient(0, 0, 0, 64);
-  r.addColorStop(0, 'rgba(255,255,255,0)'); r.addColorStop(0.5, 'rgba(255,255,255,0.35)'); r.addColorStop(1, 'rgba(255,255,255,1)');
-  g.fillStyle = r; g.fillRect(0, 0, 4, 64);
-  _beamTex = new THREE.CanvasTexture(c);
-  return _beamTex;
+// Light cone: brightest along its axis (soft edges where the view grazes the cone wall) and near
+// the lamp, fading out along its length.
+function beamMaterial(opacity) {
+  return new THREE.ShaderMaterial({
+    uniforms: { color: { value: new THREE.Color(0xfff1d8) }, opacity: { value: opacity } },
+    vertexShader: `varying float vT; varying vec3 vN; varying vec3 vV;
+      void main() {
+        vT = uv.y;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `uniform vec3 color; uniform float opacity; varying float vT; varying vec3 vN; varying vec3 vV;
+      void main() {
+        float edge = pow(abs(dot(normalize(vN), normalize(vV))), 1.6);
+        float along = smoothstep(0.0, 0.03, vT) * pow(1.0 - vT, 1.7) * (1.0 + 1.5 * exp(-vT * 14.0));
+        gl_FragColor = vec4(color, opacity * edge * along);
+      }`,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+  });
 }
 
 export class LampRig {
@@ -155,21 +245,22 @@ export class LampRig {
     this.group = new THREE.Group();
     this.group.name = 'lamps';
     scene.add(this.group);
-    const spot = (angle, dist, intensity) => {
-      const s = new THREE.SpotLight(0xfff1dc, 0, dist, angle, 0.55, 0.8);   // flat falloff: walls close by do not burn out
+    const spot = (angle, penumbra, dist, intensity) => {
+      const s = new THREE.SpotLight(0xfff1dc, 0, dist, angle, penumbra, 0.8);   // flat falloff: walls close by do not burn out
       s.userData.full = intensity;
       s.castShadow = false;
       this.group.add(s, s.target);
       return s;
     };
-    this.ownFlash = spot(0.36, 40, 900);
-    this.ownHead = spot(0.62, 26, 260);
+    // weapon light: a tight bright throw; head lamp: a wide soft flood
+    this.ownFlash = spot(0.32, 0.7, 45, 1150);
+    this.ownHead = spot(0.66, 0.95, 28, 340);
     for (const s of [this.ownFlash, this.ownHead]) s.userData.noViewModel = true;   // would burn out the own weapon
-    this.pool = Array.from({ length: others }, () => spot(0.4, 32, 600));
-    const beamMat = (op) => new THREE.MeshBasicMaterial({ color: 0xfff1d8, alphaMap: beamTexture(), transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
-    this.beamGeo = { flash: beamGeometry(1.1), head: beamGeometry(1.5) };
-    this.beamMat = { flash: beamMat(0.09), head: beamMat(0.05) };
+    this.pool = Array.from({ length: others }, () => spot(0.4, 0.7, 34, 650));
+    this.beamGeo = { flash: beamGeometry(1.05), head: beamGeometry(1.9) };
+    this.beamMat = hasDom() ? { flash: beamMaterial(0.2), head: beamMaterial(0.11) } : { flash: new THREE.MeshBasicMaterial(), head: new THREE.MeshBasicMaterial() };
     this.beams = [];      // reusable cone meshes
+    this.flares = [];     // reusable lens glows of the others' lamps
     this.lasers = [];     // reusable { line, dot }
     this.laserMat = new THREE.LineBasicMaterial({ color: 0xff2020, transparent: true, opacity: 0.85, toneMapped: false });
     this.dotMat = hasDom() ? new THREE.SpriteMaterial({ map: glowTexture(), color: 0xff3030, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }) : null;
@@ -182,6 +273,17 @@ export class LampRig {
     b.geometry = this.beamGeo[kind]; b.material = this.beamMat[kind];
     b.visible = true;
     return b;
+  }
+
+  flare(i) {
+    let f = this.flares[i];
+    if (!f) {
+      f = hasDom() ? new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: 0xfff1dc, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })) : new THREE.Object3D();
+      f.frustumCulled = false;
+      this.group.add(f); this.flares[i] = f;
+    }
+    f.visible = true;
+    return f;
   }
 
   laser(i) {
@@ -209,12 +311,13 @@ export class LampRig {
   update({ map, occ, camera, emitters }) {
     const dark = isDarkMap(map);
     for (const b of this.beams) b.visible = false;
+    for (const f of this.flares) f.visible = false;
     for (const l of this.lasers) { l.line.visible = false; l.dot.visible = false; }
     this.ownFlash.intensity = 0; this.ownHead.intensity = 0;
     for (const s of this.pool) s.intensity = 0;
     const cam = camera.getWorldPosition(this._e);
     const others = [];
-    let nb = 0, nl = 0;
+    let nb = 0, nl = 0, nf = 0;
     for (const em of emitters) {
       const a = em.actor;
       const dir = a.forward(this._d.clone());
@@ -225,7 +328,16 @@ export class LampRig {
         for (const kind of ['flash', 'head']) {
           if (!(kind === 'flash' ? a.flashOn : a.headOn) || !em[kind]) continue;
           const p = em[kind].getWorldPosition(new THREE.Vector3());
-          others.push({ p, dir: dir.clone(), d: p.distanceToSquared(cam), kind });
+          const toCam = this._b.copy(cam).sub(p);
+          const dist = toCam.length();
+          others.push({ p, dir: dir.clone(), d: dist * dist, kind });
+          // lens glow: small from the side, dazzling when the lamp points at the camera
+          const facing = Math.max(0, dir.dot(toCam) / Math.max(dist, 1e-3));
+          const f = this.flare(nf++);
+          f.position.copy(p).addScaledVector(toCam, 0.06 / Math.max(dist, 0.06));
+          const s = (kind === 'flash' ? 0.15 : 0.18) * (1 + 3 * facing ** 12) * (dark ? 1.3 : 1) * Math.max(1, dist / 25);
+          f.scale.set(s, s, 1);
+          if (f.material) f.material.opacity = 0.55 + 0.45 * facing * facing;
           if (dark) {
             const b = this.beam(nb++, kind);
             b.position.copy(p);
@@ -253,8 +365,9 @@ export class LampRig {
       const o = others[i];
       if (!o) return;
       LampRig.aim(s, o.p, o.dir);
-      s.angle = o.kind === 'head' ? 0.6 : 0.4;
-      s.intensity = s.userData.full * (o.kind === 'head' ? 0.5 : 1);
+      s.angle = o.kind === 'head' ? 0.64 : 0.36;
+      s.penumbra = o.kind === 'head' ? 0.95 : 0.7;
+      s.intensity = s.userData.full * (o.kind === 'head' ? 0.55 : 1);
     });
   }
 
