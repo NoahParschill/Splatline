@@ -143,6 +143,7 @@ body.headless #status { display: block; padding: 12px; font-size: 12px; }
   background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.82)); }
 .start .maps button.on { border-color: var(--gold); box-shadow: inset 0 0 0 2px var(--gold), 0 0 16px rgba(242,181,28,.3); }
 .start .maps button.on span { color: var(--gold); }
+.start .maps span small { display: block; margin-top: 2px; font: 600 9px var(--display); letter-spacing: .14em; color: var(--gold); }
 .start .kicker { font-size: 11px; letter-spacing: .3em; color: var(--accent); }
 .start h1 { margin: 4px 0 2px; font-size: 64px; letter-spacing: .06em; line-height: 1; }
 .start h1 em { font-style: normal; color: var(--gold); }

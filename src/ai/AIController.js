@@ -12,6 +12,7 @@ import { NADES } from '../weapon/Grenades.js';
 import { isDarkMap } from '../world/Arena.js';
 
 const THINK_DT = 0.1;
+const ZERO = new THREE.Vector3();
 
 export class AIController {
   constructor(sim, self, enemies, rng, opts = {}) {
@@ -47,6 +48,7 @@ export class AIController {
     this.glance = 0; this.glanceAt = 0;
     this.flyUntil = 0;
     this.errand = null; this.errandPath = null; this.errandIdx = 0; this.errandPlanned = -10;
+    this.secretAt = 0; this.secretShot = null;   // a switch the bot is about to shoot (see chooseSecret)
     this.cmd = { moveX: 0, moveY: 0, yaw: self.yaw, pitch: 0, fire: false, aim: false, crouch: false, jump: false, reload: false, weaponSlot: -1, nextWeapon: false, fly: false, leanL: false, leanR: false };
   }
 
@@ -63,7 +65,7 @@ export class AIController {
     this.evading = null;
     this.stuckT = 0;
     this.lastThrow = -99;
-    this.errand = null; this.errandPath = null;
+    this.errand = null; this.errandPath = null; this.secretShot = null;
     this.duckUntil = 0; this.sprayUntil = 0; this.flyUntil = 0;
   }
 
@@ -117,10 +119,46 @@ export class AIController {
     if (this.stuckT > 0.25 && self.mantleProbe) { cmd.jump = true; this.stuckT = 0; }
   }
 
+  // ---------- secrets (world/Secrets.js) ----------
+  // Now and then a bot shoots a switch it can see: to spring a trap under an enemy it sees standing
+  // in it, or to open a passage that leads towards where it wants to go.
+  chooseSecret() {
+    const sim = this.sim, sec = sim.secrets, self = this.self, bb = this.bb;
+    if (!sec || !sec.switches.length) return;
+    if (this.secretShot && (bb.time > this.secretShot.until || !sec.ready(this.secretShot.sw, sim.time))) this.secretShot = null;
+    if (this.secretShot || !self.alive || self.gun.melee || bb.time < this.secretAt || this.throwPlan || this.evading) return;
+    this.secretAt = bb.time + 1.5 + this.rng.next();
+    const eye = self.eye();
+    for (const sw of sec.switches) {
+      if (!sec.ready(sw, sim.time)) continue;
+      const c = sw.box.min.clone().add(sw.box.max).multiplyScalar(0.5);
+      if (eye.distanceTo(c) > 16 || this.occ.raycast(eye, c)?.box !== sw.box) continue;
+      if (sw.targets.some((a) => sec.ready(a, sim.time) && this.secretWorthIt(a))) { this.secretShot = { sw, at: c, until: bb.time + 1.5 }; bb.log('shootSwitch', { id: sw.id }); return; }
+    }
+  }
+
+  secretWorthIt(a) {
+    const bb = this.bb, self = this.self;
+    if (a.type === 'trap') {
+      if (a.kind === 'pit') return false;   // a hole in the floor is no reason to give the position away
+      const near = a.kind === 'fall' ? (e) => this.sim.secrets.inArea(a, e) : (e) => Math.hypot(e.pos.x - a.pos.x, e.pos.z - a.pos.z) < 3.5;
+      return this.enemies.some((e) => e.alive && near(e) && this.perception.canSee(e));
+    }
+    if (!bb.moveTarget || !['search', 'flank', 'reposition'].includes(bb.intent)) return false;
+    const mid = a.box.min.clone().add(a.box.max).multiplyScalar(0.5);
+    // the passage is a short cut: its middle is a good bit closer to the goal than the bot is
+    return Math.hypot(mid.x - bb.moveTarget.x, mid.z - bb.moveTarget.z) < Math.hypot(self.pos.x - bb.moveTarget.x, self.pos.z - bb.moveTarget.z) - 6 && this.rng.chance(0.5);
+  }
+
   // Target selection through perception only: nearest enemy that is visible right now,
   // otherwise keep the current one (memory) unless it is out.
   pickTarget() {
     if (this.enemies.length === 1) { this.enemy = this.enemies[0]; return; }
+    // nobody within 30 m: looking for a new target every third tick is plenty (staggered per bot);
+    // with 6 enemies each tested from 3 points this scan is the biggest cost of a 12 bot match
+    let near = false;
+    for (const e of this.enemies) if (e.alive && e.pos.distanceToSquared(this.self.pos) < 900) { near = true; break; }
+    if (!near && (this.sim.tick + this.self.id) % 3) return;
     let best = null, bd = Infinity;
     for (const e of this.enemies) {
       if (!e.alive || !this.perception.canSee(e)) continue;
@@ -139,6 +177,7 @@ export class AIController {
     const p0 = new THREE.Vector3(a.x, 0.5, a.z), p1 = new THREE.Vector3(target.x, 0.5, target.z);
     let blockers = 0;
     for (const b of this.occ.boxes) {
+      if (b.off) continue;
       const t = segmentAABB(p0, p1, b.min, b.max);
       if (t < 0 || t > 1) continue;
       if (b.kind === 'net' || b.kind === 'can' || b.max.y > 1.65) return false;
@@ -231,11 +270,14 @@ export class AIController {
     return isProtected(this.occ, this.self.pos, eye, this.self.crouch > 0.5 || this.lowCoverHere());
   }
 
+  // Low cover within reach. Asked every tick: only the low boxes are walked (a list made once).
   lowCoverHere() {
-    for (const b of this.occ.boxes) {
-      if (b.kind === 'net' || b.max.y > 1.35) continue;
-      const dx = Math.max(b.min.x - this.self.pos.x, 0, this.self.pos.x - b.max.x);
-      const dz = Math.max(b.min.z - this.self.pos.z, 0, this.self.pos.z - b.max.z);
+    const p = this.self.pos;
+    this.lowBoxes ??= this.occ.boxes.filter((b) => b.kind !== 'net' && b.max.y <= 1.35);
+    for (const b of this.lowBoxes) {
+      if (b.off) continue;
+      const dx = Math.max(b.min.x - p.x, 0, p.x - b.max.x);
+      const dz = Math.max(b.min.z - p.z, 0, p.z - b.max.z);
       if (Math.hypot(dx, dz) < 0.9) return true;
     }
     return false;
@@ -407,6 +449,7 @@ export class AIController {
       this.chooseWeapon();
       this.maybeThrowGrenade();
       this.chooseErrand();
+      this.chooseSecret();
       // quiet moment with a half-empty magazine: reload now rather than in the next fight
       if (!bb.targetVisible && time - bb.lastSeenTime > 2.5 && !self.ammo.isReloading && self.ammo.mag < self.gun.magSize * 0.55 && self.ammo.reserve > 0 && this.rng.chance(0.08)) { self.reload(); bb.log('tacticalReload'); }
       // replan if path ended without reaching anything useful
@@ -564,9 +607,12 @@ export class AIController {
     const eye = self.eye();
     let desired = null;
     let moving = Math.hypot(self.vel.x, self.vel.z) > 0.5;
+    const switchAim = this.secretShot ? leadAim(eye, this.secretShot.at, ZERO, self.gun.muzzleVel) : null;   // the ball drops on the way
 
     if (this.throwPlan) {
       desired = { yaw: this.throwPlan.yaw, pitch: this.throwPlan.pitch };
+    } else if (switchAim) {
+      desired = switchAim;
     } else if (bb.targetVisible && bb.lastKnownPos) {
       // chest/head point we saw, as perceived a reaction time ago, led by the motion we judged
       const view = this.delayedView(bb.time);
@@ -629,5 +675,6 @@ export class AIController {
     }
     // the last few shots at the spot where the target just disappeared
     if (!bb.targetVisible && time < this.sprayUntil && self.ammo.canFire() && shieldOk && this.aimError < 0.08) cmd.fire = true;
+    if (this.secretShot && self.ammo.canFire() && this.aimError < 0.03) cmd.fire = true;
   }
 }

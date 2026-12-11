@@ -5,10 +5,10 @@
 // answers with snapshots (30 Hz) plus the gameplay events that happened since the last one.
 //
 // client -> server
-//   { t: 'create', name, mode: 'coop'|'ffa', bots, difficulty }      -> 'welcome' with a 4-digit code
+//   { t: 'create', name, mode: 'coop'|'ffa', bots, teamSize, difficulty } -> 'welcome' with a 4-digit code
 //   { t: 'join', code, name }                                        -> 'welcome' or 'error'
 //   { t: 'cmd', s: seq, c: compactCmd }                              (every client tick)
-//   { t: 'cfg', bots?, difficulty?, mode? }                          (host only; restarts the match)
+//   { t: 'cfg', bots?, teamSize?, difficulty?, mode?, map? }         (host only; restarts the match)
 //   { t: 'ping', at }                                                -> 'pong'
 // server -> client
 //   { t: 'welcome', code, you, host, mode, roster, snap }
@@ -96,6 +96,7 @@ export function snapshotOf(sim, acks = null) {
     p: players, acks,
     pk: sim.pickups ? sim.pickups.list.map((k) => [r2(k.pos.x), r2(k.pos.z), k.type ? POWERUPS.indexOf(k.type) : -1, r2(Math.max(0, k.readyAt - t)), sim.pickups.enabled ? 1 : 0, r2(k.pos.y)]) : null,
     hm: sim.hitMode,
+    sec: sim.secrets ? sim.secrets.pack(t) : undefined,   // switches / passages / traps of the map (world/Secrets.js)
     sc: { score: pts.score, kills: pts.kills, rounds: pts.rounds, winner: pts.winner, target: pts.target, feed: pts.feed.slice(-5).map((f) => [f.t, f.shooter, f.target, f.zone]) },
   };
 }
@@ -134,6 +135,9 @@ export function packEvent(type, e) {
     case 'pickup': return { k: type, o: e.actor.id, ty: POWERUPS.indexOf(e.type), sp: e.spot };
     case 'revive': return { k: type, o: e.actor.id, by: e.by.id };
     case 'bleedOut': return { k: type, o: e.actor.id };
+    case 'secretOpen': return { k: type, ps: e.passage.id, sw: e.switch.id, o: e.by.id };
+    case 'trapWarn': return { k: type, tr: e.trap.id, sw: e.switch.id, o: e.by.id };
+    case 'trapFire': return { k: type, tr: e.trap.id, o: e.by.id, v: e.victims.map((p) => p.id) };
     case 'grenadeThrow': return { k: type, o: e.owner.id, p: v3(e.grenade.pos), v: v3(e.grenade.vel), ty: NADES.indexOf(e.grenade.type) };
     default: return null;
   }

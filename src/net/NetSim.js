@@ -78,6 +78,7 @@ export class NetSim {
     this.isHost = !!welcome.host;
     this.mode = welcome.mode;
     this.botsSetting = welcome.bots;
+    this.teamSizeSetting = welcome.teamSize || 0;
     this.difficulty = welcome.difficulty;
     this.hitMode = welcome.hitMode === 'hp' ? 'hp' : 'one';
     this.powerupsSetting = welcome.powerups !== false;
@@ -86,6 +87,7 @@ export class NetSim {
     this.arena = createArena(welcome.map);
     this.map = this.arena.map;
     this.occ = this.arena.occluders;
+    this.secrets = this.arena.secrets ?? null;   // shows the server's state (see applySnap)
     this.events = new Events();
     this.ballistics = new Ballistics(this.occ, this.events);
     this.grenades = new Grenades(this.occ, this.events, new Rng(77));
@@ -175,10 +177,18 @@ export class NetSim {
 
     // 3. cosmetic paint
     this.ballistics.step(dt, this.players);
-    this.grenades.step(dt, this.players, (ev) => {
-      for (const s of ev.splats) this.events.emit('splat', { ball: null, point: s.point, normal: s.normal, box: s.box, color: ev.color, grenade: true });
-      applyNadeEffects(ev, this.time);   // flash and freeze show at once here (the server decides the rest)
-    });
+    this.grenades.step(dt, this.players, (ev) => this.onBurst(ev));
+  }
+
+  onBurst(ev) {
+    for (const s of ev.splats) this.events.emit('splat', { ball: null, point: s.point, normal: s.normal, box: s.box, color: ev.color, grenade: true });
+    applyNadeEffects(ev, this.time);   // flash and freeze show at once here (the server decides the rest)
+  }
+
+  // A burst / cloud trap goes off here too, for the looks (the server decides who is out).
+  trapBurst(trap, by) {
+    const g = { id: this.grenades.nextId++, owner: by, type: trap.kind === 'cloud' ? 'smoke' : 'splat', color: by.color, pos: trap.pos.clone() };
+    this.grenades.burst(g, this.players, (ev) => this.onBurst(ev));
   }
 
   applySnap(s) {
@@ -191,6 +201,7 @@ export class NetSim {
     pts.round = s.round;
     pts.feed = s.sc.feed.map(([t, shooter, target, zone]) => ({ t, shooter, target, zone }));
     this.roundStartTime = this.time - s.roundT;
+    if (s.sec && this.secrets) this.secrets.unpack(s.sec, this.time);
     if (s.pk) {
       const L = this.pickups.list;
       s.pk.forEach(([x, z, ty, readyIn, en, y = 0], i) => {
@@ -277,6 +288,23 @@ export class NetSim {
       case 'pickup': { const a = A(e.o); if (a) this.events.emit('pickup', { actor: a, type: POWERUPS[e.ty], spot: e.sp }); return; }
       case 'revive': { const a = A(e.o), by = A(e.by); if (a) { if (e.o === this.meId) this.forceSpawn = true; this.events.emit('revive', { actor: a, by }); } return; }
       case 'bleedOut': { const a = A(e.o); if (a) { a.downed = false; this.events.emit('bleedOut', { actor: a }); } return; }
+      case 'secretOpen': {
+        const passage = this.secrets?.get(e.ps), by = A(e.o);
+        if (passage && by) this.events.emit('secretOpen', { passage, switch: this.secrets.get(e.sw), by });
+        return;
+      }
+      case 'trapWarn': {
+        const trap = this.secrets?.get(e.tr), by = A(e.o);
+        if (trap && by) this.events.emit('trapWarn', { trap, switch: this.secrets.get(e.sw), by });
+        return;
+      }
+      case 'trapFire': {
+        const trap = this.secrets?.get(e.tr), by = A(e.o);
+        if (!trap || !by) return;
+        if (trap.kind === 'burst' || trap.kind === 'cloud') this.trapBurst(trap, by);
+        this.events.emit('trapFire', { trap, by, victims: e.v.map(A).filter(Boolean) });
+        return;
+      }
       case 'grenadeThrow': { const a = A(e.o); if (a) this.grenades.spawn(a, vec(e.p), vec(e.v), NADES[e.ty] || 'splat'); return; }
       default:
     }

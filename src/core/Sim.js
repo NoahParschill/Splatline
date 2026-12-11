@@ -1,7 +1,9 @@
 // Renderer-free, deterministic game simulation (fixed dt + seeded RNG).
 // Runs identically in the browser, in headless mode and in Node tests.
-// Teams: team 0 = 1..4 humans (or a bot in botVsBot mode), team 1 = 1..6 bots. Humans can join and
-// leave a running match (multiplayer rooms): a joiner enters play at the next round start.
+// Teams: team 0 = 1..4 humans (or a bot in botVsBot mode), team 1 = 1..6 bots. With teamSize n (1..6)
+// team 1 is n bots and team 0 the humans plus bot teammates up to n (6 against 6 = 12 players).
+// Humans can join and leave a running match (multiplayer rooms): a joiner enters play at the next
+// round start. The map's secrets (switches, passages, traps) are stepped here too (world/Secrets.js).
 import * as THREE from 'three';
 import { Events } from './Events.js';
 import { Rng } from './Rng.js';
@@ -30,8 +32,9 @@ export const ROUND_RESTART_DELAY = 3;
 const NET_CATCHUP = 30;   // online: commands a player may catch up after a hiccup (0.5 s)
 export const REVIVE = { time: 3, bleed: 15, reach: 1.7 };
 export const ROUND_TIME_LIMIT = 180;
-// Free-for-all: 4 slots (humans first, bots fill the rest), first to 20 eliminations wins.
-export const FFA = { players: 4, target: 20, respawn: 3, joinDelay: 1.5, matchRestart: 6 };
+// Free-for-all: 4 slots, 12 on large maps (humans first, bots fill the rest), first to 20 eliminations wins.
+export const FFA = { players: 4, largePlayers: 12, target: 20, respawn: 3, joinDelay: 1.5, matchRestart: 6 };
+export const ffaSlots = (large) => (large ? FFA.largePlayers : FFA.players);
 export const DIFFICULTY = {
   easy: { skill: 0.42, reaction: 0.45 },
   normal: { skill: 0.6, reaction: 0.33 },
@@ -43,7 +46,7 @@ export function emptyCmd(yaw = 0, pitch = 0) {
 }
 
 export class Sim {
-  constructor({ seed = 1234, botVsBot = false, difficulty = 'normal', bots = 1, humans = null, mode = 'coop', ffaTarget = FFA.target, map = 'yard', hitMode = 'one', powerups = true } = {}) {
+  constructor({ seed = 1234, botVsBot = false, difficulty = 'normal', bots = 1, teamSize = 0, humans = null, mode = 'coop', ffaTarget = FFA.target, map = 'yard', hitMode = 'one', powerups = true } = {}) {
     const aiSkill = DIFFICULTY[difficulty].skill;
     this.aiSkill = aiSkill;
     this.mode = mode === 'ffa' ? 'ffa' : 'coop';
@@ -55,6 +58,8 @@ export class Sim {
     this.map = this.arena.map;
     this.occ = this.arena.occluders;
     this.nav = new NavGrid(this.occ);
+    this.secrets = this.arena.secrets ?? null;
+    if (this.secrets) this.secrets.onGate = (p, closed) => this.nav.setGate(p.box, closed);
     this.ballistics = new Ballistics(this.occ, this.events);
     this.grenades = new Grenades(this.occ, this.events, this.rng.fork(11));
     this.spawnRng = this.rng.fork(12);
@@ -73,16 +78,24 @@ export class Sim {
     this.pickups.enabled = powerups !== false;
 
     // co-op: humans = team 0 vs bots = team 1. FFA: every player is its own team (team = id).
-    const humanList = (humans && humans.length ? humans : [{ name: 'You' }]).slice(0, ffa ? FFA.players : MAX_HUMANS);
-    this.botCount = ffa ? FFA.players - humanList.length : Math.max(1, Math.min(MAX_BOTS, bots | 0));
-    this.players = humanList.map((h, i) => {
-      const a = new Actor({ id: i, team: ffa ? i : 0, name: h.name || `Player ${i + 1}`, color: PAINT_COLORS.humans[i], kit: this.arena.kit, rng: this.rng.fork(i === 0 ? 1 : 40 + i) });
+    // teamSize n (1-6): BRAVO is n bots, ALPHA the humans plus bot teammates up to n; 0 = classic (the
+    // humans against `bots` bots). Enemy bots come first in the player list, teammates after them.
+    this.slots = ffaSlots(this.arena.large);
+    const humanList = (humans && humans.length ? humans : [{ name: 'You' }]).slice(0, ffa ? this.slots : MAX_HUMANS);
+    this.teamSize = ffa ? 0 : Math.max(0, Math.min(6, teamSize | 0));
+    const foes = this.teamSize || Math.max(1, Math.min(MAX_BOTS, bots | 0));
+    const mates = this.teamSize ? Math.max(0, this.teamSize - humanList.length) : 0;
+    this.botCount = ffa ? this.slots - humanList.length : Math.min(MAX_BOTS, foes + mates);
+    this.players = [];
+    humanList.forEach((h, i) => {
+      const a = new Actor({ id: i, team: ffa ? i : 0, name: h.name || `Player ${i + 1}`, color: this.freeColor(true), kit: this.arena.kit, rng: this.rng.fork(i === 0 ? 1 : 40 + i) });
       a.human = true;
-      return a;
+      this.players.push(a);
     });
     const nh = this.players.length;
     for (let i = 0; i < this.botCount; i++) {
-      this.players.push(new Actor({ id: nh + i, team: ffa ? nh + i : 1, name: BOT_NAMES[i], color: PAINT_COLORS.bots[i], kit: this.arena.kit, rng: this.rng.fork(i === 0 ? 2 : 20 + i) }));
+      const team = ffa ? nh + i : i < foes ? 1 : 0;
+      this.players.push(new Actor({ id: nh + i, team, name: BOT_NAMES[i], color: this.freeColor(false), kit: this.arena.kit, rng: this.rng.fork(i === 0 ? 2 : 20 + i) }));
     }
     this.points = new Points(this.players.length, { mode: this.mode, target: ffaTarget });
     const enemiesOf = (actor) => this.players.filter((p) => p.team !== actor.team);
@@ -106,7 +119,9 @@ export class Sim {
     this.setDifficulty(difficulty);
     this.events.on('hit', (e) => this.onHit(e));
     this.ballistics.deflect = (b, a, point) => this.tryDeflect(b, a, point);
-    this.events.on('splat', (e) => { this.splats++; if (e.ball) this.notifyNear(e.point, e.ball); });
+    this.events.on('splat', (e) => { this.splats++; if (e.ball) { this.notifyNear(e.point, e.ball); this.secrets?.onSplat(this, e); } });
+    // a passage opened: bots on their way somewhere plan again (the way may be shorter now)
+    this.events.on('secretOpen', () => { for (const c of this.ai) c.bb.path = null; });
     this.startRound();
   }
 
@@ -115,6 +130,19 @@ export class Sim {
   get ffa() { return this.mode === 'ffa'; }
   get humans() { return this.players.filter((p) => p.human && !p.left); }
   get active() { return this.players.filter((p) => !p.left); }
+  // most humans this match takes: all slots in free for all, else the team size (or 4)
+  get humanCap() { return this.ffa ? this.slots : this.teamSize ? Math.min(MAX_HUMANS, this.teamSize) : MAX_HUMANS; }
+
+  // A paint colour nobody uses yet: humans take the human palette first, bots the bot palette
+  // (past the 4 human colours, free for all with 12 slots, they borrow bot colours).
+  freeColor(human) {
+    const used = new Set(this.players.filter((p) => !p.left).map((p) => p.color));
+    for (const pool of human ? [PAINT_COLORS.humans, PAINT_COLORS.bots] : [PAINT_COLORS.bots, PAINT_COLORS.humans]) {
+      const c = pool.find((x) => !used.has(x));
+      if (c !== undefined) return c;
+    }
+    return PAINT_COLORS.bots[0];
+  }
 
   squadFor(team) {
     let s = this.squads.find((q) => q.team === team);
@@ -135,16 +163,17 @@ export class Sim {
     if (this.ffa) a.respawnAt = this.time + FFA.joinDelay;   // FFA: straight in; co-op: next round
   }
 
-  // A human joins a running match; returns null when full. In FFA a bot makes room for them.
+  // A human joins a running match; returns null when full. A bot makes room for them: in FFA
+  // any bot, with a team size a bot teammate.
   addHuman(name) {
     const humans = this.humans;
-    if (humans.length >= (this.ffa ? FFA.players : MAX_HUMANS)) return null;
-    if (this.ffa && this.active.length >= FFA.players) {
-      const bots = this.active.filter((p) => !p.human);
+    if (humans.length >= this.humanCap) return null;
+    const full = this.ffa ? this.active.length >= this.slots : this.teamSize && this.active.filter((p) => p.team === 0).length >= this.teamSize;
+    if (full) {
+      const bots = this.active.filter((p) => !p.human && (this.ffa || p.team === 0));
       this.removeBot(bots.find((b) => !b.alive) || bots[bots.length - 1]);
     }
-    const used = new Set(humans.map((p) => p.color));
-    const color = PAINT_COLORS.humans.find((c) => !used.has(c));
+    const color = this.freeColor(true);
     const id = this.players.length;
     const a = new Actor({ id, team: this.ffa ? id : 0, name: name || `Player ${humans.length + 1}`, color, kit: this.arena.kit, rng: this.rng.fork(60 + id) });
     a.human = true;
@@ -154,7 +183,8 @@ export class Sim {
     return a;
   }
 
-  // A human leaves: benched for good, its slot (id) stays so ids never shift. In FFA a bot takes over.
+  // A human leaves: benched for good, its slot (id) stays so ids never shift. A bot takes over
+  // (in FFA, or as a teammate when the match has a team size).
   removeHuman(id) {
     const a = this.players[id];
     if (!a || a.left) return;
@@ -164,15 +194,16 @@ export class Sim {
     this.cmds.delete(id);
     this.roundCheckPending = true;
     this.events.emit('playerLeave', { actor: a });
-    if (this.ffa && this.humans.length > 0 && this.active.length < FFA.players) this.addBot();
+    if (this.humans.length === 0) return;
+    if (this.ffa ? this.active.length < this.slots : this.teamSize && this.active.filter((p) => p.team === 0).length < this.teamSize) this.addBot(0);
   }
 
-  addBot() {
+  // team: the side of a new bot in team mode (1 = BRAVO, the default; 0 = a teammate of the humans)
+  addBot(team = 1) {
     const taken = new Set(this.active.map((p) => p.name));
     const i = Math.max(0, BOT_NAMES.findIndex((n) => !taken.has(n)));
-    const colors = new Set(this.active.map((p) => p.color));
     const id = this.players.length;
-    const a = new Actor({ id, team: this.ffa ? id : 1, name: BOT_NAMES[i], color: PAINT_COLORS.bots.find((c) => !colors.has(c)) ?? PAINT_COLORS.bots[i], kit: this.arena.kit, rng: this.rng.fork(80 + id) });
+    const a = new Actor({ id, team: this.ffa ? id : team, name: BOT_NAMES[i], color: this.freeColor(false), kit: this.arena.kit, rng: this.rng.fork(80 + id) });
     this._join(a);
     const enemies = this.players.filter((p) => p !== a && p.team !== a.team);
     const c = new AIController(this, a, enemies, this.rng.fork(90 + id), { skill: this.aiSkill });
@@ -190,6 +221,7 @@ export class Sim {
     const c = this.controllerFor(a);
     this.ai = this.ai.filter((x) => x !== c);
     for (const s of this.squads) if (s.members) s.members = s.members.filter((m) => m !== c);
+    this.roundCheckPending = true;
     this.events.emit('playerLeave', { actor: a });
   }
 
@@ -278,6 +310,7 @@ export class Sim {
     }
     this.ballistics.clear();
     this.grenades.clear();
+    this.secrets?.reset();
     this.pickups.reset(this.time);
     for (const c of this.ai) c.reset();
     this.roundOverAt = -1;
@@ -371,10 +404,10 @@ export class Sim {
   eliminate(target, shooter, zone, point, dir) {
     target.eliminate(this.time);
     if (!this.ffa && this.aliveCount(target.team) > 0) { target.downed = true; target.downUntil = this.time + REVIVE.bleed; target.reviveT = 0; }
-    shooter.stats.hits++;
+    if (zone !== 'trap') shooter.stats.hits++;
     shooter.stats.eliminations++;
     target.splats.push({ point: point.clone(), local: point.clone().sub(target.pos), color: shooter.color, zone });
-    const how = zone === 'head' ? ' (head)' : zone === 'grenade' ? ' (grenade)' : '';
+    const how = zone === 'head' ? ' (head)' : zone === 'grenade' ? ' (grenade)' : zone === 'trap' ? ' (trap)' : '';
     this.points.onHit(shooter.id, zone, this.time, `${shooter.name} ✹ ${target.name}${how}`, target.id);
     this.events.emit('elimination', { target, shooter, zone, point, dir });
     if (this.ffa) {
@@ -415,6 +448,20 @@ export class Sim {
     this.roundOverAt = this.time + ROUND_RESTART_DELAY;
     this.points.onRoundWin(winner);
     this.events.emit('roundEnd', { winner });
+  }
+
+  // A trap (world/Secrets.js) takes a player out, credited to whoever hit its switch. False when a
+  // shield saved them.
+  trapKill(target, shooter, point) {
+    if (target.shielded(this.time)) { this.events.emit('shieldBlock', { target, shooter, point }); return false; }
+    this.eliminate(target, shooter, 'trap', point, new THREE.Vector3(0, -1, 0));
+    return true;
+  }
+
+  // A burst / cloud trap goes off like a splat / smoke grenade of the one who hit its switch.
+  trapBurst(trap, shooter) {
+    const g = { id: this.grenades.nextId++, owner: shooter, type: trap.kind === 'cloud' ? 'smoke' : 'splat', color: shooter.color, pos: trap.pos.clone() };
+    this.grenades.burst(g, this.players, (ev) => this.onBurst(ev));
   }
 
   // Enemy paint passing close to a bot raises its pressure (observable information).
@@ -470,6 +517,7 @@ export class Sim {
       }
     }
     this.grenades.step(dt, this.players, (ev) => this.onBurst(ev));
+    this.secrets?.step(this);
     this.pickups.step(this.time, this.players, (a, type, spot) => this.givePower(a, type, spot));
     if (!this.ffa) this.stepRevives(dt);
     for (const s of this.squads) s.share(this.time);
@@ -492,7 +540,7 @@ export class Sim {
 
   fire(actor, shot) {
     const ctrl = this.controllerFor(actor);
-    if (ctrl && !ctrl.perception.canSee(ctrl.enemy)) {
+    if (ctrl && !ctrl.secretShot && !ctrl.perception.canSee(ctrl.enemy)) {   // (a bot shooting at a switch has no enemy in sight)
       // trigger-pull re-check from the bot's current eye: target slipped out of sight this tick -> hold fire
       actor.ammo.mag++; actor.ammo.cooldown = 0; actor.stats.shots--;
       return;
@@ -506,7 +554,7 @@ export class Sim {
     // sound for the other side's bots
     for (const c of this.ai) if (c.self.team !== actor.team) c.perception.onSound(actor.pos, actor.gun.sound, this.time);
     // independent audit of bot shots: is the line from the muzzle to any target probe point clear?
-    if (ctrl) {
+    if (ctrl && !ctrl.secretShot) {
       const target = ctrl.enemy;
       const h = target.bodyHeight;
       let clear = false;

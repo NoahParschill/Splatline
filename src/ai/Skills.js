@@ -16,10 +16,29 @@ export class NavGrid {
     for (let j = 0; j < this.h; j++) {
       for (let i = 0; i < this.w; i++) {
         const { x, z } = this.center(i, j);
-        this.blocked[j * this.w + i] = occ.blocked(x, z, clearance) || x < b.minX + clearance || x > b.maxX - clearance || z < b.minZ + clearance || z > b.maxZ - clearance ? 1 : 0;
+        this.blocked[j * this.w + i] = occ.blocked(x, z, clearance, 1.95, true) || x < b.minX + clearance || x > b.maxX - clearance || z < b.minZ + clearance || z > b.maxZ - clearance ? 1 : 0;
       }
     }
+    // Secret passages (world/Secrets.js): the grid above ignores them, their cells close and open with them.
+    this.gates = occ.gates.map((box) => {
+      const cells = [];
+      for (let j = 0; j < this.h; j++) {
+        for (let i = 0; i < this.w; i++) {
+          if (this.blocked[j * this.w + i]) continue;
+          const { x, z } = this.center(i, j);
+          if (x > box.min.x - clearance && x < box.max.x + clearance && z > box.min.z - clearance && z < box.max.z + clearance) cells.push(j * this.w + i);
+        }
+      }
+      return { box, cells };
+    });
+    for (const g of this.gates) this.setGate(g.box, !g.box.off);
     this.covers = this._findCovers();
+  }
+
+  // A passage closed (cells blocked) or opened (free again).
+  setGate(box, closed) {
+    const g = this.gates.find((x) => x.box === box);
+    if (g) for (const c of g.cells) this.blocked[c] = closed ? 1 : 0;
   }
 
   center(i, j) { return { x: this.x0 + (i + 0.5) * this.cell, z: this.z0 + (j + 0.5) * this.cell }; }
@@ -55,7 +74,7 @@ export class NavGrid {
       if (!this.isFree(i, j)) continue;
       const { x, z } = this.center(i, j);
       for (const b of this.occ.boxes) {
-        if (b.kind === 'net' || b.min.y > 1) continue;   // nets and overhead parts are no cover
+        if (b.off || b.gate || b.kind === 'net' || b.min.y > 1) continue;   // nets, overhead parts and moving walls are no cover
         const dx = Math.max(b.min.x - x, 0, x - b.max.x);
         const dz = Math.max(b.min.z - z, 0, z - b.max.z);
         const d = Math.hypot(dx, dz);

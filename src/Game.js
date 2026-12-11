@@ -117,6 +117,7 @@ export class Game {
       onClose: () => { this.paused = false; this.input.enabled = true; },
       onChange: () => this.applyQuality(),
       onBots: (n) => { if (this.sim?.net) this.sim.configure({ bots: n }); else this.newMatch(); },
+      onTeamSize: (n) => { if (this.sim?.net) this.sim.configure({ teamSize: n }); else this.newMatch(); },
       onDifficulty: (lvl) => this.sim.setDifficulty(lvl),
       onMap: (id) => { this.startMap?.(id); if (this.sim?.net) this.sim.configure({ map: id }); else this.newMatch(); },
       getMap: () => this.sim?.map,
@@ -164,11 +165,11 @@ export class Game {
   get meId() { return this.sim.meId ?? 0; }
   get me() { return this.sim.players[this.meId]; }
 
-  // Local match (solo): co-op vs 1-6 bots or free-for-all with 3 bots.
+  // Local match (solo): co-op vs 1-6 bots (or n against n with bot teammates), or free-for-all (4 players, 12 on large maps).
   newMatch() {
     this.leaveNet(false);
     const st = this.settings;
-    const sim = new Sim({ seed: this.seed, bots: st.bots, difficulty: st.difficulty, mode: st.mode, map: st.map, hitMode: st.hitMode, powerups: st.powerups, humans: [{ name: 'You' }] });
+    const sim = new Sim({ seed: this.seed, bots: st.bots, teamSize: st.teamSize, difficulty: st.difficulty, mode: st.mode, map: st.map, hitMode: st.hitMode, powerups: st.powerups, humans: [{ name: 'You' }] });
     for (const c of sim.ai) c.frozen = !this.aiEnabled;
     this.attachSim(sim);
   }
@@ -209,6 +210,8 @@ export class Game {
     this.env = env;
     this.scene.background = new THREE.Color(env.background);
     this.scene.fog = env.fog ? new THREE.Fog(env.fog.color, env.fog.near, env.fog.far) : null;
+    this.camera.far = env.far ?? 400;   // a big map may need to see further than the default
+    this.camera.updateProjectionMatrix();
     this.renderer.toneMappingExposure = env.exposure ?? 1;
     this.hemi.color.set(env.hemi.sky); this.hemi.groundColor.set(env.hemi.ground); this.hemi.intensity = env.hemi.intensity;
     const s = env.sun;
@@ -292,10 +295,29 @@ export class Game {
       if (isMe(e.shooter)) {
         this.hud.hitMarker(true); this.audio.play('hitmarker'); this.audio.play('elim');
         const k = this.sim.points.kills?.[this.meId] ?? 0;
-        const sub = ffa ? `${k} / ${this.sim.points.target} KILLS` : e.zone === 'head' ? 'HEADSHOT +150' : nade ? 'GRENADE +75' : 'ELIMINATION +100';
+        const sub = ffa ? `${k} / ${this.sim.points.target} KILLS` : e.zone === 'head' ? 'HEADSHOT +150' : nade ? 'GRENADE +75' : e.zone === 'trap' ? 'TRAP +100' : 'ELIMINATION +100';
         this.hud.banner(`${e.target.name.toUpperCase()} OUT`, 1.6, sub, 'good');
       }
-      if (isMe(e.target)) { this.audio.play('out'); this.hud.banner(e.target.downed ? 'DOWNED' : 'ELIMINATED', 2.4, `PAINTED BY ${e.shooter.name.toUpperCase()}`, 'bad'); this.hud.direction(this.angleTo(e.shooter.pos), true); }
+      if (isMe(e.target)) { this.audio.play('out'); this.hud.banner(e.target.downed ? 'DOWNED' : 'ELIMINATED', 2.4, e.zone === 'trap' ? `TRAP SET BY ${e.shooter.name.toUpperCase()}` : `PAINTED BY ${e.shooter.name.toUpperCase()}`, 'bad'); this.hud.direction(this.angleTo(e.shooter.pos), true); }
+    });
+    // secrets (world/Secrets.js): a passage opens, a trap creaks, then goes off
+    const mid = (a, b) => a.clone().add(b).multiplyScalar(0.5);
+    ev.on('secretOpen', (e) => {
+      const c = mid(e.passage.box.min, e.passage.box.max);
+      this.audio.play('slide', { pos: c, gain: 1.6 });
+      this.flashLights.flash(c.setY(1.4), 0xffe2a8, 30, 9, 0.5);
+      if (isMe(e.by)) this.hud.banner('SECRET', 1.4, 'A PASSAGE OPENS', 'gold');
+    });
+    ev.on('trapWarn', (e) => {
+      const c = mid(e.trap.min, e.trap.max);
+      this.audio.play('creak', { pos: c, gain: 1.6 });
+      if (isMe(e.by)) this.hud.banner('TRAP SET', 0.9, 'STAND CLEAR OF THE AREA');
+      else if (this.me.alive && this.me.team !== e.by.team && this.sim.secrets.inArea(e.trap, this.me)) this.hud.banner('WATCH OUT', 0.8, 'SOMETHING CREAKS ABOVE', 'bad');
+    });
+    ev.on('trapFire', (e) => {
+      const c = e.trap.kind === 'fall' ? mid(e.trap.min, e.trap.max) : e.trap.pos.clone();
+      this.audio.play(e.trap.kind === 'fall' ? 'land' : 'smokePop', { pos: c, gain: 2.2 });
+      if (e.trap.kind === 'fall' || e.trap.kind === 'pit') this.flashLights.flash(c.setY(c.y + 0.5), 0xffd9a0, 60, 14, 0.35);   // dust and sparks
     });
     ev.on('bounce', (e) => {
       this.fx.burst(e.point, new THREE.Vector3(0, 1, 0), e.shooter.color, 0.6);
@@ -382,7 +404,7 @@ export class Game {
     await client.connect();
     const ans = client.wait(['welcome', 'error']);
     if (code) client.send({ t: 'join', code: String(code), name });
-    else client.send({ t: 'create', name, mode: this.settings.mode, bots: this.settings.bots, difficulty: this.settings.difficulty, map: this.settings.map, hitMode: this.settings.hitMode, powerups: this.settings.powerups });
+    else client.send({ t: 'create', name, mode: this.settings.mode, bots: this.settings.bots, teamSize: this.settings.teamSize, difficulty: this.settings.difficulty, map: this.settings.map, hitMode: this.settings.hitMode, powerups: this.settings.powerups });
     const m = await ans;
     if (m.t === 'error') { client.close(); throw new Error(m.msg); }
     this.leaveNet(false);
@@ -424,10 +446,11 @@ export class Game {
         <div class="ctl">
         <div class="row modes">
           <button data-mode="coop">TEAM VS BOTS<small>1–4 players · rounds</small></button>
-          <button data-mode="ffa">FREE FOR ALL<small>4 players · first to 20</small></button>
+          <button data-mode="ffa">FREE FOR ALL<small>4 players (12 on large maps) · first to 20</small></button>
         </div>
         <div class="row opts">
           <label data-show="coop">BOTS<select data-start="bots">${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}">${n}</option>`).join('')}</select></label>
+          <label data-show="coop">TEAM SIZE<select data-start="teamSize"><option value="0">CLASSIC</option>${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}">${n} VS ${n}</option>`).join('')}</select></label>
           <label>NAME<input data-start="name" maxlength="12" spellcheck="false" autocomplete="off"></label>
         </div>
         <div class="row">
@@ -442,14 +465,16 @@ export class Game {
         </div>
         <div class="mapcol">
           <div class="label">MAP</div>
-          <div class="maps">${MAP_IDS.map((id) => `<button data-map="${id}" title="${MAPS[id].name}"><img src="assets/maps/${id}.jpg" alt="" decoding="async" fetchpriority="low" draggable="false"><span>${MAPS[id].name}</span></button>`).join('')}</div>
+          <div class="maps">${MAP_IDS.map((id) => `<button data-map="${id}" title="${MAPS[id].name}"><img src="assets/maps/${id}.jpg" alt="" decoding="async" fetchpriority="low" draggable="false"><span>${MAPS[id].name}${MAPS[id].large ? '<small>LARGE · 8–12 PLAYERS</small>' : ''}</span></button>`).join('')}</div>
         </div>
       </div>`;
     this.ui.appendChild(el);
     this.startEl = el;
     const $ = (k) => el.querySelector(`[data-start="${k}"]`);
-    const sel = $('bots'), name = $('name'), code = $('code'), status = $('status');
+    const sel = $('bots'), teams = $('teamSize'), name = $('name'), code = $('code'), status = $('status');
     sel.value = String(Math.min(6, st.bots));
+    teams.value = String(st.teamSize || 0);
+    sel.disabled = !!st.teamSize;   // with a team size the opponents are as many as the team
     name.value = st.name || '';
     const setMode = (m) => {
       st.mode = m; saveSettings(st);
@@ -467,6 +492,7 @@ export class Game {
     this.startMap = setMap;
     for (const b of el.querySelectorAll('[data-map]')) b.addEventListener('click', () => { setMap(b.dataset.map); this.newMatch(); });
     sel.addEventListener('change', () => { st.bots = Number(sel.value); saveSettings(st); this.newMatch(); });
+    teams.addEventListener('change', () => { st.teamSize = Number(teams.value); sel.disabled = !!st.teamSize; saveSettings(st); this.newMatch(); });
     name.addEventListener('change', () => { st.name = name.value.trim().slice(0, 12); saveSettings(st); });
     code.addEventListener('input', () => { code.value = code.value.replace(/\D/g, '').slice(0, 4); });
     const online = async (c) => {
@@ -563,7 +589,7 @@ export class Game {
     this.vestLights.setCount(s.vestLights ?? 0);
     this.envProbe.setSize(s.envRes ?? 0, s.envEvery ?? 1);
     this.paintMarks.setMax(s.paintMarks);
-    this.paintLayer.setResolution(s.paintRes ?? 2048);
+    this.paintLayer.setResolution((this.sim?.arena?.large && s.paintResLarge) || s.paintRes || 2048);
     this.viewModel.scope.setSize(s.scopeRes);
     // materials must recompile when shadows / light counts change
     this.scene.traverse((o) => { if (o.material) { const m = Array.isArray(o.material) ? o.material : [o.material]; m.forEach((x) => { x.needsUpdate = true; }); } });
@@ -722,6 +748,7 @@ export class Game {
     if (Math.abs(this.camera.fov - f) > 0.01) { this.camera.fov = f; this.camera.updateProjectionMatrix(); }
     this.arenaView.userData.sky?.position.copy(this.camera.position);
     this.arenaView.userData.update?.(frameDt, sim.time, this.camera, sim);
+    this.arenaView.userData.secretsView?.update(sim.secrets, sim.time);
 
     this.viewModel.update(me, frameDt, { x: s.lookDX, y: s.lookDY }, sim.time);
     for (let i = 0; i < this.views.length; i++) {
@@ -902,6 +929,7 @@ export class Game {
       resume: () => { game.paused = false; },
       setAI: (on) => { game.aiEnabled = on; for (const c of game.sim.ai) c.frozen = !on; },
       setBots: (n) => { game.settings.bots = n; game.newMatch(); },
+      setTeamSize: (n) => { game.settings.teamSize = n; game.newMatch(); },
       setMode: (m) => { game.settings.mode = m; game.newMatch(); },
       host: (opts = {}) => { Object.assign(game.settings, opts); return game.goOnline({ name: opts.name }); },
       join: (code, name) => game.goOnline({ code, name }),

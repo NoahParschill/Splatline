@@ -300,7 +300,8 @@ export class HUD {
     const boardKey = live.map((p) => `${p.id}${p.alive}${p.downed}${p.joining}${p.stats.eliminations}${points.score[p.id]}${points.kills[p.id]}${p.shielded(time) ? 's' : ''}`).join('|');
     if (boardKey !== this._boardKey) {
       this._boardKey = boardKey;
-      const rows = ffa ? [...live].sort((a, b) => (points.kills[b.id] ?? 0) - (points.kills[a.id] ?? 0)) : live;
+      // free for all by kills; in team mode each team together (bot teammates come after the enemy bots in the list)
+      const rows = [...live].sort(ffa ? (a, b) => (points.kills[b.id] ?? 0) - (points.kills[a.id] ?? 0) : (a, b) => a.team - b.team);
       this.q('board').innerHTML = rows.map((p) => {
         const st = p.joining ? 'NEXT' : p.alive ? (p.shielded(time) ? 'SHIELD' : '') : p.downed ? 'DOWN' : 'OUT';
         const tag = p.human && p.id !== me ? ' ●' : '';
@@ -311,7 +312,7 @@ export class HUD {
     if (feedKey !== this._feedKey) {
       this._feedKey = feedKey;
       const name = (id) => { const p = players[id]; return p ? `<span style="color:${hex(p.color)}">${esc(p.name)}</span>` : '?'; };
-      this.q('feed').innerHTML = points.feed.slice(-5).map((f) => `<div>${name(f.shooter)} <em>${f.zone === 'grenade' ? '✹ NADE' : f.zone === 'head' ? '◎ HEAD' : '●'}</em> ${name(f.target)}</div>`).join('');
+      this.q('feed').innerHTML = points.feed.slice(-5).map((f) => `<div>${name(f.shooter)} <em>${f.zone === 'grenade' ? '✹ NADE' : f.zone === 'head' ? '◎ HEAD' : f.zone === 'trap' ? '☠ TRAP' : '●'}</em> ${name(f.target)}</div>`).join('');
     }
 
     this._acc += dt;

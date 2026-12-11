@@ -9,6 +9,18 @@ export class Occluders {
     // Sliding doors (STARSHIP): not in `boxes`, so nobody walks into one and the nav grid runs
     // through; a closed door stops shots and sight. updateDoors opens each one while a player is near.
     this.doors = [];
+    // Secret passages and pit walls (world/Secrets.js) are boxes that switch themselves off: `off`
+    // boxes are skipped by every query below. `gates` lists the passages (the nav grid opens and
+    // closes cells with them); `pits` the floor patches that can open into a pit.
+    this.gates = [];
+    this.pits = [];
+  }
+
+  // A floor patch that can open: standing inside it, the ground is `depth` lower (see Secrets traps).
+  addPit(min, max, depth) {
+    const p = { x0: min.x, x1: max.x, z0: min.z, z1: max.z, depth, open: false };
+    this.pits.push(p);
+    return p;
   }
 
   addDoor(min, max) {
@@ -103,6 +115,7 @@ export class Occluders {
     let best = 2, bestBox = null;
     this._walk(p0, p1, (b, tEnter) => {
       if (tEnter > best + 1e-9) return true;   // every box left starts further along than the hit
+      if (b.off) return false;
       const t = segmentAABB(p0, p1, b.min, b.max);
       if (t >= 0 && (t < best || (t === best && b.id < bestBox.id))) { best = t; bestBox = b; }
       return false;
@@ -142,6 +155,7 @@ export class Occluders {
   lineOfSight(a, b) {
     let seen = true;
     this._walk(a, b, (box) => {
+      if (box.off) return false;
       const t = segmentAABB(a, b, box.min, box.max);
       if (t >= 0 && t < 0.999) { seen = false; return true; }
       return false;
@@ -159,7 +173,7 @@ export class Occluders {
   collideCylinder(pos, radius, height) {
     let hit = false;
     for (const b of this.boxes) {
-      if (pos.y >= b.max.y - 0.05 || pos.y + height <= b.min.y) continue;
+      if (b.off || pos.y >= b.max.y - 0.05 || pos.y + height <= b.min.y) continue;
       const cx = Math.max(b.min.x, Math.min(pos.x, b.max.x));
       const cz = Math.max(b.min.z, Math.min(pos.z, b.max.z));
       let dx = pos.x - cx, dz = pos.z - cz;
@@ -188,8 +202,9 @@ export class Occluders {
   // Lets actors stand on cover they climbed. Ground = 0.
   supportHeight(x, z, r, maxY) {
     let h = 0;
+    for (const p of this.pits) if (p.open && x > p.x0 && x < p.x1 && z > p.z0 && z < p.z1) h = -p.depth;
     for (const b of this.boxes) {
-      if (b.max.y > maxY + 0.06 || b.max.y <= h) continue;
+      if (b.off || b.max.y > maxY + 0.06 || b.max.y <= h) continue;
       if (x > b.min.x - r && x < b.max.x + r && z > b.min.z - r && z < b.max.z + r) h = b.max.y;
     }
     return h;
@@ -199,7 +214,7 @@ export class Occluders {
   ceilingAbove(x, z, r, y) {
     let c = Infinity;
     for (const b of this.boxes) {
-      if (b.min.y < y || b.min.y >= c) continue;
+      if (b.off || b.min.y < y || b.min.y >= c) continue;
       if (x > b.min.x - r && x < b.max.x + r && z > b.min.z - r && z < b.max.z + r) c = b.min.y;
     }
     return c;
@@ -208,7 +223,7 @@ export class Occluders {
   // Is there room for a standing cylinder at (x, y, z)? (no box overlaps it above y)
   clearAt(x, y, z, r, height) {
     for (const b of this.boxes) {
-      if (b.max.y <= y + 0.05 || b.min.y >= y + height) continue;
+      if (b.off || b.max.y <= y + 0.05 || b.min.y >= y + height) continue;
       if (x > b.min.x - r && x < b.max.x + r && z > b.min.z - r && z < b.max.z + r) return false;
     }
     const bd = this.bounds;
@@ -216,10 +231,11 @@ export class Occluders {
   }
 
   // Is the point (x,z) inside a box inflated by r? Boxes starting above maxY (roofs, archways,
-  // upper containers) leave room to stand underneath and do not count.
-  blocked(x, z, r = 0, maxY = 1.95) {
+  // upper containers) leave room to stand underneath and do not count. noGates: the nav grid ignores
+  // passages and pit walls (it closes and opens the passage cells itself).
+  blocked(x, z, r = 0, maxY = 1.95, noGates = false) {
     for (const b of this.boxes) {
-      if (b.min.y > maxY) continue;
+      if (b.off || b.min.y > maxY || (noGates && b.gate)) continue;
       if (x > b.min.x - r && x < b.max.x + r && z > b.min.z - r && z < b.max.z + r) return true;
     }
     return false;

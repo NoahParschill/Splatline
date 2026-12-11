@@ -241,6 +241,11 @@ export class GameAudio {
       case 'hurt': this.noiseBurst(o, t, { type: 'lowpass', f: 900, f2: 300, d: 0.14, peak: g(0.3) }); break;
       case 'armorBreak': this.tone(o, t, { type: 'square', f: 1200, f2: 300, d: 0.18, peak: g(0.12) }); break;
       case 'jet': this.noiseBurst(o, t, { type: 'bandpass', f: 700, f2: 500, a: 0.02, d: 0.18, peak: g(0.1) }); break;
+      case 'creak':      // a trap about to fall: groaning wood, dust trickling
+        this.tone(o, t, { type: 'sawtooth', f: 90, f2: 140, a: 0.05, d: 0.5, peak: g(0.08) });
+        this.tone(o, t + 0.25, { type: 'sawtooth', f: 130, f2: 70, a: 0.04, d: 0.4, peak: g(0.07) });
+        this.noiseBurst(o, t, { type: 'highpass', f: 3000, a: 0.1, d: 0.6, peak: g(0.05) });
+        break;
       default: break;
     }
   }

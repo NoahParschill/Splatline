@@ -160,7 +160,7 @@ export class Actor {
     const r = ACTOR.radius + 0.45;
     for (const b of occ.boxes) {
       const top = b.max.y;
-      if (b.min.y > this.pos.y + 0.05 || top - this.pos.y < 0.72 || top - this.pos.y > ACTOR.crouchHeight + 0.02 || b.kind === 'net') continue;
+      if (b.off || b.min.y > this.pos.y + 0.05 || top - this.pos.y < 0.72 || top - this.pos.y > ACTOR.crouchHeight + 0.02 || b.kind === 'net') continue;
       if (this.pos.x < b.min.x - r || this.pos.x > b.max.x + r || this.pos.z < b.min.z - r || this.pos.z > b.max.z + r) continue;
       h = Math.min(h, top - this.pos.y - 0.03);
     }
@@ -268,7 +268,7 @@ export class Actor {
     const p1 = new THREE.Vector3(this.pos.x + fx * (R + ACTOR.mantleReach), y, this.pos.z + fz * (R + ACTOR.mantleReach));
     let best = null;
     for (const b of occ.boxes) {
-      if (b.kind === 'net' || b.kind === 'can') continue;
+      if (b.off || b.kind === 'net' || b.kind === 'can') continue;
       const rise = b.max.y - this.pos.y;
       if (rise < ACTOR.mantleMin || rise > ACTOR.mantleMax) continue;
       const t = segmentAABB(p0, p1, b.min, b.max);

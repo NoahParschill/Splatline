@@ -25,6 +25,22 @@ export class Kit {
   disc(x, z, r, h, kind = 'can', y0 = 0) {
     for (const [a, b] of [[0.92, 0.38], [0.38, 0.92], [0.7, 0.7]]) this.solid([x - a * r, y0, z - b * r], [x + a * r, y0 + h, z + b * r], kind);
   }
+  // Secrets (world/Secrets.js) in north-half coordinates; set K.secrets to the map's Secrets first.
+  // For the south half (s = -1) the point-mirrored copy is added, its ids ending in "-s" (also the
+  // ids in `triggers`), so every piece is written once: K.addSwitch({ id: 'book', ..., triggers: 'shelf' }).
+  _secret(add, def) {
+    const s = this.s, id = (x) => (s > 0 ? x : `${x}-s`);
+    const d = { ...def, id: id(def.id) };
+    for (const k of ['box', 'door', 'area']) if (def[k]) d[k] = this.mir(...def[k]);
+    if (def.hinge) d.hinge = [def.hinge[0] * s, def.hinge[1] * s];
+    if (def.travel) d.travel = [def.travel[0] * s, def.travel[1], def.travel[2] * s];
+    if (def.pos) d.pos = [def.pos[0] * s, def.pos[1], def.pos[2] * s];
+    if (def.triggers) d.triggers = [].concat(def.triggers).map(id);
+    return this.secrets[add](d);
+  }
+  addSwitch(def) { return this._secret('addSwitch', def); }
+  addPassage(def) { return this._secret('addPassage', def); }
+  addTrap(def) { return this._secret('addTrap', def); }
   geo(key, g) { if (!this.view) return g; if (this.s < 0) g.rotateY(Math.PI); this.b.push(key, g); return g; }
   // A Blender model (ModelLib) placed at (x, y, z) in north-half coordinates, turned ry about y.
   // roles: model role -> [bucket key, colour, uv tile metres]. Its geometry joins the buckets like

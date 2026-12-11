@@ -10,7 +10,7 @@ import { ACTIONS, DEFAULT_KEYS, keyLabel } from '../core/Input.js';
 const FPS_CHOICES = [0, 30, 60, 90, 120, 144, 165, 240];
 
 export class Options {
-  constructor(root, { quality, input, touch, hud, audio, settings, device = 'pc', onClose, onChange, onBots, onDifficulty, onMap, getMap, onMode, getMode, onMenu, isGuest, onRules, onFps }) {
+  constructor(root, { quality, input, touch, hud, audio, settings, device = 'pc', onClose, onChange, onBots, onTeamSize, onDifficulty, onMap, getMap, onMode, getMode, onMenu, isGuest, onRules, onFps }) {
     this.quality = quality;
     this.input = input;
     this.touch = touch;
@@ -21,6 +21,7 @@ export class Options {
     this.onClose = onClose;
     this.onChange = onChange || (() => {});
     this.onBots = onBots || (() => {});
+    this.onTeamSize = onTeamSize || (() => {});
     this.onDifficulty = onDifficulty || (() => {});
     const pc = device !== 'touch';
     this.el = document.createElement('div');
@@ -40,7 +41,8 @@ export class Options {
         <h3>MATCH</h3>
         <p class="note" data-opt="guest">The host picks map, mode, rules and opponents of this online game.</p>
         <label>Mode<select data-opt="mode"><option value="coop">Team vs bots</option><option value="ffa">Free for all</option></select></label>
-        <label>Map<select data-opt="map">${MAP_IDS.map((id) => `<option value="${id}">${MAPS[id].name}</option>`).join('')}</select></label>
+        <label>Map<select data-opt="map">${MAP_IDS.map((id) => `<option value="${id}">${MAPS[id].name}${MAPS[id].large ? ' · LARGE, 8–12 players' : ''}</option>`).join('')}</select></label>
+        <label>Players per team<select data-opt="teamSize"><option value="0">Classic (you against the opponents below)</option>${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}">${n} against ${n}${n > 1 ? ' (bot teammates fill up your side)' : ''}</option>`).join('')}</select></label>
         <label>Opponents<select data-opt="bots">${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}">${n} bot${n > 1 ? 's' : ''}</option>`).join('')}</select></label>
         <label>Difficulty<select data-opt="difficulty"><option value="easy">Easy</option><option value="normal">Normal</option><option value="hard">Hard</option></select></label>
         <label>Hits<select data-opt="hitMode"><option value="one">One hit and you are out</option><option value="hp">100 HP</option></select></label>
@@ -95,6 +97,7 @@ export class Options {
       set('perf', 'checked', hud.showPerf);
       set('ai', 'checked', hud.showAI);
       set('bots', 'value', String(st.bots));
+      set('teamSize', 'value', String(st.teamSize || 0));
       set('difficulty', 'value', st.difficulty);
       set('hitMode', 'value', st.hitMode || 'one');
       set('powerups', 'checked', st.powerups !== false);
@@ -102,11 +105,12 @@ export class Options {
       set('map', 'value', getMap?.() || st.map);
       const mode = getMode?.() || st.mode;
       set('mode', 'value', mode);
-      // online guests watch the host's choice; free for all always has four players
+      // online guests watch the host's choice; free for all fills its slots (4, 12 on large maps) itself
       const guest = !!isGuest?.();
       $('guest').style.display = guest ? '' : 'none';
-      for (const k of ['mode', 'map', 'bots', 'difficulty', 'hitMode', 'powerups']) $(k).disabled = guest;
-      if (mode === 'ffa') $('bots').disabled = true;
+      for (const k of ['mode', 'map', 'bots', 'teamSize', 'difficulty', 'hitMode', 'powerups']) $(k).disabled = guest;
+      if (mode === 'ffa') { $('bots').disabled = true; $('teamSize').disabled = true; }
+      else if (st.teamSize) $('bots').disabled = true;   // as many opponents as the team size
       this.drawKeys();
     };
     this.sync = sync;
@@ -127,6 +131,7 @@ export class Options {
     on('ai', 'change', (e) => { hud.showAI = e.target.checked; });
     on('hand', 'change', (e) => { st.hand = e.target.value; save(); });
     on('bots', 'change', (e) => { st.bots = Number(e.target.value); save(); this.onBots(st.bots); });
+    on('teamSize', 'change', (e) => { st.teamSize = Number(e.target.value); save(); this.onTeamSize(st.teamSize); sync(); });
     on('difficulty', 'change', (e) => { st.difficulty = e.target.value; save(); this.onDifficulty(st.difficulty); });
     on('hitMode', 'change', (e) => { st.hitMode = e.target.value; save(); onRules?.({ hitMode: st.hitMode }); });
     on('powerups', 'change', (e) => { st.powerups = e.target.checked; save(); onRules?.({ powerups: st.powerups }); });

@@ -18,7 +18,8 @@ export const DEFAULT_SETTINGS = {
   volume: 0.7,
   muted: false,
   difficulty: 'normal',
-  bots: 1,              // co-op: 1-6 bots
+  bots: 1,              // co-op: 1-6 bots (classic: you and your friends against them)
+  teamSize: 0,          // co-op: 1-6 players per team (bot teammates fill ALPHA up, BRAVO = bots); 0 = classic
   mode: 'coop',          // 'coop' (team vs bots) or 'ffa' (free for all)
   map: 'yard',           // a map id from world/Arena.js MAPS
   hitMode: 'one',        // 'one' = one broken ball and you are out, 'hp' = 100 HP

@@ -13,6 +13,16 @@
 // MAPLE SHRINE (Shrine.js): a temple garden in autumn with a koi pond in the middle.
 // SMUGGLER'S COVE (Cove.js): a pirate cove at sunset with a wrecked ship and sea caves.
 // MIDNIGHT MUSEUM (Museum.js): a museum at night with a dinosaur skeleton under a glass roof.
+//
+// A MAP ENTRY (MAPS below): { id, name, tag, dark?, large? }.
+//  dark:  lamps matter (bots switch theirs on, beams are drawn, LED vests light their surroundings).
+//  large: a map for 8-12 players (6 against 6, or 12 in free for all): the menu tags it
+//         "LARGE · 8-12 PLAYERS", free for all gets 12 slots (else 4), and the floor paint is
+//         stamped at a higher resolution (Quality paintResLarge). It needs at least 6 spawns per
+//         team (12 in total are used by 6v6) and space for 12 free-for-all spawns.
+//  The map's create function may also return `secrets` (world/Secrets.js: switches, passages, traps)
+//  and its view may set `env.far` (camera far plane, default 400) next to the fog and the sun
+//  shadow box, which have to cover the whole field (see applyEnv in Game.js).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Occluders } from './Occluders.js';
@@ -52,6 +62,7 @@ export const MAPS = {
 export const MAP_IDS = Object.keys(MAPS);
 // dark maps: lamps make a difference there (bots switch theirs on, beams are drawn)
 export const isDarkMap = (id) => !!MAPS[id]?.dark;
+export const isLargeMap = (id) => !!MAPS[id]?.large;
 export const mapId = (id) => (MAPS[id] ? id : 'yard');
 
 const CREATE = { drain: createDrain, playroom: createPlayroom, frost: createFrostpass, market: createMarket, stadium: createStadium, forest: createForest, hangar: createHangar, starship: createStarship, shrine: createShrine, cove: createCove, museum: createMuseum };
@@ -61,7 +72,16 @@ export function createArena(map = 'yard') {
   const id = mapId(map);
   const arena = (CREATE[id] || createYard)();
   arena.map = id;
+  arena.large = isLargeMap(id);
   return arena;
+}
+
+// Adds a map at runtime (tests build throwaway arenas this way; the real maps are in the tables above).
+export function registerMap(meta, create, view = null) {
+  MAPS[meta.id] = meta;
+  CREATE[meta.id] = create;
+  if (view) VIEW[meta.id] = view;
+  if (!MAP_IDS.includes(meta.id)) MAP_IDS.push(meta.id);
 }
 
 export function buildArenaView(arena, mats, opts = {}) {

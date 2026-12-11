@@ -16,7 +16,7 @@ import { NADES } from '../weapon/Grenades.js';
 export const AC = {
   cmdRate: 66, cmdBurst: 45,          // commands per second (60 Hz ticks), burst after a hiccup
   msgRate: 8, msgBurst: 20,           // all other messages (ping, cfg, create, join)
-  joinWindow: 30, joinMax: 12,        // join / create attempts per address per 30 s
+  joinWindow: 30, joinMax: 24,        // join / create attempts per address per 30 s (12 players can sit behind one address)
   failMax: 6,                         // wrong room codes per address per 30 s
   kickStrikes: 12,                    // strikes until removal (strikes decay: -1 per 10 s)
   throwsPer10s: 9,                    // grenades (cooldown 1 s: 10 s cannot hold more than ~10)

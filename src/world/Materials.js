@@ -4,17 +4,19 @@
 import * as THREE from 'three';
 
 // Every character owns a paint colour: balls, tracers, splats, character paint and grenade bursts use it.
-// Every player paints in its own colour: up to 4 humans (team ALPHA) and up to 6 bots (team BRAVO).
+// Every player paints in its own colour: up to 4 humans (team ALPHA) and up to 11 bots (6 against 6
+// with one human: 5 bot teammates + 6 enemies). More humans than colours (free for all, 12 slots)
+// take bot colours, see Sim.freeColor.
 export const PAINT_COLORS = {
   player: 0x1fd3ff,
   humans: [0x1fd3ff, 0x3dff7a, 0xffe14a, 0xf4f4ff],
-  bots: [0xff3b8d, 0xff8a1f, 0xa65bff, 0xff4040, 0xff6fd8, 0x6f5bff],
+  bots: [0xff3b8d, 0xff8a1f, 0xa65bff, 0xff4040, 0xff6fd8, 0x6f5bff, 0xff7a59, 0x2d6bff, 0xc9a0ff, 0xb5651d, 0x8d99ae],
   neutral: 0xffd23f,
 };
 PAINT_COLORS.ai = PAINT_COLORS.bots[0];
-export const BOT_NAMES = ['Vex', 'Rook', 'Nova', 'Jinx', 'Talon', 'Echo'];
+export const BOT_NAMES = ['Vex', 'Rook', 'Nova', 'Jinx', 'Talon', 'Echo', 'Blitz', 'Ghost', 'Havoc', 'Mako', 'Sable'];
 export const MAX_HUMANS = 4;
-export const MAX_BOTS = 6;
+export const MAX_BOTS = 11;
 
 function lcg(seed) { let s = seed >>> 0; return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296); }
 
