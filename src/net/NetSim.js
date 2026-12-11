@@ -204,7 +204,17 @@ export class NetSim {
       const a = this.players[row[P.id]];
       if (!a) continue;
       if (a === this.me) this.reconcile(row, s.acks ? s.acks[this.meId] : undefined);
-      else this.receive(a, row);
+      else { a.netHidden = false; this.receive(a, row); }
+    }
+    // Enemies the server considers out of sight are not sent (anti-wallhack): only their status.
+    // They stay hidden until they show up again, then start fresh (no slide from the old spot).
+    for (const [id, alive, downed, elims, deaths] of s.hid || []) {
+      const a = this.players[id];
+      if (!a || a === this.me) continue;
+      a.netHidden = true;
+      a.netBuf.length = 0; a.netOff = undefined; a.netView = undefined;
+      a.alive = !!alive; a.downed = !!downed;
+      a.stats.eliminations = elims; a.stats.deaths = deaths;
     }
   }
 

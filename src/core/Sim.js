@@ -27,6 +27,7 @@ const LAG_MAX_TICKS = 30;
 export const ROUND_RESTART_DELAY = 3;
 // Team mode: a teammate standing next to a downed player for REVIVE.time brings them back;
 // after REVIVE.bleed s nobody came and they are out for the round.
+const NET_CATCHUP = 30;   // online: commands a player may catch up after a hiccup (0.5 s)
 export const REVIVE = { time: 3, bleed: 15, reach: 1.7 };
 export const ROUND_TIME_LIMIT = 180;
 // Free-for-all: 4 slots (humans first, bots fill the rest), first to 20 eliminations wins.
@@ -628,6 +629,13 @@ export class Sim {
     const shot = p.tick(cmd, dt, this.occ, this.time);
     if (shot) this.fire(p, shot);
     if (p.throwRequest) {
+      // second line of defence (online): never more throws than the cooldown allows
+      if (this.netInputs && p.human) {
+        const t = this.time;
+        p.acThrows = (p.acThrows || []).filter((x) => t - x < 10);
+        if (p.acThrows.length >= 9) { p.throwRequest = null; this.events.emit('cheat', { actor: p, reason: 'grenade rate', weight: 2 }); return; }
+        p.acThrows.push(t);
+      }
       this.grenades.spawn(p, p.throwRequest.origin, p.throwRequest.vel, p.throwRequest.type);
       for (const c of this.ai) if (c.self.team !== p.team) c.perception.onSound(p.pos, 18, this.time);
     }
@@ -638,12 +646,16 @@ export class Sim {
   // client predicted for N, however bursty the network is. Normally one command per tick; when a
   // backlog builds up (a network hiccup delivered several at once) up to 3, to catch up quickly
   // without a visible jump. No command queued = the player waits (nothing is invented).
+  // Anti-cheat: a time budget (one tick of credit per server tick, at most NET_CATCHUP saved up)
+  // makes sure nobody is simulated faster than real time, however many commands they send.
   tickQueued(p, dt) {
+    p.netBudget = Math.min(NET_CATCHUP, (p.netBudget ?? 1) + 1);
     const q = this.netInputs.get(p.id);
     if (!q || !q.length) return;
     if (q.length > 90) q.splice(0, q.length - 30);   // client far ahead (tab was frozen): drop
-    const n = q.length > 8 ? 3 : q.length > 3 ? 2 : 1;
+    const n = Math.min(Math.floor(p.netBudget), q.length > 8 ? 3 : q.length > 3 ? 2 : 1);
     for (let k = 0; k < n && q.length; k++) {
+      p.netBudget--;
       const { s, cmd, v } = q.shift();
       this.acks.set(p.id, s);
       p.netView = v || null;        // what this player was showing of the others (lag comp)

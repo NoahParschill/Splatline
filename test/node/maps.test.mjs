@@ -103,6 +103,9 @@ test('online: the host picks the map, joiners get it, and a config change switch
   const again = guest.msgs.filter((m) => m.t === 'welcome').at(-1);
   assert.equal(again.map, 'playroom');
   assert.equal(rooms.rooms.get(w.code).sim.map, 'playroom');
+  rooms.handle(host, JSON.stringify({ t: 'cfg', map: 'yard' }));
+  assert.equal(rooms.rooms.get(w.code).sim.map, 'playroom', 'config changes are rate limited');
+  rooms.clock += 3.5;
   rooms.handle(host, JSON.stringify({ t: 'cfg', map: '../../etc' }));
   assert.equal(rooms.rooms.get(w.code).sim.map, 'yard');
 });

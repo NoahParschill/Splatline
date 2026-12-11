@@ -45,7 +45,7 @@ export class Ballistics {
       // nearest actor hit
       let bestT = 2, bestActor = null, bestZone = null;
       for (const a of actors) {
-        if (!a.alive || a === b.owner) continue;
+        if (!a.alive || a.netHidden || a === b.owner) continue;
         let hv = null;
         const lag = b.rewind && this.volumesAt ? b.rewind.get(a.id) : 0;
         if (lag) {

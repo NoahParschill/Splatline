@@ -149,7 +149,7 @@ test('rooms: 4-digit code, join, full, wrong code, host hand-over', () => {
 });
 
 test('end to end: two clients see each other move, prediction stays in sync, paint is shared', () => {
-  const rooms = new Rooms({ random: rand });
+  const rooms = new Rooms({ random: rand, cull: false });   // culling: see the anti-cheat tests
   const A = fakeClient(rooms), B = fakeClient(rooms);
   A.send({ t: 'create', name: 'Alice', mode: 'ffa' });
   const simA = new NetSim(A, A.last('welcome'));

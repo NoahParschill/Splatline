@@ -33,7 +33,10 @@ const server = http.createServer((req, res) => {
 // --- multiplayer
 const rooms = new Rooms();
 const wss = new WebSocketServer({ server, path: '/net', maxPayload: 4096 });
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  // the player's address for the anti-cheat limits (behind a Cloudflare tunnel: the header it sets)
+  const h = req.headers;
+  ws.addr = String(h['cf-connecting-ip'] || (h['x-forwarded-for'] || '').split(',')[0] || req.socket.remoteAddress || 'local').trim();
   ws.on('message', (data) => rooms.handle(ws, String(data)));
   ws.on('close', () => rooms.disconnect(ws));
   ws.on('error', () => rooms.disconnect(ws));

@@ -8,7 +8,7 @@ import { TICK_DT } from '../../src/core/Loop.js';
 export function lagRun({ latency = 40, jitter = 60, seconds = 12, seed = 7, mode = 'ffa', stalls = true } = {}) {
   let s = seed;
   const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
-  const rooms = new Rooms({ random: rnd });
+  const rooms = new Rooms({ random: rnd, cull: false });
   let now = 0;
   const pending = [];  // { at, fn }
   // TCP keeps the order per connection and direction: a late message holds up the ones after it
