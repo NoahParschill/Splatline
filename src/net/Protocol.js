@@ -1,0 +1,114 @@
+// Multiplayer wire format (JSON over one WebSocket, relayed through the game's own web server, so
+// nobody has to open a port: a cloudflared tunnel or any HTTPS host carries it).
+//
+// The server runs the authoritative Sim. Clients send their command ~60x per second, the server
+// answers with snapshots (30 Hz) plus the gameplay events that happened since the last one.
+//
+// client -> server
+//   { t: 'create', name, mode: 'coop'|'ffa', bots, difficulty }      -> 'welcome' with a 4-digit code
+//   { t: 'join', code, name }                                        -> 'welcome' or 'error'
+//   { t: 'cmd', s: seq, c: compactCmd }                              (every client tick)
+//   { t: 'cfg', bots?, difficulty?, mode? }                          (host only; restarts the match)
+//   { t: 'ping', at }                                                -> 'pong'
+// server -> client
+//   { t: 'welcome', code, you, host, mode, roster, snap }
+//   { t: 'roster', roster }  { t: 'snap', ... }  { t: 'error', msg }  { t: 'pong', at }
+import * as THREE from 'three';
+import { GUN_ORDER } from '../weapon/Guns.js';
+
+export const NET = {
+  snapHz: 30,
+  maxRooms: 200,
+  codeDigits: 4,
+  interpDelay: 0.1,   // s remote players are shown in the past (smooth interpolation)
+};
+
+const r3 = (v) => Math.round(v * 1000) / 1000;
+const r2 = (v) => Math.round(v * 100) / 100;
+
+// ---- commands -------------------------------------------------------------------------------
+const CMD_BITS = ['fire', 'aim', 'crouch', 'sprint', 'slide', 'jump', 'reload', 'grenade', 'nextWeapon'];
+
+export function packCmd(c) {
+  let b = 0;
+  CMD_BITS.forEach((k, i) => { if (c[k]) b |= 1 << i; });
+  return [r3(c.moveX || 0), r3(c.moveY || 0), r3(c.yaw || 0), r3(c.pitch || 0), b, c.weaponSlot ?? -1];
+}
+
+// Writes a packed command into a Sim command. Edge flags are OR-ed in, so an edge that arrives
+// between two server ticks is never lost (the Sim clears edges after each step).
+export function applyCmd(target, p) {
+  target.moveX = p[0]; target.moveY = p[1]; target.yaw = p[2]; target.pitch = p[3];
+  CMD_BITS.forEach((k, i) => {
+    const on = !!(p[4] & (1 << i));
+    if (['slide', 'jump', 'reload', 'grenade', 'nextWeapon'].includes(k)) { if (on) target[k] = true; } else target[k] = on;
+  });
+  if (p[5] >= 0) target.weaponSlot = p[5];
+}
+
+// ---- roster / snapshots ---------------------------------------------------------------------
+export function rosterOf(sim) {
+  return sim.players.map((p) => ({ id: p.id, name: p.name, color: p.color, team: p.team, human: !!p.human, left: !!p.left }));
+}
+
+export function snapshotOf(sim, acks = null) {
+  const t = sim.time;
+  const players = [];
+  for (const p of sim.players) {
+    if (p.left) continue;
+    const a = p.ammo;
+    players.push([
+      p.id, r3(p.pos.x), r3(p.pos.y), r3(p.pos.z), r3(p.yaw), r3(p.pitch),
+      (p.alive ? 1 : 0) | (p.sprinting ? 2 : 0) | (p.onGround ? 4 : 0) | (p.joining ? 8 : 0),
+      r2(p.crouch), r2(p.slideBlend), r2(p.ads),
+      GUN_ORDER.indexOf(p.weaponId), p.states.state,
+      r2(Math.max(0, p.shieldUntil - t)),
+      p.mantle ? [p.mantle.kind, r2(p.mantle.t), r2(p.mantle.dur)] : 0,
+      r2(a.reloading), r3(p.vel.x), r3(p.vel.y), r3(p.vel.z),
+      p.grenades, a.mag, a.reserve,
+      p.respawnAt > 0 ? r2(Math.max(0, p.respawnAt - t)) : -1,
+      p.stats.eliminations, p.stats.deaths,
+    ]);
+  }
+  const pts = sim.points;
+  return {
+    t: 'snap', tick: sim.tick, time: r3(t), round: pts.round, roundT: r2(t - sim.roundStartTime),
+    p: players, acks,
+    sc: { score: pts.score, kills: pts.kills, rounds: pts.rounds, winner: pts.winner, target: pts.target, feed: pts.feed.slice(-5).map((f) => [f.t, f.shooter, f.target, f.zone]) },
+  };
+}
+
+// Index of each field in a packed player row.
+export const P = {
+  id: 0, x: 1, y: 2, z: 3, yaw: 4, pitch: 5, flags: 6, crouch: 7, slide: 8, ads: 9, weapon: 10, state: 11,
+  shield: 12, mantle: 13, reload: 14, vx: 15, vy: 16, vz: 17, grenades: 18, mag: 19, reserve: 20, respawnIn: 21,
+  elims: 22, deaths: 23,
+};
+
+// ---- events ---------------------------------------------------------------------------------
+const v3 = (v) => [r3(v.x), r3(v.y), r3(v.z)];
+export const vec = (a) => new THREE.Vector3(a[0], a[1], a[2]);
+
+// Converts Sim events to plain data (actors -> ids, vectors -> arrays). Returns null for events
+// the clients do not need.
+export function packEvent(type, e) {
+  switch (type) {
+    case 'shot': return { k: type, o: e.actor.id, p: v3(e.origin), d: v3(e.dir), s: r2(e.ball.vel.length()), w: e.actor.weaponId };
+    case 'elimination': return { k: type, tg: e.target.id, sh: e.shooter.id, z: e.zone, p: v3(e.point), d: v3(e.dir) };
+    case 'bounce': case 'shieldBlock': return { k: type, tg: e.target.id, sh: e.shooter.id, p: v3(e.point) };
+    case 'roundStart': return { k: type, round: e.round };
+    case 'roundEnd': return { k: type, winner: e.winner, timeout: !!e.timeout };
+    case 'matchEnd': return { k: type, winner: e.winner.id, kills: e.kills };
+    case 'respawn': return { k: type, id: e.actor.id };
+    case 'grenadeThrow': return { k: type, o: e.owner.id, p: v3(e.grenade.pos), v: v3(e.grenade.vel) };
+    default: return null;
+  }
+}
+
+export function randomCode(rng = Math.random, taken = new Set()) {
+  for (let i = 0; i < 1000; i++) {
+    const c = String(Math.floor(rng() * 10 ** NET.codeDigits)).padStart(NET.codeDigits, '0');
+    if (!taken.has(c)) return c;
+  }
+  return null;
+}
