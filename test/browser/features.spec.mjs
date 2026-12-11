@@ -1,0 +1,98 @@
+import { test, expect } from '@playwright/test';
+import { openGame, state, api, wait } from './helpers.mjs';
+
+test.describe('presentation and match flow', () => {
+  test('start screen gates the match; options persist in localStorage across reloads', async ({ page }) => {
+    await page.goto('/?seed=7');
+    await page.waitForFunction(() => document.body.dataset.ready === '1');
+    await expect(page.locator('.start')).toBeVisible();
+    const t0 = await page.evaluate(() => window.__game.api.state().time);
+    await wait(400);
+    expect((await page.evaluate(() => window.__game.api.state().time))).toBe(t0);   // paused behind the start screen
+    await page.selectOption('[data-start="bots"]', '3');
+    await page.evaluate(() => { window.__game.game.input.noPointerLock = true; });
+    await page.click('[data-start="go"]');
+    await expect(page.locator('.start')).toHaveCount(0);
+    expect((await state(page)).bots.length).toBe(3);
+
+    await page.evaluate(() => window.__game.game.openOptions());
+    await page.selectOption('[data-opt="difficulty"]', 'hard');
+    await page.locator('[data-opt="volume"]').fill('0.3');
+    await page.locator('[data-opt="mute"]').check();
+    await page.reload();
+    await page.waitForFunction(() => document.body.dataset.ready === '1');
+    const s = (await state(page)).settings;
+    expect(s.bots).toBe(3);
+    expect(s.difficulty).toBe('hard');
+    expect(s.volume).toBeCloseTo(0.3);
+    expect(s.muted).toBe(true);
+    expect((await state(page)).bots.length).toBe(3);
+    expect(await page.locator('[data-start="bots"]').inputValue()).toBe('3');
+  });
+
+  test('shots make tracers, splat sounds and yard paint that survives the next round', async ({ page }) => {
+    const errors = await openGame(page);
+    await api(page, 'setAI', [false]);
+    await api(page, 'teleport', [0, 26, 10, 0]);
+    await api(page, 'teleport', [1, -26, -18, 0]);
+    await api(page, 'press', ['fire']);
+    await wait(1200);
+    await api(page, 'release', ['fire']);
+    await wait(800);
+    const s = await state(page);
+    expect(s.player.shots).toBeGreaterThan(5);
+    expect(s.tracers.fadingCreated + s.tracers.coresDrawn).toBeGreaterThan(0);
+    expect(s.audio.shot_auto).toBeGreaterThan(5);
+    expect(s.audio.splat).toBeGreaterThan(0);
+    expect(s.paintMarks).toBeGreaterThan(3);
+    // end the round: the yard keeps its paint
+    const marks = s.paintMarks;
+    await page.evaluate(() => { const g = window.__game; g.sim.eliminate(g.players[1], g.players[0], 'body', g.players[1].eye(), g.players[1].pos.clone()); });
+    await page.waitForFunction((r) => window.__game.api.state().time > r, s.time + 3.6);
+    const s2 = await state(page);
+    expect(s2.rounds[0]).toBe(1);
+    expect(s2.paintMarks).toBeGreaterThanOrEqual(marks);
+    expect(s2.audio.round).toBeGreaterThanOrEqual(1);
+    expect(errors).toEqual([]);
+  });
+
+  test('spawn shield shows in the HUD; grenade key throws a paint grenade', async ({ page }) => {
+    await openGame(page, '?seed=7', { shields: true });
+    await api(page, 'setAI', [false]);
+    expect((await state(page)).player.shielded).toBe(true);
+    await expect(page.locator('[data-hud="shield"]')).toBeVisible();
+    await api(page, 'teleport', [0, 26, 14, 0]);
+    await api(page, 'tap', ['grenade']);
+    await wait(2600);
+    const s = await state(page);
+    expect(s.player.grenades).toBe(1);
+    expect(s.audio.grenadeThrow).toBe(1);
+    expect(s.audio.grenadeBurst).toBe(1);
+    expect(s.player.shielded).toBe(false);   // throwing ends the shield
+    await expect(page.locator('[data-hud="nades"]')).toHaveText('1');
+  });
+
+  test('sprint + crouch slides; climb prompt appears at a low ledge', async ({ page }) => {
+    await openGame(page);
+    await api(page, 'setAI', [false]);
+    await api(page, 'teleport', [0, 26, 15, 0]);
+    await api(page, 'press', ['forward']);
+    await api(page, 'press', ['sprint']);
+    await wait(700);
+    expect((await state(page)).player.sprinting).toBe(true);
+    await api(page, 'press', ['crouch']);
+    await wait(120);
+    expect((await state(page)).player.sliding).toBe(true);
+    for (const a of ['forward', 'sprint', 'crouch']) await api(page, 'release', [a]);
+    await wait(900);
+    await api(page, 'teleport', [0, 4, 5.4, 0]);
+    await api(page, 'press', ['forward']);
+    await wait(400);
+    await expect(page.locator('[data-hud="prompt"]')).toContainText(/CLIMB|VAULT/);
+    await api(page, 'tap', ['jump']);
+    await wait(900);
+    await api(page, 'release', ['forward']);
+    const s = await state(page);
+    expect(s.player.pos[1]).toBeGreaterThan(0.9);
+  });
+});

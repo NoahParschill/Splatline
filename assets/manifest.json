@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "note": "No downloaded binaries. All entries use the procedural fallback.",
+  "characters": { "player": { "file": null, "fallback": "procedural" }, "bot": { "file": null, "fallback": "procedural" } },
+  "weapons": { "spring": { "file": null, "fallback": "procedural" }, "pump": { "file": null, "fallback": "procedural" }, "auto": { "file": null, "fallback": "procedural" } },
+  "arena": { "file": null, "fallback": "procedural" }
+}

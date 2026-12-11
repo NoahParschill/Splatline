@@ -1,0 +1,22 @@
+{
+  "name": "paintball-claude",
+  "version": "1.0.0",
+  "description": "3D competitive paintball shooter: human vs. non-cheating AI (Three.js / WebGL2)",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "start:lan": "node server.js --lan",
+    "test": "node --test test/node/ && playwright test",
+    "test:node": "node --test test/node/",
+    "test:browser": "playwright test",
+    "bench": "node test/bench/run.mjs"
+  },
+  "dependencies": {
+    "serve-static": "^2.2.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}
