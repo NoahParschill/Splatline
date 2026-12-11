@@ -20,6 +20,21 @@ const WIN = { z0: -7, z1: 7, y0: 10.8, y1: 25.2 }; // the window in the east wal
 const WHITE = 0xf5f0e6, WOOD = 0xe8c995, RED = 0xd8453a, BLUE = 0x3d7fd6, YEL = 0xf2c230, GRN = 0x4caf63, ORA = 0xf08a2c, PUR = 0x8a5bd0;
 
 // ------------------------------------------------------------------ pieces (see MapKit: Kit)
+// Blender models (assets/models/playroom.glb): role -> [bucket, colour, uv tile]
+const trainRoles = (K) => ({ red: ['wood', RED], team: ['wood', TEAM[K.team]], yellow: ['wood', YEL], green: ['wood', GRN], black: ['wood', 0x2b2b2b],
+  glass: ['plastic', 0x1d2a38], metal: ['paint', 0xb8b8b8], tire: ['plastic', 0x2b2b2b], hub: ['plastic', RED] });
+const TRUCK = { yellow: ['plastic', YEL], red: ['plastic', RED], grey: ['plastic', 0x5a5f66], glass: ['plastic', 0x22384e], light: ['glow', 0xfff4d0], tire: ['plastic', 0x262626], hub: ['plastic', YEL] };
+const plushRoles = (K) => { const bear = K.team === 0; return { fur: ['fabric', bear ? 0xa8743f : 0xf1e4d6], inner: ['fabric', bear ? 0xd9b48a : 0xf6c4d2], eye: ['plastic', 0x161616],
+  ribbon: ['fabric', TEAM[K.team]], stitch: ['fabric', 0x4a2a1a] }; };
+const CRAYONS = { box: ['paint', 0x3f9a4c], band: ['paint', YEL], ...Object.fromEntries([RED, BLUE, YEL, GRN, PUR, ORA].flatMap((c, i) => [[`wax${i}`, ['plastic', c]], [`paper${i}`, ['paint', lighten(c, 0.25)]]])) };
+// a ball of radius R resting on the floor at (x, z), as octagon slices hugging its surface
+function ballDiscs(K, x, z, R, edges, kind = 'can') {
+  for (let i = 0; i < edges.length - 1; i++) {
+    const y0 = edges[i], y1 = edges[i + 1], ym = (y0 + y1) / 2;
+    K.disc(x, z, Math.sqrt(Math.max(0, R * R - (ym - R) ** 2)) * 1.02, y1 - y0, kind, y0);
+  }
+}
+
 function bed(K) {
   const tc = TEAM[K.team];
   for (const [x0, z0] of [[-10, 9.5], [8.8, 9.5], [-10, 18.8], [8.8, 18.8]]) K.box([x0, 0, z0], [x0 + 1.2, 3.0, z0 + 1.2], 'paint', WHITE, { kind: 'tall', seg: 0.6 });
@@ -30,6 +45,13 @@ function bed(K) {
   K.solid([2.6, 1.1, 9.15], [8.8, 4.2, 9.39], 'tall');
   K.solid([-8.2, 0, 18.0], [-5.0, 0.55, 19.6]);                     // a lost sock
   K.solid([6.4, 0, 17.8], [7.6, 1.2, 19.0]);                        // a lost block
+  const rnd = lcg(7 + K.team), dust = [];
+  for (let i = 0; i < 9; i++) {   // dust bunnies under the bed (flattened balls)
+    const r = 0.18 + rnd() * 0.3, x = -9 + rnd() * 18, z = 17.2 + rnd() * 2.2;   // behind the spawns
+    dust.push([x, z, r]);
+    K.disc(x, z, r * 0.92, r * 0.5, 'low', 0.0);
+    if (r > 0.3) K.disc(x, z, r * 0.6, r * 0.32, 'low', r * 0.5);
+  }
   if (!K.view) return;
   K.geo('letters', letterBox([6.4, 0, 17.8], [7.6, 1.2, 19.0], [25, 24, 23]));
   K.box([-10, 3.0, 9.5], [10, 4.2, 9.9], 'paint', WHITE, { solid: false });                // side rail
@@ -56,11 +78,7 @@ function bed(K) {
   K.geo('glow', colored(at(starShape(0.55, 0.25).rotateY(Math.PI), 0, 2.3, 19.92), lighten(tc, 0.2)));
   // sock and dust under the bed
   K.geo('fabric', colored(boxAt([-8.2, 0, 18.0], [-5.0, 0.55, 19.6], 0.2), (c, x) => c.set(Math.floor((x + 8.2) / 0.4) % 2 ? tc : WHITE)));
-  const rnd = lcg(7 + K.team);
-  for (let i = 0; i < 9; i++) {
-    const r = 0.18 + rnd() * 0.3, x = -9 + rnd() * 18, z = 11 + rnd() * 8.3;
-    K.geo('fabric', colored(at(new THREE.IcosahedronGeometry(r, 1).scale(1, 0.6, 1), x, r * 0.5, z), 0xb9b4ac));
-  }
+  for (const [x, z, r] of dust) K.geo('fabric', colored(at(new THREE.IcosahedronGeometry(r, 1).scale(1, 0.6, 1), x, r * 0.5, z), 0xb9b4ac));
   // a child's drawing taped to the wall above the bed
   K.geo('art', artQuad(K.team, -1, 12.5, 19.96, 8, 6));
   for (const [x, y] of [[-5, 15.5], [3, 15.5], [-5, 9.5], [3, 9.5]]) K.box([x - 0.45, y - 0.15, 19.9], [x + 0.45, y + 0.15, 19.95], 'paint', 0xefe6c4, { solid: false });
@@ -71,6 +89,7 @@ function bed(K) {
 
 // a soft toy sitting on the bed: a bear for ALPHA, a bunny for BRAVO
 function plush(K, x, y, z) {
+  if (K.model(K.team === 0 ? 'play_bear' : 'play_bunny', x, y, z, plushRoles(K))) return;
   const bear = K.team === 0;
   const fur = bear ? 0xa8743f : 0xf1e4d6, inner = bear ? 0xd9b48a : 0xf6c4d2;
   const sph = (r, sx, sy, sz, px, py, pz, col) => K.geo('fabric', colored(at(new THREE.SphereGeometry(r, 18, 12).scale(sx, sy, sz), x + px, y + py, z + pz), col));
@@ -104,6 +123,7 @@ function castle(K) {
   K.solid([-1.9, 0, 2.95], [-1.4, 2.9, 3.65], 'tall');
   K.solid([1.4, 0, 2.95], [1.9, 2.9, 3.65], 'tall');
   K.solid([-1.9, 2.9, 2.95], [1.9, 3.5, 3.65], 'roof');
+  for (const [x0, x1] of wall) for (let x = x0 + 0.2; x + 0.55 <= x1 + 0.01; x += 1.05) K.solid([x, 2.2, 3.0], [x + 0.55, 2.75, 3.6], 'tall');   // merlons on the wall
   K.solid([6.2, 0, -2.2], [6.9, 1.2, 2.2], 'medium');
   K.solid([-3.6, 0, 0.9], [-2.4, 1.2, 2.1], 'medium');
   if (!K.view) return;
@@ -158,6 +178,11 @@ function train(K) {
   tube(-4.7, -2.1, 1.35, 6.6, 0.58, 'medium');
   K.solid([-3.66, 1.8, 6.34], [-3.14, 2.17, 6.86], 'medium');
   if (!K.view) return;
+  if (K.model('play_train_w', 0, 0, 0, trainRoles(K))) {
+    K.geo('letters', letterBox([-1.3, 1.35, 6.3], [-0.7, 1.95, 6.9], [K.team ? 1 : 0, 2, 3]));
+    K.geo('letters', letterBox([0.0, 1.35, 6.25], [0.6, 1.95, 6.85], [4, 5, 6]));
+    return;
+  }
   const wheel = (x, z, r = 0.38) => {
     K.geo('plastic', colored(at(cyl(r, 0.2, 18).rotateX(Math.PI / 2), x, r, z), 0x2b2b2b));
     K.geo('plastic', colored(at(cyl(r * 0.45, 0.22, 12).rotateX(Math.PI / 2), x, r, z), RED));
@@ -222,7 +247,7 @@ function sideToys(K) {
   // stacking rings
   for (const [y0, y1, r] of [[0, 0.3, 1.38], [0.3, 1.06, 1.22], [1.06, 1.74, 1.06], [1.74, 2.34, 0.92], [2.34, 2.88, 0.78], [2.88, 3.36, 0.65], [3.36, 4.15, 0.36]]) K.disc(14.2, 13.4, r, y1 - y0, 'can', y0);
   // beach ball (radius 1.4): stacked octagons inside the sphere
-  for (const [y0, y1, r] of [[0, 0.5, 0.92], [0.5, 1.0, 1.26], [1.0, 1.8, 1.36], [1.8, 2.3, 1.26], [2.3, 2.75, 0.88]]) K.disc(24.5, 1.8, r, y1 - y0, 'can', y0);
+  ballDiscs(K, 24.5, 1.8, 1.4, [0.02, 0.08, 0.17, 0.3, 0.5, 0.8, 1.15, 1.65, 2.0, 2.3, 2.5, 2.63, 2.72, 2.78]);
   // dominoes (one has fallen)
   const doms = [-1.6, -3.2, -4.8, -6.4, -8.0];
   for (const z of doms) K.solid([20.02, 0, z - 0.16], [20.98, 1.9, z + 0.16], 'medium');
@@ -268,7 +293,13 @@ function sideToys(K) {
   K.geo('letters', letterBox([14, 1.2, -12], [15.2, 2.4, -10.8], [L0 + 1, L0 + 3, 26 + K.team]));
   K.geo('letters', letterBox([15.8, 0, -13.4], [17.0, 1.2, -12.2], [L0 + 2, L0 + 4, L0 + 5]));
   K.geo('letters', letterBox([12.4, 0, -14.8], [13.6, 1.2, -13.6], [L0 + 3, L0 + 6, L0 + 7]));
-  // truck
+  const truckModel = K.model('play_truck_w', 0, 0, 0, TRUCK);
+  if (!truckModel) truckFallback(K);
+  const crayonModel = K.model('play_crayons_w', 0, 0, 0, CRAYONS);
+  if (!crayonModel) crayonFallback(K);
+}
+
+function truckFallback(K) {
   K.box([-27.4, 0.45, 11.3], [-22.8, 0.85, 12.9], 'plastic', 0x5a5f66, { solid: false });
   K.box([-27.4, 0.85, 11.2], [-25.8, 2.1, 13.0], 'plastic', YEL, { solid: false });
   K.box([-27.45, 1.4, 11.35], [-27.38, 1.95, 12.85], 'plastic', 0x22384e, { solid: false });
@@ -282,7 +313,9 @@ function sideToys(K) {
     K.geo('plastic', colored(at(cyl(0.5, 0.32, 20).rotateX(Math.PI / 2), x, 0.5, z), 0x262626));
     K.geo('plastic', colored(at(cyl(0.22, 0.34, 12).rotateX(Math.PI / 2), x, 0.5, z), YEL));
   }
-  // crayon box
+}
+
+function crayonFallback(K) {
   K.box([27.6, 0, -9.2], [29.0, 1.5, -8.0], 'paint', 0x3f9a4c, { solid: false });
   K.box([27.58, 0.9, -9.22], [29.02, 1.2, -7.98], 'paint', YEL, { solid: false });
   const crayons = [RED, BLUE, YEL, GRN, PUR, ORA];
@@ -320,10 +353,23 @@ function paintSet(K) {
 // the room: floor, rug, track, walls with wainscot and rail, door, window, ceiling, lamp
 function room(K) {
   // walls (just inside the field edge, with the skirting)
-  K.solid([-31, 0, 19.75], [31, ROOM_H, 21], 'tall');
-  K.solid([-31, 0, -21], [31, ROOM_H, -19.75], 'tall');
-  K.solid([29.75, 0, -21], [31, ROOM_H, 21], 'tall');
-  K.solid([-31, 0, -21], [-29.75, ROOM_H, 21], 'tall');
+  const W = 0.1;   // the boxes' faces sit just behind the drawn walls; skirting, rail and door frame stand out
+  K.solid([-31, 0, HZ - W], [31, ROOM_H, 21], 'tall');
+  K.solid([-31, 0, -21], [31, ROOM_H, -HZ + W], 'tall');
+  K.solid([HX - W, 0, -21], [31, ROOM_H, 21], 'tall');
+  K.solid([-31, 0, -21], [-HX + W, ROOM_H, 21], 'tall');
+  for (const s of [1, -1]) {
+    K.solid([-HX, 0, s > 0 ? HZ - 0.25 : -HZ + W], [HX, 1.4, s > 0 ? HZ - W : -HZ + 0.25], 'low');
+    K.solid([-HX, 9, s > 0 ? HZ - 0.3 : -HZ + W], [HX, 9.6, s > 0 ? HZ - W : -HZ + 0.3], 'roof');
+  }
+  K.solid([HX - 0.25, 0, -HZ], [HX - W, 1.4, HZ], 'low');
+  K.solid([HX - 0.3, 9, -HZ], [HX - W, 9.6, HZ], 'roof');
+  for (const [z0, z1] of [[-HZ, 2.4], [14.4, HZ]]) {
+    K.solid([-HX + W, 0, z0], [-HX + 0.25, 1.4, z1], 'low');
+    K.solid([-HX + W, 9, z0], [-HX + 0.3, 9.6, z1], 'roof');
+  }
+  for (const [z0, z1] of [[2.4, 3.0], [13.8, 14.4]]) K.solid([-HX + W, 0, z0], [-HX + 0.35, 24.6, z1], 'tall');   // door frame
+  K.solid([-HX + W, 24.0, 3.0], [-HX + 0.35, 24.6, 13.8], 'roof');
 }
 
 // ------------------------------------------------------------------ geometry helpers
