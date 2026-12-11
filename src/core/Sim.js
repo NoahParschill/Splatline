@@ -39,7 +39,7 @@ export const DIFFICULTY = {
 };
 
 export function emptyCmd(yaw = 0, pitch = 0) {
-  return { moveX: 0, moveY: 0, yaw, pitch, fire: false, aim: false, crouch: false, sprint: false, slide: false, jump: false, reload: false, grenade: false, nadeType: -1, weaponSlot: -1, nextWeapon: false, fly: false, leanL: false, leanR: false, lefty: false };
+  return { moveX: 0, moveY: 0, yaw, pitch, fire: false, aim: false, crouch: false, sprint: false, slide: false, jump: false, reload: false, grenade: false, nadeType: -1, weaponSlot: -1, nextWeapon: false, fly: false, leanL: false, leanR: false, lefty: false, flash: false, head: false, laser: false };
 }
 
 export class Sim {

@@ -82,7 +82,7 @@ export class HUD {
       <div class="h-flash" data-hud="flash"></div>
       <div class="h-wheel" data-hud="wheel">${WHEEL_ORDER.map((k, i) => `<div class="w-${NADE_UI[k].pos}" data-wheel="${i}"><i>${NADE_UI[k].icon}</i><span>${NADE_UI[k].name}</span><b data-wcount="${k}">2</b></div>`).join('')}<em data-hud="wheeldot"></em></div>
       <div class="ai-debug" data-hud="ai"></div>
-      <div class="hint" data-hud="hint">Click to play · WASD move · Shift sprint · C/Ctrl crouch (slide while sprinting) · Space jump / climb (hold: jetpack) · Q/E lean · Mouse aim · LMB fire · RMB sights · R reload · G grenade (hold G + mouse: choose) · 1/2/3 · X next weapon · H other hand · Esc options &amp; keys</div>
+      <div class="hint" data-hud="hint">Click to play · WASD move · Shift sprint · C/Ctrl crouch (slide while sprinting) · Space jump / climb (hold: jetpack) · Q/E lean · Mouse aim · LMB fire · RMB sights · R reload · G grenade (hold G + mouse: choose) · 1/2/3 · X next weapon · F weapon light · H head lamp · L laser · J other hand · Esc options &amp; keys</div>
     `;
     root.appendChild(this.el);
     this.q = (k) => this.el.querySelector(`[data-hud="${k}"]`);

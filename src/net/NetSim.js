@@ -435,6 +435,7 @@ export class NetSim {
       a.pitch = ra[P.pitch] + (rb[P.pitch] - ra[P.pitch]) * k;
       if (!alive && wasAlive) a.bench(this.time);
       a.alive = alive;
+      a.flashOn = !!(rb[P.flags] & 64); a.headOn = !!(rb[P.flags] & 128); a.laserOn = !!(rb[P.flags] & 256);
       a.sprinting = !!(rb[P.flags] & 2);
       a.onGround = !!(rb[P.flags] & 4);
       a.joining = !!(rb[P.flags] & 8);

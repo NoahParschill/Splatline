@@ -119,6 +119,7 @@ export class Actor {
     this.downed = false; this.downUntil = -1; this.reviveT = 0;        // team mode: waiting for a revive
     this.lean = 0; this.leanX = 0; this.leanZ = 0;                     // Q / E lean (world offset of the eye)
     this.leftHand = false;           // one-handed weapons in the left hand
+    this.flashOn = false; this.headOn = false; this.laserOn = false;
     this.crouchH = ACTOR.crouchHeight;
     this.ceiling = 30;               // the map's flight ceiling (set by the Sim)
     this.stats = { shots: 0, hits: 0, eliminations: 0, deaths: 0, mantles: 0, slides: 0, grenades: 0 };
@@ -338,6 +339,7 @@ export class Actor {
     const leanWish = this.sprinting || this.slide || this.mantle ? 0 : (cmd.leanR ? 1 : 0) - (cmd.leanL ? 1 : 0);
     this.lean += clamp(leanWish - this.lean, -dt * ACTOR.leanRate, dt * ACTOR.leanRate);
     this.leftHand = !!cmd.lefty;
+    this.flashOn = !!cmd.flash; this.headOn = !!cmd.head; this.laserOn = !!cmd.laser;   // weapon light, head lamp, laser (looks only)
     if (this.hp < ACTOR.maxHp && time - this.lastDamage > ACTOR.regenDelay) this.hp = Math.min(ACTOR.maxHp, this.hp + ACTOR.regenRate * dt);
     this.slideBlend += clamp((this.slide ? 1 : 0) - this.slideBlend, -dt * 7, dt * 12);
     const adsRate = 1 / this.gun.adsTime;

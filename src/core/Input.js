@@ -16,14 +16,16 @@ export const ACTIONS = [
   ['jump', 'Jump · climb · jetpack'], ['crouch', 'Crouch · slide'], ['sprint', 'Sprint'],
   ['fire', 'Fire'], ['aim', 'Aim (sights)'], ['leanL', 'Lean left'], ['leanR', 'Lean right'], ['reload', 'Reload'], ['grenade', 'Grenade (hold: wheel)'],
   ['nextWeapon', 'Next weapon'], ['slot0', 'Weapon 1'], ['slot1', 'Weapon 2'], ['slot2', 'Weapon 3'],
+  ['flash', 'Weapon light'], ['head', 'Head lamp'], ['laser', 'Laser'],
   ['hand', 'Other hand (one-handed weapons)'], ['scores', 'Scoreboard'],
 ];
 export const DEFAULT_KEYS = {
   forward: ['KeyW', 'ArrowUp'], back: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
   jump: ['Space', 'KeyV'], crouch: ['KeyC', 'ControlLeft'], sprint: ['ShiftLeft', 'ShiftRight'],
-  fire: ['Mouse0', 'KeyF'], aim: ['Mouse2'], leanL: ['KeyQ'], leanR: ['KeyE'], reload: ['KeyR'], grenade: ['KeyG'],
+  fire: ['Mouse0'], aim: ['Mouse2'], leanL: ['KeyQ'], leanR: ['KeyE'], reload: ['KeyR'], grenade: ['KeyG'],
   nextWeapon: ['KeyX'], slot0: ['Digit1'], slot1: ['Digit2'], slot2: ['Digit3'],
-  hand: ['KeyH'], scores: ['Tab'],
+  flash: ['KeyF'], head: ['KeyH'], laser: ['KeyL'],
+  hand: ['KeyJ'], scores: ['Tab'],
 };
 
 // code -> action for a set of bindings (defaults with the player's changes on top)
@@ -169,6 +171,7 @@ export class Input {
       jump: this.edges.has('jump'),
       jumpHeld: this.isHeld('jump'),          // jetpack thrust, spectator camera up
       hand: this.edges.has('hand'),
+      flash: this.edges.has('flash'), head: this.edges.has('head'), laser: this.edges.has('laser'),
       leanL: this.isHeld('leanL'), leanR: this.isHeld('leanR'),
       scores: this.isHeld('scores'),
       slide: this.edges.has('slide'),

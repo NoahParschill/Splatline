@@ -36,20 +36,22 @@ import { createMuseum, buildMuseumView } from './Museum.js';
 export const FIELD = { halfX: 30, halfZ: 20, wallH: 3.2 };
 
 export const MAPS = {
-  yard: { id: 'yard', name: 'CONTAINER YARD', tag: 'Container yard at dusk' },
-  drain: { id: 'drain', name: 'STORM DRAIN', tag: 'Underground canal maze' },
+  yard: { id: 'yard', name: 'CONTAINER YARD', tag: 'Container yard at dusk', dark: true },
+  drain: { id: 'drain', name: 'STORM DRAIN', tag: 'Underground canal maze', dark: true },
   playroom: { id: 'playroom', name: 'PLAYROOM', tag: 'Giant kids\u2019 room \u00b7 you are toy-sized' },
   frost: { id: 'frost', name: 'FROSTPASS', tag: 'Snowed-in mountain village \u00b7 midday' },
-  market: { id: 'market', name: 'NIGHT MARKET', tag: 'Neon street market after the rain' },
+  market: { id: 'market', name: 'NIGHT MARKET', tag: 'Neon street market after the rain', dark: true },
   stadium: { id: 'stadium', name: 'SKYHOOP STADIUM', tag: 'Wizard sports stadium \u00b7 wands only' },
-  forest: { id: 'forest', name: 'HOLLOW PINES', tag: 'Foggy campground at night' },
+  forest: { id: 'forest', name: 'HOLLOW PINES', tag: 'Foggy campground at night', dark: true },
   hangar: { id: 'hangar', name: 'DOCKING BAY 7', tag: 'Starship hangar \u00b7 blasters & energy blade' },
   starship: { id: 'starship', name: 'STARSHIP HALCYON', tag: 'Starship deck \u00b7 pulse pistol only' },
   shrine: { id: 'shrine', name: 'MAPLE SHRINE', tag: 'Temple garden in autumn' },
   cove: { id: 'cove', name: "SMUGGLER'S COVE", tag: 'Pirate cove at sunset' },
-  museum: { id: 'museum', name: 'MIDNIGHT MUSEUM', tag: 'Museum at night' },
+  museum: { id: 'museum', name: 'MIDNIGHT MUSEUM', tag: 'Museum at night', dark: true },
 };
 export const MAP_IDS = Object.keys(MAPS);
+// dark maps: lamps make a difference there (bots switch theirs on, beams are drawn)
+export const isDarkMap = (id) => !!MAPS[id]?.dark;
 export const mapId = (id) => (MAPS[id] ? id : 'yard');
 
 const CREATE = { drain: createDrain, playroom: createPlayroom, frost: createFrostpass, market: createMarket, stadium: createStadium, forest: createForest, hangar: createHangar, starship: createStarship, shrine: createShrine, cove: createCove, museum: createMuseum };

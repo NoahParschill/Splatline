@@ -8,6 +8,7 @@ import { buildWandModel } from './WandModels.js';
 import { buildBlasterModel, buildPulseModel } from './SciFiModels.js';
 import { acogReticleTexture, holoReticleTexture, ScopeRenderer } from './Sights.js';
 import { GUN_ORDER, oneHanded } from './Guns.js';
+import { buildGunKit, mountGunKit, setKit } from '../actor/Lamps.js';
 import { lerp, clamp } from '../core/math.js';
 
 const HIP = new THREE.Vector3(0.2, -0.21, -0.44);
@@ -36,6 +37,7 @@ export class ViewModel {
     for (const [style, build] of [['gun', buildGunModel], ['wand', buildWandModel], ['blaster', buildBlasterModel], ['pulse', buildPulseModel]]) for (const id of GUN_ORDER) {
       const g = build(id, vmMats, { detail: false });
       g.visible = false;
+      if (g.userData.sight?.type !== 'blade') g.userData.kit = mountGunKit(g, buildGunKit());   // light + laser (F / L)
       g.traverse((o) => { o.layers.set(1); o.castShadow = false; });
       const s = g.userData.sight;
       if (s.type === 'acog') {
@@ -68,6 +70,7 @@ export class ViewModel {
   }
 
   get sight() { return this.current ? this.guns[this.current].userData.sight : null; }
+  get kit() { return this.current ? this.guns[this.current].userData.kit || null : null; }
 
   // 'gun' (paint markers) or 'wand' (the wizard map)
   setStyle(style) {
@@ -88,6 +91,7 @@ export class ViewModel {
     const g = this.guns[this.current];
     const s = g.userData.sight;
     this.root.visible = actor.alive;
+    if (g.userData.kit) setKit(g.userData.kit, actor.flashOn, actor.laserOn);
     // one-handed weapons in the left hand (H / options): the whole first-person view is mirrored
     this.root.scale.x = actor.leftHand && oneHanded(actor.gun, this.style) ? -1 : 1;
     if (s.type === 'blade') { this.updateBlade(actor, dt, look, time, g); return; }

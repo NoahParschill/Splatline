@@ -29,6 +29,7 @@ const BUTTONS = [
   { id: 'nextWeapon', label: '⇄', cls: 'tc-weapon' },
   { id: 'leanL', label: '◤', cls: 'tc-leanl', hold: true },     // lean out of cover while held
   { id: 'leanR', label: '◥', cls: 'tc-leanr', hold: true },
+  { id: 'flash', label: '☀', cls: 'tc-flash' },                  // weapon light on / off
 ];
 export const TOUCH_BUTTONS = BUTTONS.map((b) => b.id);
 

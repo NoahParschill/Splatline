@@ -9,6 +9,7 @@ import { buildWandModel } from '../weapon/WandModels.js';
 import { buildBlasterModel, buildPulseModel } from '../weapon/SciFiModels.js';
 const BUILDERS = { wand: buildWandModel, blaster: buildBlasterModel, pulse: buildPulseModel };
 import { GUN_ORDER, GUNS, oneHanded } from '../weapon/Guns.js';
+import { buildVest, setVest, vestColor, buildGunKit, mountGunKit, setKit, buildHeadLamp, setHeadLamp } from './Lamps.js';
 
 const ARM = ['shoulder', 'upperArm', 'foreArm', 'hand', 'fingers', 'thumb'];
 
@@ -67,7 +68,7 @@ function buildBroom() {
 }
 
 export class CharacterView {
-  constructor(actor, mats, style = 'gun') {
+  constructor(actor, mats, style = 'gun', { ffa = false } = {}) {
     this.character = buildCharacter({ team: actor.team, color: actor.color });
     this.root = new THREE.Group();
     this.root.name = `characterView_${actor.id}`;
@@ -87,6 +88,7 @@ export class CharacterView {
       g.visible = false;
       hand.add(g);
       this.guns[id] = g;
+      if (g.userData.sight?.type !== 'blade') g.userData.kit = mountGunKit(g, buildGunKit());   // light + laser
     }
     // stuck paint
     this.paint = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 6), new THREE.MeshStandardMaterial({ roughness: 0.25, metalness: 0 }), MAX_PAINT);
@@ -112,6 +114,11 @@ export class CharacterView {
     this.jet = style === 'wand' ? buildBroom() : buildJetpack();
     this.jet.visible = false;
     if (style === 'wand') this.root.add(this.jet); else this.character.bones.chest.add(this.jet);
+    // LED vest (team colour, or own colour in free for all) and the head lamp
+    this.vest = buildVest(vestColor(actor, ffa));
+    this.character.bones.chest.add(this.vest);
+    this.headLamp = buildHeadLamp();
+    this.character.bones.head.add(this.headLamp);
     this.current = null;
     this.spawnCount = -1;
     this._p = new THREE.Vector3();
@@ -119,6 +126,9 @@ export class CharacterView {
   }
 
   get splats() { return this.blobs; }
+  get kit() { return this.current ? this.guns[this.current].userData.kit || null : null; }
+  // world points of the lamps / laser of this character (LampRig)
+  emitters() { const k = this.kit; return { flash: k?.userData.lampAt || null, laser: k?.userData.laserAt || null, head: this.headLamp.userData.at }; }
 
   // Stick a flattened blob of paint to the closest bone.
   addPaint(point, color, rng, scale = 1) {
@@ -153,6 +163,10 @@ export class CharacterView {
     }
     this._p.lerpVectors(actor.prevPos, actor.pos, alpha);
     this.root.position.copy(this._p);
+    setVest(this.vest, !actor.alive ? (actor.downed ? 'blink' : 'off') : actor.shielded(time) ? 'blink' : 'on', time);
+    const kit = this.kit;
+    if (kit) setKit(kit, actor.alive && actor.flashOn, actor.alive && actor.laserOn);
+    setHeadLamp(this.headLamp, actor.alive && actor.headOn);
     this.anim.update(actor, dt, time, actor.yaw);
     this.root.rotation.y = this.anim.bodyYaw;
     const B = this.character.bones;

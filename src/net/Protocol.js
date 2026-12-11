@@ -30,7 +30,7 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 const r2 = (v) => Math.round(v * 100) / 100;
 
 // ---- commands -------------------------------------------------------------------------------
-const CMD_BITS = ['fire', 'aim', 'crouch', 'sprint', 'slide', 'jump', 'reload', 'grenade', 'nextWeapon', 'fly', 'leanL', 'leanR', 'lefty'];
+const CMD_BITS = ['fire', 'aim', 'crouch', 'sprint', 'slide', 'jump', 'reload', 'grenade', 'nextWeapon', 'fly', 'leanL', 'leanR', 'lefty', 'flash', 'head', 'laser'];
 
 export function packCmd(c) {
   let b = 0;
@@ -70,7 +70,7 @@ export function snapshotOf(sim, acks = null) {
     const a = p.ammo;
     players.push([
       p.id, r3(p.pos.x), r3(p.pos.y), r3(p.pos.z), r3(p.yaw), r3(p.pitch),
-      (p.alive ? 1 : 0) | (p.sprinting ? 2 : 0) | (p.onGround ? 4 : 0) | (p.joining ? 8 : 0) | (p.leftHand ? 16 : 0) | (p.downed ? 32 : 0),
+      (p.alive ? 1 : 0) | (p.sprinting ? 2 : 0) | (p.onGround ? 4 : 0) | (p.joining ? 8 : 0) | (p.leftHand ? 16 : 0) | (p.downed ? 32 : 0) | (p.flashOn ? 64 : 0) | (p.headOn ? 128 : 0) | (p.laserOn ? 256 : 0),
       r2(p.crouch), r2(p.slideBlend), r2(p.ads),
       GUN_ORDER.indexOf(p.weaponId), p.states.state,
       r2(Math.max(0, p.shieldUntil - t)),

@@ -9,6 +9,7 @@ import { ACTOR } from '../actor/Actor.js';
 import { clamp, DEG, yawTo, segmentAABB, wrapAngle } from '../core/math.js';
 import { GRAVITY as G } from '../weapon/Guns.js';
 import { NADES } from '../weapon/Grenades.js';
+import { isDarkMap } from '../world/Arena.js';
 
 const THINK_DT = 0.1;
 
@@ -374,6 +375,9 @@ export class AIController {
     cmd.fire = false; cmd.reload = false; cmd.jump = false; cmd.weaponSlot = -1; cmd.nextWeapon = false;
     cmd.grenade = false; cmd.nadeType = -1; cmd.sprint = false; cmd.slide = false;
     cmd.fly = false; cmd.leanL = false; cmd.leanR = false;
+    // lamps on dark maps (the weapon light, every second bot also a head lamp); bots never use the laser
+    const dark = this.dark ??= isDarkMap(this.sim.map);
+    cmd.flash = dark; cmd.head = dark && self.id % 2 === 1; cmd.laser = false;
     this.pickTarget();
     if (!self.alive) { this.perception.update(this.enemy, dt, time); return cmd; }
 

@@ -19,6 +19,7 @@ import { GrenadeView } from './world/GrenadeView.js';
 import { PickupView } from './world/PickupView.js';
 import { CharacterView } from './actor/CharacterView.js';
 import { ANIMATION_NAMES } from './actor/AnimationController.js';
+import { LampRig } from './actor/Lamps.js';
 import { ViewModel } from './weapon/ViewModel.js';
 import { PaintSplat } from './weapon/PaintSplat.js';
 import { NADES } from './weapon/Grenades.js';
@@ -83,6 +84,8 @@ export class Game {
     this.grenadeView = new GrenadeView(this.scene);
     this.pickupView = new PickupView(this.scene);
     this.viewModel = new ViewModel(this.camera, this.mats);
+    this.lampRig = new LampRig(this.scene);
+    this.gear = { flash: false, head: false, laser: false };   // weapon light (F), head lamp (H), laser (L)
     this.audio = new GameAudio();
     this.audio.setVolume(this.settings.volume);
     this.audio.setMuted(this.settings.muted);
@@ -236,9 +239,12 @@ export class Game {
 
   // One character view per player id (players can join a running online match).
   syncViews() {
+    const ffa = this.sim.mode === 'ffa';
     this.sim.players.forEach((p, i) => {
+      if (this.views[i] && this.views[i].ffa !== ffa) { this.views[i].dispose(this.scene); this.views[i] = null; }   // vest colours differ
       if (!p || this.views[i]) return;
-      const v = new CharacterView(p, this.mats, this.weaponStyle);
+      const v = new CharacterView(p, this.mats, this.weaponStyle, { ffa });
+      v.ffa = ffa;
       this.scene.add(v.root);
       this.scene.add(v.paint);
       this.views[i] = v;
@@ -572,6 +578,7 @@ export class Game {
     cmd.aim = !!s.aim; cmd.crouch = !!s.crouch; cmd.sprint = !!s.sprint;
     cmd.fly = !!s.jumpHeld; cmd.leanL = !!s.leanL; cmd.leanR = !!s.leanR;
     cmd.lefty = this.settings.hand === 'left';
+    cmd.flash = this.gear.flash; cmd.head = this.gear.head; cmd.laser = this.gear.laser;
     // edges: deliver once
     const e = this.pendingEdges;
     for (const k of ['reload', 'jump', 'nextWeapon', 'grenade', 'slide']) if (e[k]) { cmd[k] = true; e[k] = false; }
@@ -597,12 +604,31 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- per-frame rendering
+  // Lamps and lasers of everybody: own ones from the first-person weapon / the camera.
+  updateLamps() {
+    const sim = this.sim, ems = [];
+    const me = this.me;
+    if (me?.alive && !this.spec?.free) {
+      const k = this.viewModel.kit;
+      ems.push({ actor: me, me: true, flash: k?.userData.lampAt || null, laser: k?.userData.laserAt || null, head: null });
+    }
+    sim.players.forEach((p, i) => {
+      const v = this.views[i];
+      if (!p || !v || !p.alive || p.left || p.netHidden || !v.root.visible) return;
+      if (p === me && !this.spec?.free) return;
+      if (!p.flashOn && !p.headOn && !p.laserOn) return;
+      v.root.updateMatrixWorld(true);
+      ems.push({ actor: p, me: false, ...v.emitters() });
+    });
+    this.lampRig.update({ map: sim.map, occ: sim.occ, camera: this.camera, emitters: ems });
+  }
+
   // The world with the near plane at 10 cm (3x the depth precision of 3 cm: no flicker where two
   // surfaces nearly touch), then the weapon in front of it with a near plane of 1 cm. The lights
   // join layer 1 so that they also light the weapon (three.js tests lights against the layers).
   renderTwoPass() {
     const r = this.renderer, cam = this.camera, scene = this.scene;
-    if (((this._lf = (this._lf || 0) + 1) % 30) === 1) scene.traverse((o) => { if (o.isLight) o.layers.enable(1); });   // new lights (map change)
+    if (((this._lf = (this._lf || 0) + 1) % 30) === 1) scene.traverse((o) => { if (o.isLight && !o.userData.noViewModel) o.layers.enable(1); });   // new lights (map change)
     this.viewModel.root.traverse((o) => { if (o.layers.mask !== 2) o.layers.set(1); });
     cam.layers.set(0); cam.near = 0.1; cam.updateProjectionMatrix();
     r.render(scene, cam);
@@ -625,6 +651,11 @@ export class Game {
     if (s.weaponSlot >= 0) this.pendingEdges.weaponSlot = s.weaponSlot;
     if (s.nadeType >= 0) this.pendingEdges.nadeType = s.nadeType;
     if (s.nadeCycle) this.pendingEdges.nadeType = (NADES.indexOf(this.me.nadeType) + 1) % NADES.length;
+    for (const [k, name] of [['flash', 'WEAPON LIGHT'], ['head', 'HEAD LAMP'], ['laser', 'LASER']]) {
+      if (!s[k] || this.paused) continue;
+      this.gear[k] = !this.gear[k];
+      this.hud.banner(`${name} ${this.gear[k] ? 'ON' : 'OFF'}`, 0.7);
+    }
     if (s.hand && !this.paused) {
       this.settings.hand = this.settings.hand === 'left' ? 'right' : 'left';
       saveSettings(this.settings);
@@ -689,6 +720,7 @@ export class Game {
     if (scoped) this.viewModel.scope.render(this.renderer, this.scene, this.camera, this.viewModel.lensAngle());
     // the scope pass already rendered this frame's shadow map: reuse it for the main view
     if (scoped) this.renderer.shadowMap.autoUpdate = false;
+    this.updateLamps();
     this.renderTwoPass();
     this.renderer.shadowMap.autoUpdate = true;
 
