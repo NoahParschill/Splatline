@@ -11,6 +11,7 @@ import { Occluders } from './Occluders.js';
 import { Buckets, boxAt, setColor, canvasTexture, lcg } from './ViewKit.js';
 import { bakeLight, bakedMaterial } from './BakedLight.js';
 import { buildProp, mirrorProp, addPropParts, addCylinder } from './Props.js';
+import { modelParts } from './ModelLib.js';
 
 const W = 60, D = 40, X0 = -30, Z0 = -20;
 export const DRAIN_TOP = 7;
@@ -136,6 +137,8 @@ export function createDrain() {
   for (const [x, z, r, h] of allPumps()) {   // pump body, flange, motor on top
     addCylinder(occ, x, z, r, 0, h * 0.75);
     addCylinder(occ, x, z, r * 0.55, h * 0.75, h * 0.3);
+    const sx = Math.sign(x);   // the outlet pipe toward the outer wall
+    occ.add(V(sx > 0 ? x + r * 0.8 : x - 2.0, 0.38, z - 0.24), V(sx > 0 ? x + 2.0 : x - r * 0.8, 0.82, z + 0.24), 'low');
   }
   for (const s of allProps()) addPropParts(occ, s);
   const spawns = [];
@@ -491,7 +494,20 @@ export function buildDrainView(arena, mats) {
   // --- props (yard kit) and pumps
   const pb = new Buckets();
   for (const s of allProps()) buildProp(s, (bucket, g, col) => { setColor(g, col); pb.push(bucket === 'metal' ? 'propMetal' : bucket, g); });
+  const pumpParts = modelParts('drain_pump');
+  const PUMP_COL = { body: 0x2f6c98, dark: 0x3a3f44, steel: 0x50565c, yellow: 0xe0b020 };
   for (const [x, z, r, h] of allPumps()) {
+    if (pumpParts) {   // the Blender pump (outlet toward -x; the east one turned round)
+      for (const [role, geo] of pumpParts) {
+        const g = geo.toNonIndexed();
+        g.userData = {};
+        if (x > 0) g.rotateY(Math.PI);
+        g.translate(x, 0, z);
+        setColor(g, PUMP_COL[role] ?? 0x50565c);
+        pb.push('propMetal', g);
+      }
+      continue;
+    }
     const body = new THREE.CylinderGeometry(r, r * 1.05, h * 0.75, 24).translate(x, h * 0.375, z);
     setColor(body, (c, px, py, pz, ny) => c.set(ny > 0.5 ? 0x2c5f86 : 0x2f6c98));
     pb.push('propMetal', body);
