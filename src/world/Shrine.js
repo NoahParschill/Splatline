@@ -77,6 +77,7 @@ function gate(K) {
   K.solid([-3.4, 3.4, 10.85], [3.4, 3.7, 11.15], 'roof');
   K.solid([-4.0, 4.2, 10.75], [4.0, 4.65, 11.25], 'roof');
   if (!K.view) return;
+  if (K.model('shrine_torii', 0, 0, 11.0, TORII)) return;
   for (const s of [-1, 1]) {
     K.geo('lacquer', colored(at(new THREE.CylinderGeometry(0.22, 0.25, 4.6, 14), s * 2.7, 2.3, 11.0), LACQUER));
     K.geo('wood', colored(at(new THREE.CylinderGeometry(0.28, 0.28, 0.6, 14), s * 2.7, 0.3, 11.0), 0x1a1a1a));
@@ -94,11 +95,23 @@ function gate(K) {
 }
 
 // stone lantern: base, shaft, fire box, roof; three stacked hitboxes follow the shape
+// Blender models (tools/blender/shrine.py -> assets/models/shrine.glb): role -> [bucket, colour, uv tile]
+const MAPLE = { bark: ['bark', 0x4a3426, 1], leaf0: ['leaf', 0xd8401e], leaf1: ['leaf', 0xe8642a], leaf2: ['leaf', 0xc82a1a], leaf3: ['leaf', 0xf09030], leaf4: ['leaf', 0xb83a20] };
+const LANTERN = { stone: ['stone', 0x9a968a, 1], moss: ['ground', 0x6a7a3a, 1], fire: ['fire', 0xffb050] };
+const LANTERN_OFF = { ...LANTERN, fire: ['stone', 0x2a2a2a] };
+const BELL = { lacquer: ['lacquer', 0xb8301e], wood: ['wood', 0x3a2416, 1], stone: ['stone', 0x9a968a, 1], tile: ['tile', 0x3e4652, 1.5], ridge: ['tile', 0x2e343c, 1.5],
+  bronze: ['bronze', 0x7a5a32], rope: ['rope', 0xd8c8a0], log: ['wood', 0x8a6a4a, 1] };
+const PAGODA = { plaster: ['plaster', 0xece4d4], lacquer: ['lacquer', 0xb8301e], wood: ['wood', 0x3a2416, 1], tile: ['tile', 0x3e4652, 1.5], ridge: ['tile', 0x2e343c, 1.5],
+  stone: ['stone', 0x9a968a, 1.5], gold: ['gold', 0xb08a3a] };
+const TORII = { lacquer: ['lacquer', 0xb8301e], black: ['wood', 0x1a1a1a, 1], gold: ['gold', 0xd8a840] };
+
 function lantern(K, x, z, glow = true) {
   K.solid([x - 0.36, 0, z - 0.36], [x + 0.36, 0.25, z + 0.36], 'low');
   K.solid([x - 0.14, 0.25, z - 0.14], [x + 0.14, 0.85, z + 0.14], 'low');
   K.solid([x - 0.3, 0.85, z - 0.3], [x + 0.3, 1.65, z + 0.3], 'medium');
   if (!K.view) return;
+  if (glow) lamp(K, x, 1.2, z, 0xffa850, 1.0, 5);
+  if (K.model('shrine_lantern', x, 0, z, glow ? LANTERN : LANTERN_OFF)) return;
   K.geo('stone', colored(at(new THREE.CylinderGeometry(0.4, 0.46, 0.25, 6), x, 0.125, z), STONE));
   K.geo('stone', colored(at(new THREE.CylinderGeometry(0.15, 0.17, 0.6, 10), x, 0.55, z), STONE));
   K.geo('stone', colored(at(new THREE.CylinderGeometry(0.36, 0.3, 0.14, 6), x, 0.92, z), STONE));
@@ -109,7 +122,6 @@ function lantern(K, x, z, glow = true) {
   }
   K.geo('stone', colored(new THREE.CylinderGeometry(0.12, 0.62, 0.3, 4).rotateY(Math.PI / 4).translate(x, 1.55, z), darken(STONE, 0.05)));
   K.geo('stone', colored(at(new THREE.SphereGeometry(0.09, 8, 6), x, 1.75, z), STONE));
-  if (glow) lamp(K, x, 1.2, z, 0xffa850, 1.0, 5);
 }
 
 function rock(K, x, z, r, h, seed) {
@@ -131,6 +143,7 @@ function rock(K, x, z, r, h, seed) {
 function maple(K, x, z, s = 1, solid = true, seed = 1) {
   if (solid) K.round(x, z, 0.13 * s, 3.2 * s);
   if (!K.view) return;
+  if (K.model(solid ? 'shrine_maple_' + 'abc'[seed % 3] : 'shrine_maple_lo', x, 0, z, MAPLE, seed * 1.7, [s, s, s])) return;
   K.geo('bark', colored(at(new THREE.CylinderGeometry(0.17 * s, 0.26 * s, 3.4 * s, 8), x, 1.7 * s, z), 0x4a3426));
   const rnd = lcg(seed);
   for (let i = 0; i < 2; i++) { const a = rnd() * 6.3; K.geo('bark', colored(new THREE.CylinderGeometry(0.06 * s, 0.11 * s, 1.8 * s, 6).translate(0, 0.9 * s, 0).rotateZ(0.7).rotateY(a).translate(x, 2.6 * s, z), 0x4a3426)); }
@@ -149,6 +162,17 @@ function pagoda(K, cx, cz) {
     K.solid([cx - ew, y1, cz - ew], [cx + ew, y1 + 0.25, cz + ew], 'roof');
   }
   if (!K.view) return;
+  if (!K.model('shrine_pagoda', cx, 0, cz, PAGODA)) pagodaFallback(K, cx, cz, tiers);
+  if (K.team === 0) {   // raccoon-dog statue hiding behind the pagoda
+    const x = cx - 2.0, z = cz + 3.1;
+    K.geo('stone', colored(new THREE.SphereGeometry(0.34, 12, 10).scale(1, 1.1, 0.9).translate(x, 0.36, z), 0x8a6a4a));
+    K.geo('stone', colored(new THREE.SphereGeometry(0.22, 12, 10).translate(x, 0.88, z), 0x8a6a4a));
+    K.geo('paint', colored(new THREE.ConeGeometry(0.26, 0.2, 12).translate(x, 1.14, z), 0xd8c088));
+    K.geo('stone', colored(new THREE.SphereGeometry(0.2, 10, 8).scale(1, 0.8, 1).translate(x, 0.32, z - 0.25), 0xc8a87a));
+  }
+}
+
+function pagodaFallback(K, cx, cz, tiers) {
   K.box([cx - 2.6, 0, cz - 2.6], [cx + 2.6, 0.3, cz + 2.6], 'stone', STONE, { solid: false, uv: 1.5 });
   for (const [hw, y0, y1, ew] of tiers) {
     K.box([cx - hw, y0 + (y0 ? 0 : 0.3), cz - hw], [cx + hw, y1, cz + hw], 'plaster', PLASTER, { solid: false, uv: 2 });
@@ -160,13 +184,6 @@ function pagoda(K, cx, cz) {
   // spire with rings
   K.geo('gold', colored(at(new THREE.CylinderGeometry(0.06, 0.1, 3.2, 8), cx, 10.4, cz), 0x8a6a3a));
   for (let i = 0; i < 6; i++) K.geo('gold', colored(new THREE.TorusGeometry(0.22 - i * 0.02, 0.04, 5, 12).rotateX(Math.PI / 2).translate(cx, 9.3 + i * 0.38, cz), 0x9a7a3a));
-  if (K.team === 0) {   // raccoon-dog statue hiding behind the pagoda
-    const x = cx - 2.0, z = cz + 3.1;
-    K.geo('stone', colored(new THREE.SphereGeometry(0.34, 12, 10).scale(1, 1.1, 0.9).translate(x, 0.36, z), 0x8a6a4a));
-    K.geo('stone', colored(new THREE.SphereGeometry(0.22, 12, 10).translate(x, 0.88, z), 0x8a6a4a));
-    K.geo('paint', colored(new THREE.ConeGeometry(0.26, 0.2, 12).translate(x, 1.14, z), 0xd8c088));
-    K.geo('stone', colored(new THREE.SphereGeometry(0.2, 10, 8).scale(1, 0.8, 1).translate(x, 0.32, z - 0.25), 0xc8a87a));
-  }
 }
 
 function bellPavilion(K, cx, cz) {
@@ -175,6 +192,7 @@ function bellPavilion(K, cx, cz) {
   K.disc(cx, cz, 0.56, 0.6, 'can', 1.3);
   K.disc(cx, cz, 0.42, 0.85, 'can', 1.9);
   if (!K.view) return;
+  if (K.model('shrine_bell', cx, 0, cz, BELL)) return;
   K.box([cx - 2.2, 0, cz - 2.2], [cx + 2.2, 0.06, cz + 2.2], 'stone', STONE, { solid: false, uv: 1.5 });
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) K.geo('lacquer', colored(at(new THREE.CylinderGeometry(0.18, 0.2, 3.4, 10), cx + sx * 1.6, 1.7, cz + sz * 1.6), LACQUER));
   K.box([cx - 2.3, 3.4, cz - 2.3], [cx + 2.3, 3.65, cz + 2.3], 'wood', darken(WOOD, 0.3), { solid: false });
