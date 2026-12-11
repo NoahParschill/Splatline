@@ -19,7 +19,7 @@ export function pickupSpots(arena, ffaSpots) {
   if (arena.pickupSpots) return arena.pickupSpots.map((p, i) => ({ id: i, x: p.x, z: p.z, y: p.y ?? 0 }));
   const spawns = arena.spawns.map((s) => s.pos);
   const { halfX, halfZ } = arena.field;
-  const cand = ffaSpots.filter((s) => s.pos.z >= 0 && Math.abs(s.pos.x) < halfX - 4 && s.pos.z < halfZ - 3 && spawns.every((p) => Math.hypot(p.x - s.pos.x, p.z - s.pos.z) > 7));
+  const cand = ffaSpots.filter((s) => s.pos.z >= 0 && !(arena.waterAt?.(s.pos.x, s.pos.z) > 0) && Math.abs(s.pos.x) < halfX - 4 && s.pos.z < halfZ - 3 && spawns.every((p) => Math.hypot(p.x - s.pos.x, p.z - s.pos.z) > 7));
   // deterministic farthest-point choice, starting near the middle
   const out = [];
   let best = null, bd = Infinity;

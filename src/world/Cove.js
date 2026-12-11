@@ -1,8 +1,10 @@
-// SMUGGLER'S COVE: a sandy cove at sunset between two sea cliffs. Each team spawns in a sea cave in
-// its cliff (treasure inside). In the middle lies a wrecked ship broken in two: you can run through
-// the gap between bow and stern. Around it: the fallen mast, palms, an upturned rowboat, cannons,
-// cargo, a campfire, nets drying on poles and a pier on each sea side (you can climb onto it).
-// The sea washes in at both short ends (shallow: you can wade).
+// SMUGGLER'S COVE: a sandy island at sunset, open to the sea on every side (no walls: the field
+// ends in shallow water, marked by a line of buoys). Each team spawns in a sea cave in a rock
+// outcrop at its end of the island (treasure inside). In the middle lies a wrecked ship broken in
+// two: you can run through the gap between bow and stern. Around it: the fallen mast, palms, an
+// upturned rowboat, cannons, cargo, a campfire, nets drying on poles, dunes, a fishing shack and a
+// pier on each side (you can climb onto it). Wading through the shallows is slower; paint that lands
+// in the water splashes away.
 // Easter eggs: a parrot on the crow's nest, a crab walking along the waterline, a skeleton taking
 // a nap in a hammock, an X in the sand with a shovel, a bottle bobbing in the surf, and now and
 // then a ghost ship sails along the horizon.
@@ -14,7 +16,14 @@ import { bakedMaterial } from './BakedLight.js';
 import { Kit, darken, at, colored, face, boxAO, buildBuckets, skyDome } from './MapKit.js';
 import { modelGroup } from './ModelLib.js';
 
-const HX = 30, HZ = 23, SEA = 25;
+const HX = 40, HZ = 32;                       // field (the buoy line)
+const RX = 37, RZ = 29.5;                     // the island's shore: |x/RX|^3 + |z/RZ|^3 = 1
+// > 1 outside the shore, < 1 on the island
+export const islandF = (x, z) => Math.abs(x / RX) ** 3 + Math.abs(z / RZ) ** 3;
+// water depth at a point (0 on dry sand): wading slows players down, paint splashes away
+export const coveWater = (x, z) => { const f = islandF(x, z); return f <= 0.97 ? 0 : Math.min(0.45, (f - 0.97) * 1.6); };
+// a point on the curve islandF = f, at the angle a around the island
+const shore = (a, f = 1) => { const c = Math.cos(a), sn = Math.sin(a), k = f ** (1 / 3); return [RX * k * Math.sign(c) * Math.abs(c) ** (2 / 3), RZ * k * Math.sign(sn) * Math.abs(sn) ** (2 / 3)]; };
 const SUN_DIR = new THREE.Vector3(-0.86, 0.24, 0.3).normalize();
 const PLANK = 0x7a5a3a, ROCK = 0x8a7a6a, SAND = 0xe8d0a0;
 
@@ -108,40 +117,105 @@ function grid(o, u, v, want, cell = 0.6) {
 }
 
 // ------------------------------------------------------------------ pieces
-function cliff(K) {
-  // the rock face bulges up to 0.43 m out of z = 20: the box stands 0.15 m in front of that plane
-  K.solid([-26, 0, 19.85], [-6, 7, 24], 'tall');
-  K.solid([6, 0, 19.85], [26, 7, 24], 'tall');
-  K.solid([-6, 0, 23], [6, 7, 24], 'tall');
-  K.solid([-6, 3.6, 19.4], [6, 7, 23], 'roof');                 // cave roof
-  chest(K, -5.8, 22.0, -4.4, 22.9);
-  chest(K, 4.4, 22.0, 5.8, 22.9);
+// A block of rock: the hitbox, and around it a craggy shell that only ever bulges outward (5-25 cm),
+// so paint sits on the rock and shots stop where the rock is.
+function rockBlock(K, min, max, seed, kind = 'tall', col = ROCK) {
+  K.solid(min, max, kind);
   if (!K.view) return;
-  cliffFace(K, -26, -6, 20, 7, 1);
-  cliffFace(K, 6, 26, 20, 7, 2);
-  // cave: side walls, back, the roof from below, a rocky arch over the mouth
-  // (fine grids: the lamps are baked per vertex)
-  K.geo('rock', colored(worldUV(grid([-6, 0, 20], [0, 0, 3], [0, 3.6, 0], [1, 0, 0]), 3), 0x6a5a4a));
-  K.geo('rock', colored(worldUV(grid([6, 0, 20], [0, 0, 3], [0, 3.6, 0], [-1, 0, 0]), 3), 0x6a5a4a));
-  K.geo('rock', colored(worldUV(grid([-6, 0, 23], [12, 0, 0], [0, 3.6, 0], [0, 0, -1]), 3), 0x5a4c3e));
-  K.geo('rock', colored(worldUV(grid([-6, 3.6, 19.4], [12, 0, 0], [0, 0, 3.6], [0, -1, 0]), 3), 0x5a4c3e));
-  cliffFace(K, -6, 6, 19.4, 3.4, 3, 3.6);
-  for (const s of [-1, 1]) K.geo('rock', colored(worldUV(face([s * 6, 3.6, 19.4], [s * 6, 3.6, 20], [s * 6, 7, 20], [s * 6, 7, 19.4], [-s, 0, 0]), 3), 0x5a4c3e));   // the arch's flanks
-  for (const s of [-1, 1]) K.geo('rock', colored(worldUV(face([s * 26, 0, 20], [s * 26, 0, 24], [s * 26, 7, 24], [s * 26, 7, 20], [s, 0, 0]), 3), 0x7a6a5a));
+  const c = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2], h = [(max[0] - min[0]) / 2, (max[1] - min[1]) / 2, (max[2] - min[2]) / 2];
+  const g = new THREE.BoxGeometry(h[0] * 2, h[1] * 2, h[2] * 2, Math.ceil(h[0] / 0.4), Math.ceil(h[1] / 0.4), Math.ceil(h[2] / 0.4)).translate(...c);
+  const p = g.attributes.position, ph = [seed * 1.7, seed * 2.3, seed * 0.9];
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    // outward direction from the position alone, so vertices shared by two faces move together
+    let dx = ((x - c[0]) / h[0]) ** 7, dy = y <= min[1] + 1e-3 ? 0 : ((y - c[1]) / h[1]) ** 7, dz = ((z - c[2]) / h[2]) ** 7;
+    const l = Math.hypot(dx, dy, dz) || 1;
+    dx /= l; dy /= l; dz /= l;
+    const a = 0.05 + 0.2 * (0.5 + 0.25 * Math.sin(x * 1.3 + y * 0.7 + ph[0]) + 0.15 * Math.sin(z * 2.1 - y * 1.9 + ph[1]) + 0.1 * Math.sin((x + z) * 3.7 + ph[2]));
+    p.setXYZ(i, x + dx * a, y + dy * a, z + dz * a);
+  }
+  const f = g.toNonIndexed();
+  f.computeVertexNormals();
+  worldUV(f, 3);
+  K.geo('rock', colored(f, (cc, px, py, pz, ny) => cc.setHex(ny > 0.7 && py > 2 ? 0x7a8a4a : py < 0.5 ? 0x6a5a4a : darken(col, 0.05 + 0.08 * Math.sin(py * 2 + px)))));
+}
+
+// The rock outcrop at the team's end of the island with the spawn cave (open toward the middle).
+function outcrop(K) {
+  rockBlock(K, [-10.5, 0, 24.4], [-6, 5.6, 29.6], 1);
+  rockBlock(K, [6, 0, 24.4], [10.5, 5.6, 29.6], 2);
+  rockBlock(K, [-6, 0, 28.5], [6, 5.6, 29.6], 3);
+  rockBlock(K, [-6, 3.6, 24.9], [6, 5.6, 28.5], 4, 'roof');      // cave roof
+  rockBlock(K, [-13.2, 0, 25.2], [-10.5, 3.2, 28.6], 5);          // lower shoulders
+  rockBlock(K, [10.5, 0, 25.4], [13.0, 2.6, 28.4], 6);
+  chest(K, -5.8, 27.5, -4.4, 28.4);
+  chest(K, 4.4, 27.5, 5.8, 28.4);
+  K.solid([-1.2, 0, 27.75], [1.2, 0.25, 28.5], 'low');           // the heap of gold
+  // boulders fallen off the outcrop break up its outline
+  rock(K, -9.9, 23.6, 1.1, 1.6, 61);
+  rock(K, 9.7, 23.7, 1.0, 1.3, 62);
+  rock(K, -12.7, 24.5, 0.9, 1.0, 63);
+  rock(K, 12.3, 24.7, 0.8, 0.9, 64);
+  rock(K, -6.6, 23.9, 0.55, 0.6, 65);
+  if (!K.view) return;
   // treasure: coins heaped between the chests, lanterns in the cave
   const rnd = lcg(5);
   for (let i = 0; i < 80; i++) {
-    const a = rnd() * 6.3, r = rnd() * 1.6, x = Math.cos(a) * r * 1.6, z = 22.2 + Math.sin(a) * r * 0.4;
+    const a = rnd() * 6.3, r = rnd() * 1.6, x = Math.cos(a) * r * 1.6, z = 27.7 + Math.sin(a) * r * 0.4;
     K.geo('gold', colored(new THREE.CylinderGeometry(0.06, 0.06, 0.015, 8).rotateX(rnd() * 0.6).translate(x, 0.02 + (1.6 - r) * 0.12 * rnd(), z), 0xf0c040));
   }
-  K.geo('gold', colored(new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.6, 0.35, 0.5).translate(0, 0, 22.6), 0xe0b030));
-  lamp(K, 0, 1.0, 21.6, 0xffc860, 1.6, 6);
+  K.geo('gold', colored(new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.6, 0.35, 0.5).translate(0, 0, 28.1), 0xe0b030));
+  lamp(K, 0, 1.0, 27.1, 0xffc860, 1.6, 6);
   for (const x of [-3, 3]) {
-    K.geo('metal', colored(at(new THREE.CylinderGeometry(0.012, 0.012, 0.8, 4), x, 3.2, 21.2), 0x2a2a2a));
-    K.geo('fire', colored(at(new THREE.CylinderGeometry(0.12, 0.14, 0.28, 8), x, 2.7, 21.2), 0xffb050));
-    lamp(K, x, 2.6, 21.2, 0xffa040, 3.2, 9);
+    K.geo('metal', colored(at(new THREE.CylinderGeometry(0.012, 0.012, 0.8, 4), x, 3.2, 26.7), 0x2a2a2a));
+    K.geo('fire', colored(at(new THREE.CylinderGeometry(0.12, 0.14, 0.28, 8), x, 2.7, 26.7), 0xffb050));
+    lamp(K, x, 2.6, 26.7, 0xffa040, 3.2, 9);
   }
-  K.geo('glow', colored(boxAt([-0.5, 2.2, 22.97], [0.5, 2.9, 22.99]), 0xffffff));   // the jolly flag on the cave wall
+  K.geo('glow', colored(boxAt([-0.5, 2.2, 28.25], [0.5, 2.9, 28.27]), 0xffffff));   // the jolly flag on the cave wall
+  lamp(K, 0, 4.5, 22.5, 0xffb070, 1.0, 10);
+}
+
+// A wooden fishing shack on stilts-free sand: plank walls, a door, a sloped roof above head height.
+function shack(K, x0, z0, x1, z1) {
+  K.solid([x0, 0, z0], [x1, 2.6, z1], 'tall');
+  K.solid([x0 + 0.04, 0, z0 - 0.61], [x1 - 0.04, 2.0, z0 - 0.49], 'net');   // the net rack in front
+  if (!K.view) return;
+  K.box([x0, 0, z0], [x1, 2.6, z1], 'planks', 0x8a6a48, { solid: false, uv: 1.5 });
+  const cx = (x0 + x1) / 2;
+  K.geo('wood', colored(boxAt([cx - 0.45, 0, z0 - 0.04], [cx + 0.45, 1.95, z0]), 0x5a3a22));                  // door
+  K.geo('fire', colored(boxAt([x1 - 0.9, 1.2, z0 - 0.02], [x1 - 0.35, 1.7, z0]), 0xffc060));                 // lit window
+  K.geo('wood', colored(new THREE.BoxGeometry(x1 - x0 + 0.8, 0.12, z1 - z0 + 0.9).rotateX(0.18).translate(cx, 3.05, (z0 + z1) / 2), 0x5a3a22));   // roof
+  for (const x of [x0 + 0.1, x1 - 0.1]) K.geo('wood', colored(at(new THREE.CylinderGeometry(0.06, 0.06, 2.0, 6), x, 1.0, z0 - 0.55), 0x4a3020));   // net rack
+  K.geo('net', colored(face([x0 + 0.1, 0.4, z0 - 0.55], [x1 - 0.1, 0.4, z0 - 0.55], [x1 - 0.1, 1.9, z0 - 0.55], [x0 + 0.1, 1.9, z0 - 0.55], [0, 0, -1]), 0xffffff));
+  lamp(K, x1 - 0.6, 1.5, z0 - 0.6, 0xffa040, 1.0, 6);
+}
+
+// A dune with beach grass: a low sandy dome; the hitbox is a stack of octagons inside it.
+function dune(K, x, z, r, h, seed) {
+  const R = (y) => r * Math.sqrt(Math.max(0, 1 - (y / h) ** 2));
+  const bands = [0, 0.22, 0.42, 0.6, 0.76, 0.9].map((k) => k * h);
+  for (let i = 0; i < bands.length - 1; i++) {
+    const a = R(bands[i + 1]) * 0.98;
+    for (const [u, v] of [[0.92, 0.38], [0.38, 0.92], [0.7, 0.7]]) K.solid([x - u * a, bands[i], z - v * a * 0.8], [x + u * a, bands[i + 1], z + v * a * 0.8], 'can');
+  }
+  if (!K.view) return;
+  const g = new THREE.SphereGeometry(1, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(r, h, r * 0.8).translate(x, 0, z);
+  worldUV(g, 4);
+  K.geo('mud', colored(g, (c, px, py) => c.setHex(py < 0.15 ? 0xc8b088 : darken(SAND, 0.06 + 0.04 * Math.sin(px * 3 + py * 5)))));
+  const rnd = lcg(seed * 7);
+  for (let i = 0; i < 18; i++) {
+    const a = rnd() * 6.3, d = Math.sqrt(rnd()) * r * 0.75, gx = x + Math.cos(a) * d, gz = z + Math.sin(a) * d * 0.8;
+    const len = 0.5 + rnd() * 0.3;
+    K.geo('frond', colored(new THREE.ConeGeometry(0.1, len, 4).translate(gx, h * Math.sqrt(Math.max(0, 1 - (d / r) ** 2)) + len / 2 - 0.06, gz), rnd() < 0.5 ? 0x8a9a4a : 0xa8a45a));
+  }
+}
+
+// A palm trunk lying on the sand (two stacked boxes for the round log)
+function log(K, x0, x1, z) {
+  K.solid([x0, 0, z - 0.3], [x1, 0.42, z + 0.3], 'low');
+  K.solid([x0, 0.42, z - 0.16], [x1, 0.58, z + 0.16], 'low');
+  if (!K.view) return;
+  K.geo('bark', colored(new THREE.CylinderGeometry(0.31, 0.33, x1 - x0, 10).rotateZ(Math.PI / 2).translate((x0 + x1) / 2, 0.3, z), (c, px) => c.setHex(Math.sin(px * 9) > 0.6 ? 0x5a4a32 : 0x7a6a4a)));
 }
 
 function chest(K, x0, z0, x1, z1) {
@@ -379,29 +453,29 @@ function netPoles(K, x0, x1, z) {
   for (let i = 0; i < 5; i++) K.geo('paint', colored(at(new THREE.SphereGeometry(0.09, 8, 6), x0 + 0.4 + i * (x1 - x0 - 0.8) / 4, 1.95, z + 0.06), 0xd8a040));
 }
 
-function pier(K) {   // east sea side, north half
-  K.solid([23.0, 0.31, 5.0], [29.9, 0.55, 7.0], 'low');   // the deck rests on pilings, open below its fascia
-  for (let x = 23.4; x < 29.9; x += 1.6) K.solid([x - 0.1, 0, 4.82], [x + 0.1, 0.31, 5.02], 'low');
+function pier(K) {   // east shore, north half: out into the shallows
+  K.solid([33.0, 0.31, 5.0], [39.9, 0.55, 7.0], 'low');   // the deck rests on pilings, open below its fascia
+  for (let x = 33.4; x < 39.9; x += 1.6) K.solid([x - 0.1, 0, 4.82], [x + 0.1, 0.31, 5.02], 'low');
   // the north pilings rise into rail posts carrying the hand rail
-  for (let x = 23.4; x < 29.9; x += 1.6) K.solid([x - 0.1, 0, 7.0], [x + 0.1, 1.12, 7.18], 'low');
-  K.solid([23.0, 1.12, 7.0], [29.9, 1.22, 7.16], 'low');
-  K.solid([23.14, 0.55, 5.04], [23.26, 2.15, 5.16], 'low');           // lantern post and lantern
-  K.solid([23.09, 2.15, 4.99], [23.31, 2.5, 5.21], 'low');
-  K.disc(29.3, 5.3, 0.13, 0.35, 'low', 0.55);                         // bollard, rope coil, bucket
-  K.disc(27.6, 5.6, 0.29, 0.16, 'low', 0.55);
-  K.disc(25.0, 5.45, 0.14, 0.3, 'low', 0.55);
+  for (let x = 33.4; x < 39.9; x += 1.6) K.solid([x - 0.1, 0, 7.0], [x + 0.1, 1.12, 7.18], 'low');
+  K.solid([33.0, 1.12, 7.0], [39.9, 1.22, 7.16], 'low');
+  K.solid([33.14, 0.55, 5.04], [33.26, 2.15, 5.16], 'low');           // lantern post and lantern
+  K.solid([33.09, 2.15, 4.99], [33.31, 2.5, 5.21], 'low');
+  K.disc(39.3, 5.3, 0.13, 0.35, 'low', 0.55);                         // bollard, rope coil, bucket
+  K.disc(37.6, 5.6, 0.29, 0.16, 'low', 0.55);
+  K.disc(35.0, 5.45, 0.14, 0.3, 'low', 0.55);
   if (!K.view) return;
-  if (K.model('cove_pier_w', 0, 0, 0, PIER)) { lamp(K, 23.2, 2.3, 5.1, 0xffa040, 1.4, 7); return; }
-  K.geo('wood', colored(worldUV(boxAt([23.0, 0.42, 5.0], [31.5, 0.55, 7.0]), 1), PLANK));
-  for (const z of [5.0, 6.94]) K.geo('wood', colored(worldUV(boxAt([23.0, 0, z], [31.5, 0.42, z + 0.06]), 1), darken(PLANK, 0.25)));
-  K.geo('wood', colored(worldUV(boxAt([23.0, 0, 5.0], [23.06, 0.42, 7.0]), 1), darken(PLANK, 0.25)));
-  for (let x = 23.4; x < 31.5; x += 1.6) for (const z of [5.1, 6.9]) K.geo('wood', colored(at(new THREE.CylinderGeometry(0.1, 0.1, 1.4, 6), x, 0.0, z), 0x4a3020));
-  K.geo('wood', colored(new THREE.CylinderGeometry(0.1, 0.1, 9, 6).rotateZ(Math.PI / 2).translate(27.2, 1.15, 6.95), 0x5a3a22));
-  for (let x = 23.4; x < 31.5; x += 1.6) K.geo('wood', colored(at(new THREE.CylinderGeometry(0.06, 0.06, 0.7, 6), x, 0.85, 6.95), 0x5a3a22));
+  if (K.model('cove_pier_w', 10, 0, 0, PIER)) { lamp(K, 33.2, 2.3, 5.1, 0xffa040, 1.4, 7); return; }
+  K.geo('wood', colored(worldUV(boxAt([33.0, 0.42, 5.0], [41.5, 0.55, 7.0]), 1), PLANK));
+  for (const z of [5.0, 6.94]) K.geo('wood', colored(worldUV(boxAt([33.0, 0, z], [41.5, 0.42, z + 0.06]), 1), darken(PLANK, 0.25)));
+  K.geo('wood', colored(worldUV(boxAt([33.0, 0, 5.0], [33.06, 0.42, 7.0]), 1), darken(PLANK, 0.25)));
+  for (let x = 33.4; x < 41.5; x += 1.6) for (const z of [5.1, 6.9]) K.geo('wood', colored(at(new THREE.CylinderGeometry(0.1, 0.1, 1.4, 6), x, 0.0, z), 0x4a3020));
+  K.geo('wood', colored(new THREE.CylinderGeometry(0.1, 0.1, 9, 6).rotateZ(Math.PI / 2).translate(37.2, 1.15, 6.95), 0x5a3a22));
+  for (let x = 33.4; x < 41.5; x += 1.6) K.geo('wood', colored(at(new THREE.CylinderGeometry(0.06, 0.06, 0.7, 6), x, 0.85, 6.95), 0x5a3a22));
   // a lantern post at the land end
-  K.geo('wood', colored(at(new THREE.CylinderGeometry(0.07, 0.07, 2.2, 6), 23.2, 1.1, 5.1), 0x4a3020));
-  K.geo('fire', colored(at(new THREE.BoxGeometry(0.2, 0.28, 0.2), 23.2, 2.3, 5.1), 0xffc060));
-  lamp(K, 23.2, 2.3, 5.1, 0xffa040, 1.4, 7);
+  K.geo('wood', colored(at(new THREE.CylinderGeometry(0.07, 0.07, 2.2, 6), 33.2, 1.1, 5.1), 0x4a3020));
+  K.geo('fire', colored(at(new THREE.BoxGeometry(0.2, 0.28, 0.2), 33.2, 2.3, 5.1), 0xffc060));
+  lamp(K, 33.2, 2.3, 5.1, 0xffa040, 1.4, 7);
 }
 
 function hammock(K) {   // between two palms near ALPHA's cliff; a skeleton naps in it
@@ -444,7 +518,7 @@ function xMarks(K) {
 function layout(K) {
   for (const s of [1, -1]) {
     K.s = s;
-    cliff(K);
+    outcrop(K);
     wreckHalf(K);
     mast(K);
     palm(K, -12, 6.2, 0.6, 11);
@@ -468,6 +542,27 @@ function layout(K) {
     rock(K, 15.4, 3.4, 0.9, 1.05, 24);
     rock(K, -26.5, 19.2, 1.6, 2.6, 25);
     xMarks(K);
+    // the outer ring of the island
+    palm(K, 27.5, 17.0, 2.0, 31);
+    palm(K, -31.0, 9.0, -0.2, 32);
+    palm(K, 33.0, -2.5, 2.9, 33);
+    palm(K, -17.5, 24.0, 1.2, 34);
+    rock(K, 29.0, 12.6, 1.3, 1.5, 41);
+    rock(K, 31.0, -12.0, 1.5, 1.8, 42);
+    rock(K, -15.0, 22.0, 1.1, 1.3, 43);
+    rock(K, 17.5, 24.0, 1.6, 2.2, 44);
+    rock(K, -34.0, -2.0, 1.2, 1.4, 45);
+    dune(K, -27.0, 19.5, 2.3, 1.1, 51);
+    dune(K, 30.0, -18.0, 2.4, 1.15, 52);
+    dune(K, 23.0, -24.5, 2.2, 1.05, 53);
+    shack(K, -25.6, 23.0, -22.2, 25.6);
+    log(K, 21.0, 25.4, 19.6);
+    log(K, -31.6, -27.4, -9.0);
+    crates(K, 30.6, 1.6, 32.0, 3.0, 1.2);
+    crates(K, 30.8, 3.2, 31.8, 4.2, 0.85);
+    cannon(K, -30.0, 16.0);
+    barrels(K, [[26.0, -20.6], [26.8, -21.2]]);
+    rowboat(K, 27.8, 21.4, 31.2, 22.7);
   }
   K.s = 1;
 }
@@ -476,16 +571,17 @@ function layout(K) {
 export function createCove() {
   const occ = new Occluders();
   occ.bounds = { minX: -HX, maxX: HX, minZ: -HZ, maxZ: HZ };
+  occ.waterAt = coveWater;
   const K = new Kit(occ, false);
   layout(K);
   const spawns = [];
   const V = (x, z) => new THREE.Vector3(x, 0, z);
-  for (const [x, z] of [[0, 20.8], [-2.6, 21.4], [2.6, 21.4], [-4.4, 20.4], [4.4, 20.4], [-3.0, 18.2], [3.2, 18.4], [-8.6, 18.4], [9.0, 18.0]]) {
+  for (const [x, z] of [[0, 26.3], [-2.6, 26.9], [2.6, 26.9], [-4.4, 25.9], [4.4, 25.9], [-3.0, 23.7], [3.2, 23.9], [-7.8, 21.4], [8.2, 21.4]]) {
     spawns.push({ team: 0, pos: V(x, z), yaw: 0 });
     spawns.push({ team: 1, pos: V(-x, -z), yaw: Math.PI });
   }
   spawns.forEach((s, i) => { s.index = i; });
-  return { occluders: occ, shapes: [], spawns, field: { halfX: HX, halfZ: HZ, wallH: 7 } };
+  return { occluders: occ, shapes: [], spawns, field: { halfX: HX, halfZ: HZ, wallH: 0 }, waterAt: coveWater, ceiling: 16 };
 }
 
 // ------------------------------------------------------------------ view
@@ -512,6 +608,7 @@ function coveMaterials() {
     net: std({ map: T.net, vertexColors: true, roughness: 0.9, transparent: true, alphaTest: 0.4, side: THREE.DoubleSide }),
     fire: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
     glow: new THREE.MeshBasicMaterial({ map: T.flag, vertexColors: true, transparent: true, alphaTest: 0.3 }),
+    buoy: new THREE.MeshStandardMaterial({ roughness: 0.4 }),
     sea: new THREE.MeshStandardMaterial({ map: T.waves, color: 0x2a7a8a, roughness: 0.15, metalness: 0.3, transparent: true, opacity: 0.88, depthWrite: false }),
     foam: new THREE.MeshBasicMaterial({ map: T.foam, transparent: true, depthWrite: false, opacity: 0.8 }),
     sky: new THREE.MeshBasicMaterial({ map: T.sky, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false }),
@@ -538,13 +635,40 @@ export function buildCoveView(arena) {
   ground(K.b);
   const ao = boxAO(scratch.boxes);
   buildBuckets(group, K.b, M, { lamps: K.lamps, boxes: scratch.boxes, ao }, { cast: { sand: false, mud: false, fire: false, glow: false }, unlit: ['fire', 'glow'] });
-  // the sea at both short ends, with a foam line
-  for (const s of [-1, 1]) {
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(200, 300).rotateX(-Math.PI / 2).translate(s * (SEA + 100), 0.05, 0), M.sea);
-    sea.renderOrder = 2; group.add(sea);
-    const foam = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 2 * HZ + 6).rotateX(-Math.PI / 2).translate(s * (SEA + 0.4), 0.07, 0), M.foam);
-    foam.renderOrder = 3; foam.userData.s = s; group.add(foam);
-    group.userData[s > 0 ? 'foamE' : 'foamW'] = foam;
+  // the sea all around the island (a hole along the shore), a foam line on the shore, and the buoy
+  // line that marks the end of the field
+  const ring = (f, n = 160) => Array.from({ length: n }, (_, i) => shore((i / n) * Math.PI * 2, f));
+  const seaShape = new THREE.Shape([[-260, -260], [260, -260], [260, 260], [-260, 260]].map(([x, y]) => new THREE.Vector2(x, y)));
+  seaShape.holes.push(new THREE.Path(ring(0.97).reverse().map(([x, z]) => new THREE.Vector2(x, -z))));
+  const sea = new THREE.Mesh(new THREE.ShapeGeometry(seaShape, 4).rotateX(-Math.PI / 2).translate(0, 0.06, 0), M.sea);
+  { const p = sea.geometry.attributes.position, uv = []; for (let i = 0; i < p.count; i++) uv.push(p.getX(i) / 12, p.getZ(i) / 12); sea.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); }
+  sea.name = 'sea'; sea.renderOrder = 2; group.add(sea);
+  {
+    const n = 200, pos = [], uv = [], idx = [];
+    for (let i = 0; i <= n; i++) {
+      const a = (i / n) * Math.PI * 2, [x0, z0] = shore(a, 0.93), [x1, z1] = shore(a, 1.03);
+      pos.push(x0, 0.075, z0, x1, 0.075, z1); uv.push(0.15, i * 0.6, 0.85, i * 0.6);
+      if (i < n) idx.push(i * 2, i * 2 + 2, i * 2 + 1, i * 2 + 1, i * 2 + 2, i * 2 + 3);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+    const foam = new THREE.Mesh(g, M.foam); foam.name = 'foam'; foam.renderOrder = 3; group.add(foam);
+    group.userData.foam = foam;
+  }
+  {
+    // buoys every 4 m along the edge of the field, joined by a rope just above the water
+    const pts = [];
+    for (let x = -HX; x < HX; x += 4) pts.push([x, -HZ - 0.4]);
+    for (let z = -HZ; z < HZ; z += 4) pts.push([HX + 0.4, z]);
+    for (let x = HX; x > -HX; x -= 4) pts.push([x, HZ + 0.4]);
+    for (let z = HZ; z > -HZ; z -= 4) pts.push([-HX - 0.4, z]);
+    const buoy = new THREE.InstancedMesh(new THREE.SphereGeometry(0.28, 10, 8).scale(1, 0.8, 1), M.buoy, pts.length);
+    const m = new THREE.Matrix4();
+    pts.forEach(([x, z], i) => { m.makeTranslation(x, 0.12, z); buoy.setMatrixAt(i, m); buoy.setColorAt(i, new THREE.Color(i % 2 ? 0xf0f0f0 : 0xd83a2a)); });
+    buoy.name = 'buoy'; group.add(buoy);
+    const rope = new THREE.BufferGeometry().setFromPoints([...pts, pts[0]].map(([x, z]) => new THREE.Vector3(x, 0.2, z)));
+    group.add(new THREE.Line(rope, new THREE.LineBasicMaterial({ color: 0xe8d8b0 })));
+    group.userData.buoys = buoy;
   }
   const sky = skyDome(M.sky);
   group.add(sky);
@@ -588,21 +712,20 @@ export function buildCoveView(arena) {
 
   const update = (dt, t) => {
     if (M.sea.map) { M.sea.map.offset.x = t * 0.02; M.sea.map.offset.y = t * 0.012; }
-    for (const key of ['foamE', 'foamW']) {
-      const f = group.userData[key]; if (!f) continue;
-      const w = Math.sin(t * 0.8 + (key === 'foamE' ? 0 : 1.5));
-      f.position.x = f.userData.s * w * 0.8;
-      M.foam.opacity = 0.55 + 0.25 * Math.sin(t * 0.8);
-    }
+    M.foam.opacity = 0.5 + 0.3 * Math.sin(t * 0.8);
+    if (M.foam.map) M.foam.map.offset.x = Math.sin(t * 0.8) * 0.12;
+    const bu = group.userData.buoys;
+    if (bu) bu.position.y = Math.sin(t * 1.3) * 0.04;
     flames.forEach((g, i) => { g.scale.set(1, 0.85 + 0.25 * Math.sin(t * 9 + i) + 0.1 * Math.sin(t * 23), 1); g.rotation.y = t * 0.6; });
     head.rotation.y = Math.sin(t * 0.7) * 1.2 + (Math.sin(t * 0.13) > 0.8 ? 2.4 : 0);
     head.rotation.z = Math.sin(t * 2.1) * 0.15;
     parrot.position.y = (firstParrot ? firstParrot.y : 1) + Math.abs(Math.sin(t * 1.3)) * 0.03;
     // crab: sideways along the east waterline and back
     const u = (t * 0.05) % 2, k = u < 1 ? u : 2 - u;
-    crab.position.set(SEA - 1.2 + Math.sin(t * 3) * 0.05, 0.05, -12 + k * 24);
-    crab.rotation.y = Math.PI / 2;
-    bottle.position.set(-(SEA + 3.5) + Math.sin(t * 0.3) * 0.6, 0.1 + Math.sin(t * 1.4) * 0.04, 8 + Math.sin(t * 0.2) * 2);
+    const [cx, cz] = shore(-0.5 + k, 0.9);
+    crab.position.set(cx + Math.sin(t * 3) * 0.05, 0.05, cz);
+    crab.rotation.y = Math.PI / 2 - (-0.5 + k);
+    bottle.position.set(-(RX + 6) + Math.sin(t * 0.3) * 0.6, 0.1 + Math.sin(t * 1.4) * 0.04, 8 + Math.sin(t * 0.2) * 2);
     bottle.rotation.set(Math.sin(t * 1.1) * 0.3, t * 0.2, 0);
     // ghost ship: fades in and sails along the western horizon every three minutes
     const g = (t % 180) / 180, vis = g < 0.35 ? Math.sin((g / 0.35) * Math.PI) : 0;
@@ -614,7 +737,7 @@ export function buildCoveView(arena) {
   const env = {
     background: 0xf0a070, fog: { color: 0xf0b088, near: 50, far: 200 }, exposure: 1.05,
     hemi: { sky: 0x9ab0d8, ground: 0x8a6a4a, intensity: 1.0 },
-    sun: { color: 0xffb070, intensity: 3.4, dir: SUN_DIR, dist: 90, box: [-40, 40, 34, -34], near: 30, far: 180, bias: -0.0006, normalBias: 0.04, needsShadow: true },
+    sun: { color: 0xffb070, intensity: 3.4, dir: SUN_DIR, dist: 100, box: [-50, 50, 44, -44], near: 30, far: 200, bias: -0.0006, normalBias: 0.04, needsShadow: true },
     fill: { color: 0x8aa8ff, intensity: 0.4, pos: [30, 25, -20] },
     lamps: [],
     decalAmbient: 1,
@@ -623,17 +746,22 @@ export function buildCoveView(arena) {
   return group;
 }
 
-// Dry sand, wet sand toward the sea, darker sand in the caves.
+// Dry sand, wet sand at the shore, the sea floor sloping away under the water, darker sand in the caves.
 function ground(B) {
-  const g = new THREE.PlaneGeometry(84, 60, 168, 120).rotateX(-Math.PI / 2);
+  const g = new THREE.PlaneGeometry(2 * HX + 40, 2 * HZ + 40, 2 * HX + 40, 2 * HZ + 40).rotateX(-Math.PI / 2);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const f = islandF(p.getX(i), p.getZ(i));
+    p.setY(i, -0.45 * Math.max(0, Math.min(1, (f - 0.9) / 0.45)) ** 1.5);
+  }
+  g.computeVertexNormals();
   worldUV(g, 4);
   B.push('sand', colored(g, (c, x, y, z) => {
-    const ax = Math.abs(x), az = Math.abs(z);
+    const f = islandF(x, z);
     c.setHex(SAND);
-    const wet = Math.max(0, Math.min(1, (ax - (SEA - 3)) / 3));
-    c.lerp(new THREE.Color(0x9a7a52), wet);
-    if (az > 19.4 && ax < 6) c.lerp(new THREE.Color(0x8a7258), 0.6);
-    if (az > 20 && ax >= 6) c.setHex(0x8a7a62);
+    c.lerp(new THREE.Color(0x9a7a52), Math.max(0, Math.min(1, (f - 0.8) / 0.17)));
+    if (f > 1) c.lerp(new THREE.Color(0x6a7a6a), Math.min(1, (f - 1) * 2));
+    if (Math.abs(z) > 24.9 && Math.abs(z) < 28.6 && Math.abs(x) < 6) c.lerp(new THREE.Color(0x8a7258), 0.6);
   }));
 }
 

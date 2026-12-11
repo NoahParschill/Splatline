@@ -257,8 +257,10 @@ export class Game {
       this.audio.play(e.clash ? 'bladeClash' : 'deflect', { pos: e.point });
       this.tracers.fading.push({ a: e.point.clone(), b: e.point.clone().addScaledVector(e.dir, 0.7), color: 0xfff0c0, life: 0.22 });
     });
+    const inWater = (p) => p.y < 0.3 && (this.sim.arena.waterAt?.(p.x, p.z) || 0) > 0.03;
     ev.on('splat', (e) => {
       if (e.box?.door) this.fx.burst(e.point, e.normal, e.color, 0.8);   // sliding doors keep no paint
+      else if (e.normal.y > 0.7 && inWater(e.point)) this.fx.burst(e.point.clone().setY(0.08), e.normal, 0xd8ecf0, 0.9);   // paint in the sea splashes away
       else this.fx.world(e.point, e.normal, e.color, e);
       if (e.ball) { this.tracers.onImpact(e.ball, e.point); this.audio.play('splat', { pos: e.point, gain: 0.7 }); }
     });
@@ -342,7 +344,8 @@ export class Game {
     ev.on('grenadeBurst', (e) => {
       const type = e.type || 'splat';
       this.grenadeView.burst(e.pos, e.color, type);
-      if (type === 'splat') {
+      if (type === 'splat' && inWater(e.pos)) for (let i = 0; i < 3; i++) this.fx.burst(e.pos.clone().setY(0.08), new THREE.Vector3(0, 1, 0), 0xd8ecf0, 2.2);
+      else if (type === 'splat') {
         this.fx.pool(e.pos, e.color, 2.2);
         for (let i = 0; i < 3; i++) this.fx.burst(e.pos, new THREE.Vector3(0, 1, 0), e.color, 2.2);
       }
@@ -583,7 +586,7 @@ export class Game {
     const eye = me.eye();
     const fwd = me.forward();
     for (const bot of this.sim.players) {
-      if (!bot || bot.team === me.team || !bot.alive || bot.shielded(this.sim.time)) continue;
+      if (!bot || bot.netHidden || bot.team === me.team || !bot.alive || bot.shielded(this.sim.time)) continue;
       const c = bot.pos.clone().setY(bot.pos.y + 1.1);
       const to = c.clone().sub(eye);
       const d = to.length();
@@ -646,7 +649,7 @@ export class Game {
     for (let i = 0; i < this.views.length; i++) {
       const v = this.views[i], p = sim.players[i];
       if (!v || !p) continue;
-      const show = (i !== this.meId || (!p.alive && this.spec?.free)) && !p.left && !p.joining;   // first person: own body hidden (seen while spectating)
+      const show = (i !== this.meId || (!p.alive && this.spec?.free)) && !p.left && !p.joining && !p.netHidden;   // first person: own body hidden (seen while spectating)
       v.root.visible = show; v.paint.visible = show;
       if (show) v.update(p, alpha, frameDt, sim.time);
     }
@@ -713,7 +716,7 @@ export class Game {
     p.emptyT = (p.emptyT || 0) - dt;
     if (this.frameInput?.fire && me.alive && me.ammo.mag === 0 && !reloading && p.emptyT <= 0) { this.audio.play('empty'); p.emptyT = 0.3; }
     for (const a of this.sim.players) {
-      if (!a.alive || !a.onGround) continue;
+      if (!a.alive || !a.onGround || a.netHidden) continue;
       const d = (this.stepDist.get(a) || 0) + Math.hypot(a.pos.x - a.prevPos.x, a.pos.z - a.prevPos.z) * (dt / TICK_DT);
       const stride = a.sprinting ? 2.6 : 2.1;
       if (d > stride) { this.stepDist.set(a, 0); this.audio.play('step', { pos: a === me ? null : a.pos, gain: a === me ? 0.6 : a.crouch > 0.5 ? 0.3 : 1 }); } else this.stepDist.set(a, d);

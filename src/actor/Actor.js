@@ -447,7 +447,9 @@ export class Actor {
       if (s.t >= ACTOR.slideTime || sp < 3) { this.slide = null; this.slideCd = ACTOR.slideCooldown; }
     } else {
       const base = this.crouch > 0.5 ? ACTOR.crouchSpeed : this.sprinting ? ACTOR.sprintSpeed : ACTOR.runSpeed;
-      const speed = base * (1 - (1 - ACTOR.adsSpeedMul) * this.ads) * (this.frozen ? ACTOR.frozenSpeedMul : 1) * (this.powered('speed', time) ? ACTOR.speedMul : 1);
+      // wading through shallow water (the island map) is slower, the deeper the slower
+      const wade = this.onGround && this.pos.y < 0.2 && occ.waterAt ? 1 - Math.min(0.35, occ.waterAt(this.pos.x, this.pos.z) * 1.1) : 1;
+      const speed = base * wade * (1 - (1 - ACTOR.adsSpeedMul) * this.ads) * (this.frozen ? ACTOR.frozenSpeedMul : 1) * (this.powered('speed', time) ? ACTOR.speedMul : 1);
       // forward = (-sin, -cos), right = (cos, -sin)
       const wx = (-sin * mz + cos * mx) * speed;
       const wz = (-cos * mz - sin * mx) * speed;
