@@ -9,6 +9,7 @@
 //    few lamps of the others; a fixed count, so no shader recompiles when lamps switch), light
 //    cones on dark maps, laser lines with a dot where they hit.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { isDarkMap } from '../world/Arena.js';
 
 export const VEST_TEAM = [0x1fd3ff, 0xff3b3b];   // ALPHA cyan, BRAVO red
@@ -25,6 +26,30 @@ function glowTexture() {
   return _glowTex;
 }
 const hasDom = () => typeof document !== 'undefined';
+
+// One mesh per material for everything under root (sprites and empty nodes stay): a vest is
+// ~45 little boxes, and with 12 players each box as its own draw call adds up to hundreds.
+function mergeByMaterial(root) {
+  root.updateMatrixWorld(true);
+  const inv = root.matrixWorld.clone().invert(), by = new Map(), done = [];
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k);
+    g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld));
+    if (!by.has(o.material)) by.set(o.material, []);
+    by.get(o.material).push(g);
+    done.push(o);
+  });
+  for (const o of done) { o.parent.remove(o); o.geometry.dispose(); }
+  for (const [mat, list] of by) {
+    const m = new THREE.Mesh(mergeGeometries(list), mat);
+    m.castShadow = false;
+    root.add(m);
+    for (const g of list) g.dispose();
+  }
+  return root;
+}
 
 // LED vest, like a laser-tag vest: a big lit plate in the middle of the torso front and back
 // (a screen framed by LED bars), an LED pod on each shoulder and one low at the front of the hips.
@@ -98,7 +123,7 @@ export function buildVest(color) {
     extras.push({ bone: 'hips', obj: p });
   }
 
-  for (const o of [g, ...extras.map((e) => e.obj)]) o.traverse((m) => { m.castShadow = false; });
+  for (const o of [g, ...extras.map((e) => e.obj)]) mergeByMaterial(o);
   g.userData = { hot, led, screen, glows, extras, base, housing };
   setVest(g, 'on', 0);
   return g;
@@ -161,6 +186,7 @@ export function buildGunKit() {
   const lampAt = new THREE.Object3D(); lampAt.position.z = -0.06;
   const laserAt = new THREE.Object3D(); laserAt.position.set(0, -0.03, -0.025);
   g.add(torch, tail, box, dot, lampAt, laserAt);
+  mergeByMaterial(g);
   g.userData = { ...lamp, laserLens, lampAt, laserAt };
   return g;
 }
@@ -203,6 +229,7 @@ export function buildHeadLamp() {
   const lamp = lampHead(g, 0.016, -0.026, body, bezel);
   const at = new THREE.Object3D(); at.position.z = -0.035;
   g.add(housing, clip, at);
+  mergeByMaterial(g);
   g.position.set(0, 0.19, -0.128);   // on the helmet, above the visor brim
   g.userData = { ...lamp, at };
   return g;

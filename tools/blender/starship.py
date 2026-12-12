@@ -101,33 +101,62 @@ def plant():
 # pedestal disc r 0.34 to 0.45, seat x +-0.43 y 0.45..0.61 z -0.37..0.41, back x +-0.45
 # y 0.57..1.49 z -0.44..-0.30, headrest x +-0.25 y 1.49..1.68 z -0.45..-0.29 (all times the scale).
 def captain():
+    # TNG command chair: compact pedestal, dark upholstered seat, curved armrest consoles with
+    # small lit buttons, a low headrest and walnut caps. Starship.js scales this 0.84.
     R = mk.root('ship_captain')
     bs = Part('cc_base', 'base', R)
-    lathe(bs, [(0.0, 0.0), (0.55, 0.0), (0.55, 0.03), (0.42, 0.05), (0.36, 0.2), (0.3, 0.43), (0.0, 0.43)], (0, 0, 0), (0, 1, 0), seg=40)
+    lathe(bs, [(0.0, 0.0), (0.5, 0.0), (0.5, 0.03), (0.43, 0.05), (0.38, 0.1),
+               (0.33, 0.19), (0.3, 0.38), (0.28, 0.45), (0.0, 0.45)], (0, 0, 0), (0, 1, 0), seg=48)
+    torus(bs, (0, 0.4, 0), 0.295, 0.026, axis=(0, 1, 0), seg=40, rseg=6)
+    for k in range(5):   # low feet under the pedestal rim
+        a = k * 2 * math.pi / 5 + 0.3
+        box(bs, (math.cos(a) * 0.4, 0.022, math.sin(a) * 0.4), (0.15, 0.045, 0.09), rot=(0, -a, 0))
     bs.done(bevel=0.0, smooth=40)
     fr = Part('cc_frame', 'frame', R)
-    box(fr, (0, 0.46, 0.02), (0.8, 0.04, 0.72))                                   # seat pan
-    box(fr, (0, 1.03, -0.4), (0.9, 0.92, 0.08))                                    # back shell
+    box(fr, (0, 0.465, 0.02), (0.78, 0.05, 0.7))                                   # seat pan
+    box(fr, (0, 0.95, -0.37), (0.8, 0.78, 0.085))                                  # back shell
+    box(fr, (0, 1.33, -0.345), (0.76, 0.1, 0.18))                                  # shoulder rail
     for s in (-1, 1):
-        box(fr, (s * 0.52, 0.6, -0.2), (0.08, 0.3, 0.08))                         # armrest posts
-        box(fr, (s * 0.52, 0.79, 0.02), (0.14, 0.1, 0.72))                        # armrests
-        box(fr, (s * 0.455, 1.03, -0.37), (0.03, 0.9, 0.14))                      # back side rails
-    fr.done(bevel=0.015, seg=2)
+        box(fr, (s * 0.41, 0.96, -0.33), (0.06, 0.72, 0.2))                        # back wings
+        box(fr, (s * 0.46, 0.62, -0.2), (0.06, 0.3, 0.07))                         # armrest posts
+        tube_path(fr, [(s * 0.45, 0.82, -0.3), (s * 0.51, 0.84, -0.12),
+                       (s * 0.51, 0.84, 0.14), (s * 0.49, 0.83, 0.3)], 0.03, seg=8)
+        box(fr, (s * 0.48, 0.855, 0.01), (0.15, 0.045, 0.48))                      # armrest pad
+    fr.done(bevel=0.016, seg=2)
     st = Part('cc_seat', 'seat', R)
-    box(st, (0, 0.54, 0.02), (0.84, 0.14, 0.76))
+    box(st, (0, 0.55, 0.02), (0.62, 0.12, 0.6))
+    for s in (-1, 1):
+        box(st, (s * 0.33, 0.58, 0.02), (0.1, 0.16, 0.62))                         # seat bolsters
     ob = st.done(bevel=0.04, seg=3)
-    cut(ob, *[cbox((x, 0.61, 0.02), (0.015, 0.03, 0.8)) for x in (-0.14, 0.14)])
+    cut(ob, *[cbox((x, 0.61, 0.02), (0.012, 0.028, 0.62)) for x in (-0.11, 0.11)])
     pd = Part('cc_pads', 'seat', R)
-    for i, (y, h) in enumerate(((0.72, 0.26), (0.99, 0.26), (1.26, 0.26))):
-        box(pd, (0, y, -0.33), (0.8, h - 0.02, 0.06))
-    box(pd, (0, 1.58, -0.37), (0.5, 0.2, 0.16))                                    # headrest
-    pd.done(bevel=0.025, seg=2)
+    for y, h in ((0.68, 0.22), (0.92, 0.22), (1.16, 0.22)):
+        box(pd, (0, y, -0.31), (0.7, h, 0.065))
+        for s in (-1, 1):
+            box(pd, (s * 0.31, y, -0.295), (0.09, h, 0.11))                        # side rolls
+    box(pd, (0, 1.45, -0.34), (0.46, 0.18, 0.15))                                  # headrest
+    for s in (-1, 1):
+        box(pd, (s * 0.25, 1.45, -0.34), (0.07, 0.15, 0.12))                       # headrest ears
+    pd.done(bevel=0.022, seg=2)
     tr = Part('cc_trim', 'trim', R)
     for s in (-1, 1):
-        box(tr, (s * 0.52, 0.845, 0.18), (0.1, 0.01, 0.22))
-        box(tr, (s * 0.52, 0.845, -0.08), (0.06, 0.01, 0.06))
-    box(tr, (0, 1.5, -0.445), (0.6, 0.03, 0.01))
+        box(tr, (s * 0.48, 0.881, 0.01), (0.12, 0.01, 0.26))                       # arm console glass
+        for k in range(3):
+            box(tr, (s * 0.48, 0.889, -0.07 + k * 0.085), (0.065 - k * 0.011, 0.005, 0.022))
+        box(tr, (s * 0.5, 0.84, 0.31), (0.045, 0.018, 0.028))
+    box(tr, (0, 1.37, -0.415), (0.56, 0.022, 0.012))                               # status strip
+    box(tr, (0, 1.53, -0.425), (0.24, 0.016, 0.01))
     tr.done(bevel=0.0)
+    dk = Part('cc_dark', 'dark', R)
+    for s in (-1, 1):
+        box(dk, (s * 0.48, 0.885, 0.01), (0.1, 0.007, 0.22))
+    dk.done(bevel=0.0)
+    wd = Part('cc_wood', 'wood', R)
+    for s in (-1, 1):
+        box(wd, (s * 0.5, 0.85, 0.3), (0.06, 0.025, 0.07))                         # armrest end caps
+    box(wd, (0, 1.345, -0.405), (0.62, 0.04, 0.075))                               # walnut back rail
+    torus(wd, (0, 0.065, 0), 0.49, 0.014, axis=(0, 1, 0), seg=48, rseg=5)          # pedestal ring
+    wd.done(bevel=0.008, seg=1)
     return R
 
 
@@ -164,6 +193,30 @@ def core():
         tube_path(pp, [(c * 2.2, 0.55, sn * 2.2), (c * 2.2, 0.75, sn * 2.2), (c * 2.02, 0.95, sn * 2.02), (c * 2.02, 1.35, sn * 2.02)], 0.07, seg=10)
         cyl(pp, (c * 2.02, 1.3, sn * 2.02), (c * 2.02, 1.42, sn * 2.02), 0.1, seg=12)
     pp.done(bevel=0.0, smooth=40)
+    # TNG reactor trim: black base panels, amber hazard bands, blue status strips.
+    dk = Part('co_panels', 'dark', R)
+    for k in range(8):
+        a = k * math.pi / 4 + math.pi / 8
+        box(dk, (math.cos(a) * 2.44, 0.33, math.sin(a) * 2.44), (0.34, 0.32, 0.05), rot=(0, -a, 0))
+    dk.done(bevel=0.0)
+    gl = Part('co_glow', 'glow', R)
+    torus(gl, (0, 0.5, 0), 2.44, 0.035, axis=(0, 1, 0), seg=64, rseg=6)
+    for k in range(4):
+        a = k * math.pi / 2
+        box(gl, (math.cos(a) * 2.015, 3.3, math.sin(a) * 2.015), (0.06, 1.55, 0.035), rot=(0, -a, 0))
+    gl.done(bevel=0.0)
+    gt = Part('co_trim', 'trim', R)
+    for k in range(4):
+        a = k * math.pi / 2 + math.pi / 4
+        box(gt, (math.cos(a) * 2.02, 3.3, math.sin(a) * 2.02), (0.035, 2.6, 0.025), rot=(0, -a, 0))
+    torus(gt, (0, 0.66, 0), 2.38, 0.02, axis=(0, 1, 0), seg=64, rseg=5)
+    torus(gt, (0, 5.96, 0), 2.05, 0.02, axis=(0, 1, 0), seg=64, rseg=5)
+    torus(gt, (0, 6.06, 0), 1.94, 0.025, axis=(0, 1, 0), seg=64, rseg=5)
+    gt.done(bevel=0.0)
+    # A lit rim under the cap keeps the reactor head from reading as a black ceiling disc.
+    gl2 = Part('co_capglow', 'glow', R)
+    torus(gl2, (0, 6.08, 0), 2.16, 0.055, axis=(0, 1, 0), seg=64, rseg=6)
+    gl2.done(bevel=0.0)
     return R
 
 
@@ -218,31 +271,72 @@ def telescope():
 # Console body: a unit box [-0.5, 0.5] x [0, 1] x [-0.5, 0.5] scaled by the game to the hitbox,
 # front toward -z. The top 0.12 m is left to the game's slanted screen: the body stops at 0.88.
 def console():
+    # TNG helm/navigation console: dark pedestal, cream trim, amber and blue key rows.
     R = mk.root('ship_console')
     b = Part('cn_body', 'body', R)
-    box(b, (0, 0.5, 0.0), (1.0, 0.76, 1.0))
-    box(b, (0, 0.04, 0.03), (0.96, 0.08, 0.94))
-    ob = b.done(bevel=0.01, seg=1)
-    cut(ob, *[cbox((x, 0.45, -0.5), (0.012, 0.6, 0.02)) for x in (-0.25, 0.25)])
+    box(b, (0, 0.44, 0.0), (0.98, 0.72, 0.98))
+    box(b, (0, 0.055, 0.02), (0.92, 0.11, 0.94))                                   # plinth
+    box(b, (0, 0.84, 0.0), (1.0, 0.08, 1.0))                                       # upper shelf
+    ob = b.done(bevel=0.012, seg=2)
+    cut(ob, *[cbox((x, 0.44, -0.5), (0.014, 0.52, 0.02)) for x in (-0.26, 0.26)])
     tr = Part('cn_trim', 'frame', R)
-    box(tr, (0, 0.9, 0), (1.0, 0.04, 1.0))
+    box(tr, (0, 0.895, 0), (1.0, 0.035, 1.0))
     for sx in (-1, 1):
-        box(tr, (sx * 0.495, 0.5, 0), (0.01, 0.8, 1.0))
-    tr.done(bevel=0.004, seg=1)
+        box(tr, (sx * 0.5, 0.47, 0), (0.02, 0.75, 1.0))
+        box(tr, (sx * 0.46, 0.12, -0.49), (0.12, 0.13, 0.03))
+    box(tr, (0, 0.12, 0.5), (0.7, 0.16, 0.02))
+    tr.done(bevel=0.005, seg=1)
     dk = Part('cn_dark', 'dark', R)
-    box(dk, (0, 0.1, -0.49), (0.9, 0.06, 0.02))
+    box(dk, (0, 0.2, -0.492), (0.84, 0.18, 0.025))                                 # angled front inset
+    box(dk, (0, 0.72, -0.492), (0.88, 0.1, 0.02))
     for k in range(6):
-        box(dk, (-0.3 + k * 0.12, 0.66, -0.495), (0.08, 0.04, 0.012))
+        box(dk, (-0.3 + k * 0.12, 0.55, -0.496), (0.085, 0.055, 0.014))
     dk.done(bevel=0.0)
     gl = Part('cn_glow', 'glow', R)
-    box(gl, (0, 0.8, -0.497), (0.8, 0.02, 0.01))
+    box(gl, (0, 0.62, -0.498), (0.78, 0.016, 0.01))
     for k in range(4):
-        box(gl, (0.3 - k * 0.06, 0.74, -0.497), (0.03, 0.03, 0.01))
+        box(gl, (0.32 - k * 0.07, 0.44, -0.498), (0.035, 0.025, 0.008))
+    for k in range(3):
+        box(gl, (-0.3 + k * 0.3, 0.79, -0.492), (0.13, 0.012, 0.01))
+    box(gl, (0, 0.115, -0.505), (0.55, 0.012, 0.008))
     gl.done(bevel=0.0)
     return R
 
 
-roots = [chair(), crate(), plant(), captain(), core(), holotable(), telescope(), console()]
+# TNG door surround: opening 2.2 x 2.9, origin at the floor centre of the wall. Starship.js scales
+# x by (door width / 2.2); the jambs span both faces of a 0.4 m wall. Also gets LCARS strips in game.
+def doorframe():
+    R = mk.root('ship_doorframe')
+    fr = Part('df_frame', 'frame', R)
+    for s in (-1, 1):
+        box(fr, (s * 1.19, 1.53, 0), (0.18, 3.06, 0.46))                           # jambs
+        box(fr, (s * 1.06, 1.46, 0), (0.06, 2.86, 0.5))                            # inner liner
+        box(fr, (s * 1.2, 0.045, 0), (0.3, 0.09, 0.55))                            # foot plates
+    box(fr, (0, 2.98, 0), (2.56, 0.16, 0.46))                                      # header
+    box(fr, (0, 3.09, 0), (2.72, 0.07, 0.5))                                       # crown
+    box(fr, (0, 0.035, 0), (2.36, 0.07, 0.52))                                     # threshold
+    fr.done(bevel=0.012, seg=2)
+    dk = Part('df_dark', 'dark', R)
+    for s in (-1, 1):
+        box(dk, (s * 1.1, 1.45, 0), (0.09, 2.78, 0.52))                            # recessed channel
+    box(dk, (0, 2.9, 0), (2.22, 0.07, 0.52))
+    box(dk, (0, 2.99, 0.24), (1.3, 0.05, 0.012))                                   # status panel, front
+    box(dk, (0, 2.99, -0.24), (1.3, 0.05, 0.012))
+    dk.done(bevel=0.0)
+    gl = Part('df_glow', 'glow', R)
+    for s in (-1, 1):
+        for z in (-0.233, 0.233):
+            box(gl, (s * 1.075, 1.46, z), (0.022, 2.62, 0.012))                    # LCARS edge strips
+        box(gl, (s * 1.16, 2.5, 0.235), (0.09, 0.05, 0.008))
+    for z in (-0.233, 0.233):
+        box(gl, (0, 2.875, z), (2.12, 0.022, 0.012))                               # header light bar
+    box(gl, (0, 3.065, 0.235), (0.7, 0.03, 0.02))                                  # amber lintel lamp
+    box(gl, (0, 3.065, -0.235), (0.7, 0.03, 0.02))
+    gl.done(bevel=0.0)
+    return R
+
+
+roots = [chair(), crate(), plant(), captain(), core(), holotable(), telescope(), console(), doorframe()]
 mk.finish_and_export(os.path.abspath(OUT), roots)
 if PREV:
     mk.render_preview(PREV, roots, [(35, 25)], size=(500, 450))

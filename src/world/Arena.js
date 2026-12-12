@@ -13,6 +13,10 @@
 // MAPLE SHRINE (Shrine.js): a temple garden in autumn with a koi pond in the middle.
 // SMUGGLER'S COVE (Cove.js): a pirate cove at sunset with a wrecked ship and sea caves.
 // MIDNIGHT MUSEUM (Museum.js): a museum at night with a dinosaur skeleton under a glass roof.
+// MIDSOMMARSJÖN (Sweden.js): a Swedish midsummer lake with farms, a canal and three crossings.
+// WOLFSDORF (Voxel.js): a Minecraft-style voxel village at night.
+// BLACKWOOD MANOR (Manor.js): a dark manor estate with a walkable mansion at night.
+// VERDANT RIFT (Alien.js): an alien jungle over a glowing crystal ravine.
 //
 // A MAP ENTRY (MAPS below): { id, name, tag, dark?, large? }.
 //  dark:  lamps matter (bots switch theirs on, beams are drawn, LED vests light their surroundings).
@@ -42,6 +46,10 @@ import { createStarship, buildStarshipView } from './Starship.js';
 import { createShrine, buildShrineView } from './Shrine.js';
 import { createCove, buildCoveView } from './Cove.js';
 import { createMuseum, buildMuseumView } from './Museum.js';
+import { createSweden, buildSwedenView } from './Sweden.js';
+import { createVoxel, buildVoxelView } from './Voxel.js';
+import { createManor, buildManorView } from './Manor.js';
+import { createAlien, buildAlienView } from './Alien.js';
 
 export const FIELD = { halfX: 30, halfZ: 20, wallH: 3.2 };
 
@@ -58,6 +66,10 @@ export const MAPS = {
   shrine: { id: 'shrine', name: 'MAPLE SHRINE', tag: 'Temple garden in autumn' },
   cove: { id: 'cove', name: "SMUGGLER'S COVE", tag: 'Pirate cove at sunset' },
   museum: { id: 'museum', name: 'MIDNIGHT MUSEUM', tag: 'Museum at night', dark: true },
+  sweden: { id: 'sweden', name: 'MIDSOMMARSJÖN', tag: 'Swedish midsummer lake farms', large: true },
+  voxel: { id: 'voxel', name: 'WOLFSDORF', tag: 'Voxel village at night', dark: true, large: true },
+  manor: { id: 'manor', name: 'BLACKWOOD MANOR', tag: 'Manor at night in a thunderstorm', dark: true, large: true },
+  alien: { id: 'alien', name: 'VERDANT RIFT', tag: 'Alien jungle over a crystal ravine', dark: true, large: true },
 };
 export const MAP_IDS = Object.keys(MAPS);
 // dark maps: lamps make a difference there (bots switch theirs on, beams are drawn)
@@ -65,8 +77,8 @@ export const isDarkMap = (id) => !!MAPS[id]?.dark;
 export const isLargeMap = (id) => !!MAPS[id]?.large;
 export const mapId = (id) => (MAPS[id] ? id : 'yard');
 
-const CREATE = { drain: createDrain, playroom: createPlayroom, frost: createFrostpass, market: createMarket, stadium: createStadium, forest: createForest, hangar: createHangar, starship: createStarship, shrine: createShrine, cove: createCove, museum: createMuseum };
-const VIEW = { drain: buildDrainView, playroom: buildPlayroomView, frost: buildFrostpassView, market: buildMarketView, stadium: buildStadiumView, forest: buildForestView, hangar: buildHangarView, starship: buildStarshipView, shrine: buildShrineView, cove: buildCoveView, museum: buildMuseumView };
+const CREATE = { drain: createDrain, playroom: createPlayroom, frost: createFrostpass, market: createMarket, stadium: createStadium, forest: createForest, hangar: createHangar, starship: createStarship, shrine: createShrine, cove: createCove, museum: createMuseum, sweden: createSweden, voxel: createVoxel, manor: createManor, alien: createAlien };
+const VIEW = { drain: buildDrainView, playroom: buildPlayroomView, frost: buildFrostpassView, market: buildMarketView, stadium: buildStadiumView, forest: buildForestView, hangar: buildHangarView, starship: buildStarshipView, shrine: buildShrineView, cove: buildCoveView, museum: buildMuseumView, sweden: buildSwedenView, voxel: buildVoxelView, manor: buildManorView, alien: buildAlienView };
 
 export function createArena(map = 'yard') {
   const id = mapId(map);

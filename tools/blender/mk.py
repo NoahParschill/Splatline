@@ -286,7 +286,9 @@ def render_preview(path, roots, views, size=(900, 520), spacing=None):
             dvec = Vector((math.cos(b) * math.sin(a), -math.cos(b) * math.cos(a), math.sin(b)))
             cam.location = mid + dvec * ext * 2
             cam.rotation_euler = (-dvec).to_track_quat('-Z', 'Y').to_euler()
-            cam_d.ortho_scale = ext * 1.05
+            # fit both axes: tall ships (shuttle fin) crop if the diagonal alone sets the scale
+            aspect = size[0] / size[1]
+            cam_d.ortho_scale = max(ext, (hi.z - lo.z) * aspect) * 1.05
             cam_d.clip_end = ext * 10
             f = path.replace('.png', f'_{e.name}_{i}.png')
             sc.render.filepath = f
