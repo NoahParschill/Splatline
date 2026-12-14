@@ -78,3 +78,22 @@ test('music: incoming fire triggers a rapid sustained surge, not shots going awa
   assert.equal(music.pressure,0);
   assert.equal(music.accent,false);
 });
+
+test('music: the director settles the score fast and lifts its key only on a bar line',()=>{
+  const music=new Music({},5);
+  music.select('yard');
+  music.alert(1);music.advance(.5);
+  assert.ok(music.energy>.95);
+  for(let i=0;i<20;i++){music.settle(.1,.45);music.advance(.05);}
+  assert.ok(music.energy<.25,`settled to ${music.energy}`);
+  // key change: the theme keeps its key until the next downbeat
+  music.voice=()=>{};music.drums=()=>{};music.air={frequency:{setTargetAtTime(){}}};
+  const key=music.theme.key,meter=music.theme.meter;
+  music.schedule(0);
+  music.transpose(2);
+  for(let i=1;i<meter;i++){music.schedule(i);assert.equal(music.theme.key,key);}
+  music.schedule(meter);
+  assert.equal(music.theme.key,key+2);
+  music.select('menu');music.select('yard');
+  assert.equal(music.theme.key,key);
+});

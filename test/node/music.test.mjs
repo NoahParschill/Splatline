@@ -81,3 +81,26 @@ test('music: moods (menu, downed, out, paused) and round-end stingers', () => {
   d.event('nonsense');
   assert.equal(d.counts.nonsense, undefined);
 });
+
+test('music: a kill streak lifts the key until you go down; the clock ticks through the last ten seconds', () => {
+  const d = run(new MusicDirector(), 1);
+  d.event('kill');
+  assert.equal(d.lift, 0);
+  run(d, 3); d.event('kill');
+  assert.equal(d.lift, 2);
+  run(d, 3); d.event('kill');
+  assert.equal(d.lift, 3);
+  assert.equal(d.stingers.filter((s) => s.name === 'streak').length, 2);
+  run(d, 20); d.event('kill');            // too late for the streak: the key stays up
+  assert.equal(d.streak, 1); assert.equal(d.lift, 3);
+  d.event('down');
+  assert.equal(d.lift, 0);
+  // the round clock runs out: one tick a second from 10, the last three louder
+  const ticks = [];
+  for (let left = 14; left > 0; left -= DT) {
+    d.update(DT, { alive: true, roundLeft: left });
+    ticks.push(...d.stingers.splice(0).filter((s) => s.name === 'tick'));
+  }
+  assert.equal(ticks.length, 10);
+  assert.deepEqual(ticks.map((s) => s.k === 1), [false, false, false, false, false, false, false, true, true, true]);
+});

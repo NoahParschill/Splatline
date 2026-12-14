@@ -67,7 +67,8 @@ export class Music {
   select(name){
     if(this.map===name)return;
     this.map=name;
-    this.theme=THEMES[name]||THEMES.yard;
+    this.theme=this.base=THEMES[name]||THEMES.yard;
+    this.lift=this.liftTo=0;
     this.tempo=this.theme.bpm;
     this.pressure=this.energy=this.hold=this.beat=this.next=0;
     this.accent=false;
@@ -80,6 +81,20 @@ export class Music {
     }
     this.pressure=Math.max(this.pressure,Math.min(1,strength));
   }
+  // Director hooks (DynamicMusic.js): settle after a round and once out, a hit pulls the
+  // score away for a moment, a kill streak lifts the key from the next bar on.
+  settle(level,tau=.6){
+    this.pressure=Math.min(this.pressure,level);
+    this.hold=0;this.accent=false;
+    this.releaseTau=tau;this.releaseFor=.25;
+  }
+  impact(at,depth=.22,length=.32){
+    if(!this.bus||!this.level)return;
+    const g=this.bus.gain;
+    g.setTargetAtTime(this.level*depth,at,.012);
+    g.setTargetAtTime(this.level,at+length,.08);
+  }
+  transpose(n){this.liftTo=n;}
   shot(sim,me,{actor,origin,dir}){
     if(!me?.alive)return;
     if(actor===me){this.alert(.43);return;}
@@ -212,6 +227,8 @@ export class Music {
   }
 
   schedule(at){
+    if(this.liftTo!==this.lift&&this.beat%this.theme.meter===0)
+      this.theme={...this.base,key:this.base.key+(this.lift=this.liftTo)};
     const theme=this.theme,{meter,groove,key,lead,pattern}=theme;
     const n=this.beat%(8*meter),step=n%meter,bar=Math.floor(n/meter);
     if(n===0)this.phrase=this.composer.phrase(theme);
@@ -291,7 +308,9 @@ export class Music {
   }
   advance(dt){
     const target=this.pressure;
-    this.energy+=(target-this.energy)*(1-Math.exp(-dt/(target>this.energy?.115:2.25)));
+    const release=this.releaseFor>0?this.releaseTau:2.25;
+    this.releaseFor=Math.max(0,(this.releaseFor||0)-dt);
+    this.energy+=(target-this.energy)*(1-Math.exp(-dt/(target>this.energy?.115:release)));
     this.hold=Math.max(0,this.hold-dt);
     if(!this.hold)this.pressure=Math.max(0,this.pressure-dt*.32);
   }

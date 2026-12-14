@@ -512,7 +512,7 @@ export class Game {
     ev.on('damage', (e) => {
       if(isMe(e.target))this.audio.music.alert(1);
       if (isMe(e.shooter) && !isMe(e.target)) { this.hud.hitMarker(false); this.audio.play('hitmarker'); music.event('myHit'); }
-      if (isMe(e.target)) { this.audio.play('hurt'); music.event('hurt', 0.5 + (e.amount || 0) / 60); this.hud.direction(this.angleTo(e.shooter.pos), true); }
+      if (isMe(e.target)) { this.audio.play('hurt'); music.setThreatDir(this.angleTo(e.shooter.pos)); music.event('hurt', 0.5 + (e.amount || 0) / 60); this.hud.direction(this.angleTo(e.shooter.pos), true); }
       const view = this.views[e.target.id];
       if (view && e.zone !== 'grenade') this.fx.character(view, e.point, e.shooter.color, { scale: 0.7, blobs: 1 });
     });
@@ -766,7 +766,7 @@ export class Game {
     const active=playing&&!menu&&!this.paused&&!this.loadToken;
     if(active && music.volume && !this.audio.muted){
       music.sense(sim,me);
-      music.alert(Math.min(.76,this.music.director.intensity));
+      music.alert(this.music.scoreLevel());
     }
     const speech=this.caseView?.comms;
     const duck=!menu && (!me?.alive || performance.now()<this.fanfareUntil ||
@@ -1185,7 +1185,7 @@ export class Game {
       const len2 = ab.lengthSq(), k = len2 > 1e-9 ? clamp(ap.dot(ab) / len2, 0, 1) : 0;
       const d2 = ap.addScaledVector(ab, -k).lengthSq();
       (b.seenAt || (b.seenAt = new THREE.Vector3())).copy(b.pos);
-      if (!b.musicMiss && d2 < 3.2 * 3.2) { b.musicMiss = true; this.audio.music.alert(1); this.music.event('nearMiss', d2 < 1.8 * 1.8 ? 1 : 0.6); }   // shot at: the music tenses up
+      if (!b.musicMiss && d2 < 3.2 * 3.2) { b.musicMiss = true; this.audio.music.alert(1); this.music.setThreatDir(this.angleTo(b.origin || b.owner.pos)); this.music.event('nearMiss', d2 < 1.8 * 1.8 ? 1 : 0.6); }   // shot at: the music tenses up
       if (b.nearMissShown) continue;
       if (d2 < 1.8 * 1.8) {
         b.nearMissShown = true;

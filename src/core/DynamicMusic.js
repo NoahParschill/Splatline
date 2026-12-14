@@ -11,8 +11,12 @@
 // DynamicMusic plays it: a step sequencer in a minor key the map picks. The more intense, the more
 // layers (pad, arpeggio, bass, drums, motif, chord stabs), the busier their patterns, the faster the
 // tempo and the brighter the filters. A tremolo cluster and a noise riser swell the moment paint
-// flies past, a heartbeat comes in at low health and while downed, stingers mark kills, hits taken,
-// downs, revives and round ends, and the mix goes muffled while downed, out, blinded or paused.
+// flies past (from the side the fire comes from), a heartbeat comes in at low health and while
+// downed, stingers mark kills, hits taken, downs, revives and round ends, kill streaks lift the key,
+// the clock ticks through the last ten seconds of a round, and the mix goes muffled while downed,
+// out, blinded or paused. In the game the map's score (Music.js) plays the backing track; the
+// director drives its energy, settles it after a round and once out, pulls it away for a moment
+// when a hit lands, transposes it on a streak and dulls it at low health.
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
@@ -20,6 +24,7 @@ const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
 export const LEVELS = ['calm', 'tension', 'combat', 'peak'];
 const UP = [0.25, 0.5, 0.74];   // intensity where the next level starts; it drops HYST below
 const HYST = 0.07;
+const LIFT = [0, 0, 2, 3, 5];   // semitones the key rises with a streak of 2, 3, 4+ kills (12 s apart at most)
 
 // heat: slow (the fight of the last seconds), danger: fast (shot at right now); k scales both.
 // cap: own shots and far enemy fire alone do not push the music past tension.
@@ -58,6 +63,7 @@ export class MusicDirector {
     this.lowHp = 0; this.aimed = 0; this.threat = 0; this.blind = false;
     this.stingers = [];
     this.counts = {};
+    this.streak = 0; this.lastKill = -1e9; this.lift = 0; this.lastSec = undefined;
   }
 
   event(name, k = 1) {
@@ -74,7 +80,16 @@ export class MusicDirector {
     if (e.set !== undefined) { this.heat = e.set; this.danger = 0; this.hold = 3; this.outro = 0; }
     if (e.clear) this.danger = 0;
     if (e.outro) { this.outro = e.outro; this.danger = 0; this.heat = Math.min(this.heat, 0.2); }
-    if (e.sting && this.stingers.length < 6) this.stingers.push({ name: e.sting, k });
+    let sting = e.sting;
+    if (name === 'kill') {
+      // a streak lifts the key (and keeps it until you go down or the round ends)
+      this.streak = this.t - this.lastKill < 12 ? this.streak + 1 : 1;
+      this.lastKill = this.t;
+      const lift = LIFT[Math.min(this.streak, LIFT.length - 1)];
+      if (lift > this.lift) { this.lift = lift; sting = 'streak'; }
+    }
+    if (name === 'down' || name === 'out' || e.set !== undefined || e.outro) { this.streak = 0; this.lift = 0; }
+    if (sting && this.stingers.length < 6) this.stingers.push({ name: sting, k });
   }
 
   // s: { menu, paused, alive, downed, hpFrac, threat 0..1, aimed 0..1, clutch, final, roundLeft (s), blind }
@@ -94,6 +109,13 @@ export class MusicDirector {
     this.lowHp = mood === 'play' && s.hpFrac !== undefined ? smooth(0.65, 0.2, s.hpFrac) : 0;
     this.blind = !!s.blind;
     const urgency = s.roundLeft !== undefined && s.roundLeft < 30 ? clamp01((30 - s.roundLeft) / 30) : 0;
+    // the clock ticks through the last ten seconds (louder in the last three)
+    const left = s.roundLeft;
+    if (mood !== 'menu' && left > 0 && left < 10.5) {
+      const sec = Math.ceil(left);
+      if (this.lastSec !== undefined && sec !== this.lastSec && this.stingers.length < 6) this.stingers.push({ name: 'tick', k: sec <= 3 ? 1 : 0.55 });
+      this.lastSec = sec;
+    } else this.lastSec = undefined;
     let target;
     if (mood === 'menu') target = 0.06;
     else if (mood === 'downed') target = 0.32 + 0.3 * this.danger;
@@ -156,12 +178,21 @@ export class DynamicMusic {
 
   event(name, k) { this.director.event(name, k); }
 
+  // The energy the director hands the score (Game.tickScore): its own surges go higher.
+  scoreLevel() {
+    const d = this.director, out = d.mood === 'downed' || d.mood === 'dead';
+    return Math.min(0.76, out ? Math.min(d.intensity, 0.35) : d.intensity);
+  }
+
+  // Where the fire comes from: screen angle (0 = ahead, + = right).
+  setThreatDir(angle) { this.pan = Math.max(-0.85, Math.min(0.85, Math.sin(angle) * 0.9)); }
+
   // Each map has its own key (and dark maps a slower, duller mix).
   setMap(id, dark = false) {
     let h = 2166136261;
     for (const c of String(id)) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
     const pc = KEYS[h % KEYS.length];
-    this.base = 28 + ((pc - 4 + 12) % 12);   // bass root between E1 and D#2
+    this.base = this.keyBase = 28 + ((pc - 4 + 12) % 12);   // bass root between E1 and D#2
     this.dark = dark;
     this.seed = h || 1;
     this.motif = null; this.bar = 0; this.step = 0;
@@ -176,7 +207,9 @@ export class DynamicMusic {
     this.out = gain(0, this.audio.master);
     this.muffle = filt('lowpass', 20000, 0.7, this.out);
     this.bus = gain(1, this.muffle);
-    this.L = { pad: gain(0, this.bus), arp: gain(0, this.bus), bass: gain(0, this.bus), drums: gain(0, this.bus), lead: gain(0, this.bus), danger: gain(0, this.bus) };
+    this.dangerPan = c.createStereoPanner();   // the danger layer comes from the side the fire comes from
+    this.dangerPan.connect(this.bus);
+    this.L = { pad: gain(0, this.bus), arp: gain(0, this.bus), bass: gain(0, this.bus), drums: gain(0, this.bus), lead: gain(0, this.bus), danger: gain(0, this.dangerPan) };
     this.padF = filt('lowpass', 800, 0.8, this.L.pad);
     this.arpF = filt('lowpass', 2000, 1.5, this.L.arp);
     this.bassF = filt('lowpass', 400, 5, this.L.bass);
@@ -256,7 +289,8 @@ export class DynamicMusic {
     if (d.mood === 'downed') m = 700;
     if (d.mood === 'dead') m = d.deadT < 2.5 ? 450 : 2200;
     if (d.blind) m = Math.min(m, 500);
-    if (this.score) this.score.filterLimit = m;
+    if (this.score) this.score.filterLimit = Math.min(m, d.lowHp > 0.05 ? 4400 - 2400 * d.lowHp : 20000);   // low health: tunnel hearing
+    if (this.dangerPan) T(this.dangerPan.pan, this.pan || 0, 0.08);
     T(this.muffle.frequency, Math.min(m, this.ctx.sampleRate * 0.45), 0.15);
     this.pump();
   }
@@ -273,12 +307,16 @@ export class DynamicMusic {
       this.bpm = score.tempo + score.energy * (score.battleTempo() - score.tempo);
       this.nextT = Math.max(now, score.next);
       if (this.base !== score.theme.key - 12) { this.base = score.theme.key - 12; this.retune(); }
+      const d = this.director;
+      if (d.outro > 0) score.settle(this.scoreLevel(), 0.45);                                   // the round is over
+      else if (d.mood === 'downed' || d.mood === 'dead') score.settle(this.scoreLevel(), 0.5);  // out of the fight
+      score.transpose(d.lift);
       while (this.director.stingers.length) {
         const cue = this.director.stingers.shift();
         // Round and match fanfares are already played by GameAudio.
         if (!['won','lost','draw','matchWon','matchLost'].includes(cue.name)) this.playSting(cue, now);
       }
-      const hb = this.director.mood === 'downed' ? 1 : this.director.lowHp;
+      const hb = d.mood === 'downed' ? 1 : d.lowHp;
       if (hb > .05 && now >= (this.nextHeart || 0)) {
         this.heart(now + .01, hb);
         this.nextHeart = now + 60 / this.bpm;
@@ -311,6 +349,7 @@ export class DynamicMusic {
   barStart(t, sd) {
     const d = this.director, L = d.level, pos = this.bar % 4;
     this.stats.bars++;
+    if (this.base !== this.keyBase + d.lift) { this.base = this.keyBase + d.lift; this.retune(); }
     if (pos === 0 || !this.motif) { this.pick = Math.floor(this.rand() * 3); this.motif = this.makeMotif(); }
     const prog = d.mood === 'downed' ? PROGS[1][2] : PROGS[L][this.pick];
     this.chord = CH[prog[pos]];
@@ -411,21 +450,21 @@ export class DynamicMusic {
     this.note(this.leadF, t, f / 2, { type: 'square', a: 0.01, r: sd * 2, peak: 0.02 });
   }
 
-  kick(t, k) {
-    this.note(this.L.drums, t, 160, { type: 'sine', f2: 45, ft: 0.07, a: 0.002, r: 0.3, peak: 0.8 * k });
-    this.audio.noiseBurst(this.L.drums, t, { type: 'lowpass', f: 3000, a: 0.001, d: 0.012, peak: 0.12 * k });
+  kick(t, k, dest = this.L.drums) {
+    this.note(dest, t, 160, { type: 'sine', f2: 45, ft: 0.07, a: 0.002, r: 0.3, peak: 0.8 * k });
+    this.audio.noiseBurst(dest, t, { type: 'lowpass', f: 3000, a: 0.001, d: 0.012, peak: 0.12 * k });
   }
 
-  snare(t, k) {
-    this.audio.noiseBurst(this.L.drums, t, { type: 'bandpass', f: 1800, q: 0.8, a: 0.001, d: 0.13, peak: 0.34 * k });
-    this.note(this.L.drums, t, 200, { type: 'triangle', f2: 150, a: 0.001, r: 0.07, peak: 0.18 * k });
+  snare(t, k, dest = this.L.drums) {
+    this.audio.noiseBurst(dest, t, { type: 'bandpass', f: 1800, q: 0.8, a: 0.001, d: 0.13, peak: 0.34 * k });
+    this.note(dest, t, 200, { type: 'triangle', f2: 150, a: 0.001, r: 0.07, peak: 0.18 * k });
   }
 
-  hat(t, k, open) { this.audio.noiseBurst(this.L.drums, t, { type: 'highpass', f: 7000, a: 0.001, d: open ? 0.09 : 0.03, peak: 0.12 * k }); }
+  hat(t, k, open, dest = this.L.drums) { this.audio.noiseBurst(dest, t, { type: 'highpass', f: 7000, a: 0.001, d: open ? 0.09 : 0.03, peak: 0.12 * k }); }
 
-  crash(t, k) {
-    this.audio.noiseBurst(this.L.drums, t, { type: 'highpass', f: 4500, a: 0.003, d: 1.6, peak: 0.15 * k });
-    this.audio.noiseBurst(this.L.drums, t, { type: 'bandpass', f: 9000, q: 0.7, a: 0.003, d: 0.9, peak: 0.08 * k });
+  crash(t, k, dest = this.L.drums) {
+    this.audio.noiseBurst(dest, t, { type: 'highpass', f: 4500, a: 0.003, d: 1.6, peak: 0.15 * k });
+    this.audio.noiseBurst(dest, t, { type: 'bandpass', f: 9000, q: 0.7, a: 0.003, d: 0.9, peak: 0.08 * k });
   }
 
   heart(t, k) {
@@ -438,13 +477,24 @@ export class DynamicMusic {
     this.stats.stingers[name] = (this.stats.stingers[name] || 0) + 1;
     const sd = 15 / this.bpm, R = this.base + 36, o = this.stingOut;
     // on the next 16th of the grid (a hit taken plays at once)
-    const q = name === 'hurt' ? now + 0.01 : Math.max(now + 0.01, this.nextT - sd * Math.floor((this.nextT - now) / sd));
+    const q = name === 'hurt' || name === 'tick' ? now + 0.01 : Math.max(now + 0.01, this.nextT - sd * Math.floor((this.nextT - now) / sd));
     const line = (notes, every, opts) => notes.forEach((s, j) => this.note(o, q + j * every, mtof(R + s), opts));
     const chord = (t, notes, dur, opts) => { for (const s of notes) this.note(o, t, mtof(R + s), { a: 0.02, hold: dur, r: 0.8, lin: true, ...opts }); };
+    if (this.score && name === 'hurt') this.score.impact(q, 0.22, 0.32);                       // the hit knocks the score away for a moment
+    if (this.score && (name === 'down' || name === 'out')) this.score.impact(q, 0.08, 0.8);
     switch (name) {
+      case 'tick':
+        this.note(o, q, k >= 1 ? 2093 : 1568, { type: 'sine', a: 0.001, r: 0.07, peak: 0.13 * k });
+        this.audio.noiseBurst(o, q, { type: 'highpass', f: 6000, a: 0.001, d: 0.012, peak: 0.1 * k });
+        break;
+      case 'streak':     // a triumphant major lift; the key rises from the next bar
+        line([0, 4, 7, 12, 16], sd, { type: 'sawtooth', a: 0.004, r: 0.28, peak: 0.05 });
+        line([12, 16, 19, 24, 28], sd, { type: 'square', a: 0.004, r: 0.2, peak: 0.03 });
+        this.crash(q + sd * 4, 0.9, o);
+        break;
       case 'kill':
         line([7, 12, 19], sd, { type: 'square', r: 0.22, peak: 0.06 });
-        this.hat(q, 0.8, true);
+        this.hat(q, 0.8, true, o);
         break;
       case 'hurt':
         this.note(o, q, 95, { type: 'sine', f2: 38, ft: 0.25, a: 0.003, r: 0.45, peak: 0.6 * Math.max(0.5, k) });
@@ -454,14 +504,14 @@ export class DynamicMusic {
       case 'contact':     // first sight of an enemy: a low hit and a dark stab
         this.note(o, q, 110, { type: 'sine', f2: 55, ft: 0.2, a: 0.003, r: 0.7, peak: 0.45 });
         for (const s of [-12, -9, -5]) this.note(o, q, mtof(R + s), { type: 'sawtooth', a: 0.005, r: 0.35, peak: 0.04 });
-        this.crash(q, 0.5);
+        this.crash(q, 0.5, o);
         break;
       case 'allyDown':
         line([-9, -10], sd * 2, { type: 'triangle', r: 0.6, peak: 0.08 });
         break;
       case 'clutch':
         for (const s of [-24, -17, -12]) this.note(o, q, mtof(R + s), { type: 'sawtooth', a: 0.01, r: 1.3, peak: 0.07 });
-        this.kick(q, 1); this.crash(q, 0.8);
+        this.kick(q, 1, o); this.crash(q, 0.8, o);
         break;
       case 'down':
       case 'out': {
@@ -477,10 +527,10 @@ export class DynamicMusic {
       case 'start': {
         // a snare roll into the first bar
         const n = 10, len = 0.8;
-        for (let j = 0; j < n; j++) this.snare(q + len * (1 - Math.pow(1 - j / n, 1.4)), 0.15 + 0.5 * j / n);
+        for (let j = 0; j < n; j++) this.snare(q + len * (1 - Math.pow(1 - j / n, 1.4)), 0.15 + 0.5 * j / n, o);
         this.restUntil = q + len;
         this.nextT = q + len; this.step = 0; this.bar = 0; this.motif = null;
-        this.kick(q + len, 1); this.crash(q + len, 1);
+        this.kick(q + len, 1, o); this.crash(q + len, 1, o);
         break;
       }
       case 'won':
@@ -490,7 +540,7 @@ export class DynamicMusic {
         line(big ? [0, 4, 7, 12, 16, 19] : [0, 4, 7, 12], sd, { type: 'square', r: 0.3, peak: 0.05 });
         const t = q + sd * (big ? 6 : 4);
         chord(t, [-12, 0, 4, 7], big ? 1.8 : 1.2, { type: 'sawtooth', peak: 0.04 });
-        this.crash(t, 1); if (big) this.crash(t + sd * 8, 0.8);
+        this.crash(t, 1, o); if (big) this.crash(t + sd * 8, 0.8, o);
         break;
       }
       case 'lost':
@@ -515,7 +565,7 @@ export class DynamicMusic {
     const d = this.director, r = (x, n = 3) => Number(x.toFixed(n));
     return {
       on: !!this.ctx && !this.silent, intensity: r(d.intensity), target: r(d.target), level: d.level, levelName: LEVELS[d.level],
-      mood: d.mood, danger: r(d.danger), heat: r(d.heat), lowHp: r(d.lowHp, 2), threat: r(d.threat, 2), aimed: r(d.aimed, 2),
+      mood: d.mood, danger: r(d.danger), heat: r(d.heat), streak: d.streak, lift: d.lift, pan: r(this.pan || 0, 2), lowHp: r(d.lowHp, 2), threat: r(d.threat, 2), aimed: r(d.aimed, 2),
       bpm: Math.round(this.bpm), key: this.base % 12, steps: this.stats.steps, bars: this.stats.bars, notes: this.stats.notes,
       stingers: { ...this.stats.stingers }, events: { ...d.counts },
     };
