@@ -86,6 +86,11 @@ Ports 8765 and 8766 are used by the local Flash Next status and OpenCode analyti
      pulls it away for a moment when a hit lands, lifts the key from the next bar on a kill
      streak (2 / 3 / 4+ kills), dulls it at low health, pans the danger layer to the side the
      fire comes from and ticks the clock through the last ten seconds of a round.
+     Score and director share one master section (core/MusicMaster.js): rumble cut, less
+     low-mid boom, presence and air, soft saturation, a gentle bus compressor and a stereo room
+     whose size each map picks (long in the manor, close on the folk maps, drier in a firefight;
+     short on phones). The drums are a small kit rendered into buffers once (punchy kick, snare
+     with wires, metallic closed and open hats) and bypass the melodic lowpass.
    - **Paint visibility**: each character owns a distinct paint colour (player + every bot);
      balls, tracers, splats and grenade bursts use it. Visible tracers/ball trails (instanced,
      never filling the camera at point-blank). Surface splats persist for the whole match

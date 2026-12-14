@@ -1,10 +1,13 @@
 import { Rng } from './Rng.js';
 import { THEMES, midi } from './MusicThemes.js';
+import { musicMaster } from './MusicMaster.js';
 
 // A phrase spans eight bars. Each new one grows from
 // a small melodic cell, with different voicings, rests and a closing answer.
 const nextChord=[[3,3,2,5,6],[3,4,0],[6,3,1],[0,2,6,4],[0,6,3],[3,2,4],[0,0,3,1]];
 const hz=midi=>440*2**((midi-69)/12);
+// Room size (seconds) and send per groove: the manor rings, the folk maps stay close.
+const ROOMS={haunt:[3,.5],drift:[2.6,.42],orbit:[2.2,.34],waltz:[1.9,.32],pop:[1.7,.27],folk:[1.5,.27],break:[1.4,.24],machine:[1.3,.24]};
 
 export class Composer {
   constructor(seed){
@@ -132,8 +135,15 @@ export class Music {
     const c=this.audio.ctx;
     this.ctx=c;
     this.bus=c.createGain();this.bus.gain.value=0;
-    this.bus.connect(this.audio.master);
+    this.master=musicMaster(this.audio);
+    this.kit=this.master.kit;
+    this.bus.connect(this.master.input);
+    this.room=c.createGain();
+    this.bus.connect(this.room);this.room.connect(this.master.room);
     this.echo=c.createDelay(1);
+    // Only the mids go into the echo, so bass and kick do not smear.
+    this.echoIn=c.createBiquadFilter();this.echoIn.type='highpass';this.echoIn.frequency.value=320;
+    this.echoIn.connect(this.echo);
     this.echo.delayTime.value=.41;
     const feedback=c.createGain();feedback.gain.value=.22;
     const warm=c.createBiquadFilter();warm.frequency.value=1850;
@@ -170,7 +180,19 @@ export class Music {
     this.air.connect(this.layer);
     const send=c.createGain();
     send.gain.value=this.theme.groove==='haunt'?.37:.17;
-    this.layer.connect(send);send.connect(this.echo);
+    this.layer.connect(send);send.connect(this.echoIn);
+    const [size,wet]=ROOMS[this.theme.groove]||[1.8,.28];
+    this.master.size(size);
+    this.roomSend=wet;
+    this.room.gain.setTargetAtTime(wet,now,.3);
+    // Drums bypass the melodic lowpass, so the hats keep their shimmer.
+    this.skins=c.createBiquadFilter();this.skins.type='lowpass';
+    this.skins.frequency.value=Math.min(this.filterLimit??20000,16000);
+    this.skins.connect(this.layer);
+    this.kitPan=[-.24,0,.3].map(pan=>{
+      const node=c.createStereoPanner();node.pan.value=pan;node.connect(this.skins);
+      return node;
+    });
     this.channels=[-.52,0,.52].map(pan=>{
       const node=c.createStereoPanner();node.pan.value=pan;node.connect(this.air);
       return node;
@@ -204,26 +226,33 @@ export class Music {
     const pulse=electronic||groove==='pop'||groove==='break';
     const intensity=Math.max(0,(e-.18)/.82);
     const weight=(pulse?.32:.12)+intensity*.89;
-    const drum=(t,f,end,d,g)=>this.audio.tone(this.air,t,{f,f2:end,a:.004,d,peak:g*weight});
-    const hiss=(t,f,end,d,g)=>this.audio.noiseBurst(this.air,t,{f,f2:end,q:.78,d,peak:g*weight});
+    const hit=(t,name,g,rate=1,side=1)=>this.hit(t,name,g*weight,rate,side);
     if(step===0 || step===back || (intensity>.42 && (step===back-1||step===meter-2)) ||
        (electronic&&step%2===0)){
-      drum(at,electronic?169:125,44,.34,.28);
-      hiss(at,610,140,.13,.15);
+      hit(at,'kick',.19,electronic?1.06:1);
     }
-    if(groove==='haunt'&&step===0)drum(at+half*.7,106,47,.33,.31);
+    if(groove==='haunt'&&step===0)hit(at+half*.7,'kick',.24,.86);
     if((pulse||e>.42) && (step===2||step===6)){
-      drum(at,236,132,.136,.086);
-      hiss(at+.004,3000,890,.18,.19);
+      hit(at+.004,'snare',.14);
     }
     if((pulse&&step%2===1)||e>.59){
-      hiss(at,6200,3630,.065,step%2?.082:.046);
-      if(e>.75&&r.chance(.42))hiss(at+half*.5,5450,3200,.05,.05);
+      // the hat opens up on the last offbeat of a busy bar
+      const open=e>.66&&step===meter-1;
+      hit(at,open?'open':'hat',open?.036:step%2?.05:.03,r.range(.97,1.03),2);
+      if(e>.75&&r.chance(.42))hit(at+half*.5,'hat',.027,1.04,2);
     }
     if(e>.63&&step===meter-1){
-      drum(at,204,86,.18,.146);
-      drum(at+half*.5,157,72,.19,.175);
+      // two toms falling into the next bar
+      hit(at,'kick',.15,2.05,0);
+      hit(at+half*.5,'kick',.17,1.6,2);
     }
+  }
+  hit(at,name,peak,rate=1,side=1){
+    const c=this.ctx,src=c.createBufferSource(),gain=c.createGain();
+    src.buffer=this.kit[name];src.playbackRate.value=rate;
+    gain.gain.value=peak;
+    src.connect(gain);gain.connect(this.kitPan[side]);
+    src.start(at);
   }
 
   schedule(at){
@@ -240,8 +269,11 @@ export class Music {
     const half=30/(this.tempo+(this.battleTempo()-this.tempo)*e);
     const down=step===0, off=step===meter/2;
     this.air.frequency.setTargetAtTime(Math.min(this.filterLimit??20000,theme.brightness+e*2900),at,.16);
+    this.skins.frequency.setTargetAtTime(Math.min(this.filterLimit??20000,16000),at,.1);
     if(down){
       this.bars++;
+      // calm rooms are wide and wet, a firefight gets drier and closer
+      this.room.gain.setTargetAtTime(this.roomSend*(1-.4*combat),at,.6);
       const chord=haunted?[0,4,7]:[0,2,4,r.pick([6,8])];
       for(const [i,d] of chord.entries()){
         const m=pitch(d);

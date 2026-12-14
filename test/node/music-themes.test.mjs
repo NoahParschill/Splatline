@@ -87,7 +87,8 @@ test('music: the director settles the score fast and lifts its key only on a bar
   for(let i=0;i<20;i++){music.settle(.1,.45);music.advance(.05);}
   assert.ok(music.energy<.25,`settled to ${music.energy}`);
   // key change: the theme keeps its key until the next downbeat
-  music.voice=()=>{};music.drums=()=>{};music.air={frequency:{setTargetAtTime(){}}};
+  const param={setTargetAtTime(){}};
+  music.voice=()=>{};music.drums=()=>{};music.air=music.skins={frequency:param};music.room={gain:param};
   const key=music.theme.key,meter=music.theme.meter;
   music.schedule(0);
   music.transpose(2);

@@ -115,6 +115,7 @@ export class Game {
     this.envProbe = new EnvProbe(this.renderer, this.scene);   // live reflections
     this.gear = { flash: false, head: false, laser: false };   // weapon light (F), head lamp (H), laser (L)
     this.audio = new GameAudio();
+    this.audio.lite = this.touch;   // phones: the music master keeps its rooms short
     this.audio.music = new Music(this.audio);
     document.addEventListener('visibilitychange',()=>{
       if(document.hidden)this.audio.music.update(0,false);

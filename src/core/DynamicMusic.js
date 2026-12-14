@@ -17,6 +17,8 @@
 // out, blinded or paused. In the game the map's score (Music.js) plays the backing track; the
 // director drives its energy, settles it after a round and once out, pulls it away for a moment
 // when a hit lands, transposes it on a streak and dulls it at low health.
+import { musicMaster } from './MusicMaster.js';
+
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
@@ -204,7 +206,9 @@ export class DynamicMusic {
     const c = this.ctx = this.audio.ctx;
     const gain = (v, to) => { const n = c.createGain(); n.gain.value = v; if (to) n.connect(to); return n; };
     const filt = (type, f, q, to) => { const n = c.createBiquadFilter(); n.type = type; n.frequency.value = f; n.Q.value = q; if (to) n.connect(to); return n; };
-    this.out = gain(0, this.audio.master);
+    this.master = musicMaster(this.audio);   // shared EQ, saturation, glue and room with the map score
+    this.out = gain(0, this.master.input);
+    this.out.connect(gain(0.28, this.master.room));
     this.muffle = filt('lowpass', 20000, 0.7, this.out);
     this.bus = gain(1, this.muffle);
     this.dangerPan = c.createStereoPanner();   // the danger layer comes from the side the fire comes from
@@ -221,7 +225,7 @@ export class DynamicMusic {
       this.echo.delayTime.value = 0.5;
       const fb = gain(0.3), lp = filt('lowpass', 2600, 0.5);
       this.echo.connect(lp); lp.connect(fb); fb.connect(this.echo); lp.connect(gain(0.3, this.bus));
-      this.send = gain(1, this.echo);
+      this.send = filt('highpass', 320, 0.7, this.echo);   // only the mids echo, booms stay dry
       this.L.arp.connect(this.send); this.L.lead.connect(this.send); this.stingOut.connect(this.send);
     }
     // danger: a dissonant cluster with a 16th-note tremolo, and a rising noise
@@ -450,17 +454,18 @@ export class DynamicMusic {
     this.note(this.leadF, t, f / 2, { type: 'square', a: 0.01, r: sd * 2, peak: 0.02 });
   }
 
-  kick(t, k, dest = this.L.drums) {
-    this.note(dest, t, 160, { type: 'sine', f2: 45, ft: 0.07, a: 0.002, r: 0.3, peak: 0.8 * k });
-    this.audio.noiseBurst(dest, t, { type: 'lowpass', f: 3000, a: 0.001, d: 0.012, peak: 0.12 * k });
+  // drum hits are buffers the music master rendered once (MusicMaster.js)
+  hit(dest, t, name, peak, rate = 1) {
+    const c = this.ctx, s = c.createBufferSource(), g = c.createGain();
+    s.buffer = this.master.kit[name]; s.playbackRate.value = rate; g.gain.value = peak;
+    s.connect(g); g.connect(dest); s.start(t);
   }
 
-  snare(t, k, dest = this.L.drums) {
-    this.audio.noiseBurst(dest, t, { type: 'bandpass', f: 1800, q: 0.8, a: 0.001, d: 0.13, peak: 0.34 * k });
-    this.note(dest, t, 200, { type: 'triangle', f2: 150, a: 0.001, r: 0.07, peak: 0.18 * k });
-  }
+  kick(t, k, dest = this.L.drums) { this.hit(dest, t, 'kick', 0.55 * k); }
 
-  hat(t, k, open, dest = this.L.drums) { this.audio.noiseBurst(dest, t, { type: 'highpass', f: 7000, a: 0.001, d: open ? 0.09 : 0.03, peak: 0.12 * k }); }
+  snare(t, k, dest = this.L.drums) { this.hit(dest, t, 'snare', 0.16 * k); }
+
+  hat(t, k, open, dest = this.L.drums) { this.hit(dest, t, open ? 'open' : 'hat', (open ? 0.05 : 0.065) * k, open ? 1.25 : 1); }
 
   crash(t, k, dest = this.L.drums) {
     this.audio.noiseBurst(dest, t, { type: 'highpass', f: 4500, a: 0.003, d: 1.6, peak: 0.15 * k });

@@ -130,6 +130,11 @@ test('dynamic music starts with the audio and tenses up with an enemy close by a
   expect(m0.on).toBe(true);
   expect(m0.notes).toBeGreaterThan(0);
   expect(m0.mood).toBe('play');
+  // score and director share one master section with a room and the rendered drum kit
+  expect(await page.evaluate(() => {
+    const g = window.__game.game, m = g.audio.musicMaster;
+    return !!m && g.music.master === m && g.audio.music.master === m && m.kit.kick.length > 0 && !!m.room;
+  })).toBe(true);
   await api(page, 'teleport', [1, 25, 10, 0]);       // 5 m to the right, in plain view
   await page.waitForFunction(() => window.__game.api.state().music.threat > 0.3, null, { timeout: 5000 });
   await page.evaluate(() => {
