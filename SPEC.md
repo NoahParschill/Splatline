@@ -82,6 +82,10 @@ Ports 8765 and 8766 are used by the local Flash Next status and OpenCode analyti
      swells under fire. A heartbeat signals low health or a downed player. Stingers mark first
      contact, kills, hits, downs, revives, round and match ends. Music softens while downed, out,
      blinded or paused. Each map and the main menu have a dedicated arrangement. A single slider controls music volume.
+     The director settles the score within a second or two after a round and once you are out,
+     pulls it away for a moment when a hit lands, lifts the key from the next bar on a kill
+     streak (2 / 3 / 4+ kills), dulls it at low health, pans the danger layer to the side the
+     fire comes from and ticks the clock through the last ten seconds of a round.
    - **Paint visibility**: each character owns a distinct paint colour (player + every bot);
      balls, tracers, splats and grenade bursts use it. Visible tracers/ball trails (instanced,
      never filling the camera at point-blank). Surface splats persist for the whole match
