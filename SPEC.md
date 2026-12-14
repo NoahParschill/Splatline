@@ -74,6 +74,14 @@ Ports 8765 and 8766 are used by the local Flash Next status and OpenCode analyti
    - **Audio** (WebAudio, synthesized, no files): distinct shot sound per marker class,
      paint impact, ball bounce, reload, empty click, footsteps, hit marker, elimination and
      round cues. Positional (panner) for bot sounds. Volume slider + mute in options.
+   - **Dynamic music** (core/DynamicMusic.js, synthesized): a director turns enemies close by /
+     in view / aiming, paint flying past, hits taken, grenade bursts, own fire, low health,
+     last one standing, the final duel and the round clock into an intensity (calm, tension,
+     combat, peak) that rises within a second and settles over many. Layers (pad, arpeggio,
+     bass, drums, motif, stabs), tempo (84-136 BPM) and filters follow it; a tremolo cluster
+     swells while shot at, a heartbeat at low health and while downed; stingers for first
+     contact, kills, hits, downs, revives, round and match ends; muffled while downed, out,
+     blinded or paused. Each map has its own key. Own music volume slider.
    - **Paint visibility**: each character owns a distinct paint colour (player + every bot);
      balls, tracers, splats and grenade bursts use it. Visible tracers/ball trails (instanced,
      never filling the camera at point-blank). Surface splats persist for the whole match

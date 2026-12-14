@@ -10,7 +10,7 @@ import { ACTIONS, DEFAULT_KEYS, keyLabel } from '../core/Input.js';
 const FPS_CHOICES = [0, 30, 60, 90, 120, 144, 165, 240];
 
 export class Options {
-  constructor(root, { quality, input, touch, hud, audio, settings, device = 'pc', onClose, onChange, onBots, onTeamSize, onDifficulty, onMap, getMap, onMode, getMode, onMenu, isGuest, onRules, onFps }) {
+  constructor(root, { quality, input, touch, hud, audio, music, settings, device = 'pc', onClose, onChange, onBots, onTeamSize, onDifficulty, onMap, getMap, onMode, getMode, onMenu, isGuest, onRules, onFps }) {
     this.quality = quality;
     this.input = input;
     this.touch = touch;
@@ -61,6 +61,7 @@ export class Options {
         <label><input type="checkbox" data-opt="ai"> AI debug overlay (F3)</label>
         <h3>AUDIO</h3>
         <label>Volume <span data-val="volume"></span><input type="range" min="0" max="1" step="0.05" data-opt="volume"></label>
+        <label>Music <span data-val="music"></span><input type="range" min="0" max="1" step="0.05" data-opt="music"></label>
         <label><input type="checkbox" data-opt="mute"> Mute</label>
         <p class="note">Lower the preset or the resolution scale until the frame-time graph stays under the dashed line. The FPS limit saves battery and heat.</p>
         <div class="net-box" data-opt="netbox"></div>
@@ -91,6 +92,7 @@ export class Options {
       set('touchSens', 'value', input.touchSensitivity); val('touchSens', input.touchSensitivity.toFixed(4));
       set('touchScale', 'value', touch ? touch.layoutScale : 1); val('touchScale', (touch ? touch.layoutScale : 1).toFixed(2));
       set('volume', 'value', st.volume); val('volume', `${Math.round(st.volume * 100)}%`);
+      set('music', 'value', st.music ?? 0.55); val('music', `${Math.round((st.music ?? 0.55) * 100)}%`);
       set('mute', 'checked', st.muted);
       set('invert', 'checked', input.invertY);
       set('autofire', 'checked', st.autoFire);
@@ -124,6 +126,7 @@ export class Options {
     on('touchSens', 'input', (e) => { input.touchSensitivity = Number(e.target.value); sync(); save(); });
     on('touchScale', 'input', (e) => { touch?.setScale(Number(e.target.value)); sync(); save(); });
     on('volume', 'input', (e) => { st.volume = Number(e.target.value); audio?.setVolume(st.volume); sync(); save(); });
+    on('music', 'input', (e) => { st.music = Number(e.target.value); music?.setVolume(st.music); sync(); save(); });
     on('mute', 'change', (e) => { st.muted = e.target.checked; audio?.setMuted(st.muted); save(); });
     on('autofire', 'change', (e) => { st.autoFire = e.target.checked; save(); });
     on('invert', 'change', (e) => { input.invertY = e.target.checked; save(); });

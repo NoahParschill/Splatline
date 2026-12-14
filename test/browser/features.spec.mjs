@@ -118,3 +118,36 @@ test('enemy paint flying past shows a direction arc pointing at the shooter', as
   expect(s.lastDir).toBeLessThan(1.9);
   expect(s.player.alive).toBe(true);
 });
+
+test('dynamic music starts with the audio and tenses up with an enemy close by and paint flying past', async ({ page }) => {
+  const errors = await openGame(page);
+  await api(page, 'setAI', [false]);
+  await api(page, 'teleport', [0, 20, 10, 0]);       // looking down -Z
+  await api(page, 'teleport', [1, -26, -18, 0]);     // far away
+  await page.evaluate(() => window.__game.game.audio.unlock());
+  await page.waitForFunction(() => window.__game.api.state().music.steps > 8, null, { timeout: 15000 });
+  const m0 = (await state(page)).music;
+  expect(m0.on).toBe(true);
+  expect(m0.notes).toBeGreaterThan(0);
+  expect(m0.mood).toBe('play');
+  await api(page, 'teleport', [1, 25, 10, 0]);       // 5 m to the right, in plain view
+  await page.waitForFunction(() => window.__game.api.state().music.threat > 0.3, null, { timeout: 5000 });
+  await page.evaluate(() => {
+    const g = window.__game, bot = g.players[1], me = g.players[0];
+    const o = bot.eye(), t = me.eye().clone(); t.z -= 0.8;
+    g.sim.ballistics.spawn(bot, o, t.sub(o).normalize(), 90, bot.color);
+  });
+  await wait(500);
+  const m = (await state(page)).music;
+  expect(m.events.contact).toBeGreaterThanOrEqual(1);   // first sight of the enemy
+  expect(m.events.nearMiss).toBeGreaterThan(0);
+  expect(m.danger).toBeGreaterThan(0.2);
+  expect(m.level).toBeGreaterThanOrEqual(1);
+  expect(m.intensity).toBeGreaterThan(m0.intensity + 0.15);
+  expect(m.stingers.contact).toBeGreaterThanOrEqual(1);
+  // the music has its own volume in the options
+  await page.evaluate(() => window.__game.game.openOptions());
+  await page.locator('[data-opt="music"]').fill('0.2');
+  expect((await state(page)).settings.music).toBeCloseTo(0.2);
+  expect(errors).toEqual([]);
+});

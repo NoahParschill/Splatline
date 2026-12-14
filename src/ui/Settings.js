@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS = {
   fov: 75,               // horizontal-ish field of view of the camera (degrees, vertical in three.js)
   volume: 0.7,
   muted: false,
+  music: 0.55,           // volume of the dynamic music (0 = off)
   difficulty: 'normal',
   bots: 1,              // co-op: 1-6 bots (classic: you and your friends against them)
   teamSize: 0,          // co-op: 1-6 players per team (bot teammates fill ALPHA up, BRAVO = bots); 0 = classic
