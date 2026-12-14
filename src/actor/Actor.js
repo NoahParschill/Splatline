@@ -2,7 +2,7 @@
 // weapons, grenades, spawn protection and hit volumes. No rendering here.
 import * as THREE from 'three';
 import { Ammo } from '../weapon/Ammo.js';
-import { GUNS, GUN_ORDER, KITS, ADS_SPREAD_MUL, CROUCH_SPREAD_MUL } from '../weapon/Guns.js';
+import { GUNS, GUN_ORDER, cycleSlot, KITS, ADS_SPREAD_MUL, CROUCH_SPREAD_MUL } from '../weapon/Guns.js';
 import { ActorStates, STATE } from './States.js';
 import { NADES } from '../weapon/Grenades.js';
 import { clamp, DEG, dirFromYawPitch, segmentAABB } from '../core/math.js';
@@ -42,7 +42,8 @@ export const ACTOR = {
   slideCooldown: 0.6,
   slideBuffer: 0.18,     // s a slide request stays valid
   slideSpreadMul: 0.5,   // movement spread while sliding (slide-shooting is a stable platform)
-  mantleMin: 0.5,        // ledge height range (above the feet) that can be vaulted / climbed
+  mantleMin: 0.5,        // lower ledges are automatic steps while grounded
+  stepSpeed: 7.2,        // m/s, ease the body over high steps in a few ticks
   mantleMax: 1.7,
   mantleReach: 0.6,
   climbTime: 0.55,
@@ -277,6 +278,11 @@ export class Actor {
     }
     if (!best) return null;
     const b = best.box, top = b.max.y;
+    // The animation lifts the whole body before it crosses the obstacle.
+    // Measure from the feet. A stance change can already have put the new head
+    // above the soffit before tickMove resolves this frame's collision.
+    const overhead = occ.ceilingAbove(this.pos.x,this.pos.z,R,this.pos.y+.06);
+    if (top + ACTOR.height + .04 > overhead) return null;
     const ex = p0.x + (p1.x - p0.x) * best.t, ez = p0.z + (p1.z - p0.z) * best.t;
     // distance the forward ray travels inside the box (slab exit)
     let inside = Infinity;
@@ -288,7 +294,8 @@ export class Actor {
       if (!occ.clearAt(tx, top, tz, R * 0.9, ACTOR.height)) return null;
       return { kind: 'climb', box: b, top, to: new THREE.Vector3(tx, top, tz) };
     }
-    // thin cover: vault over it
+    // Thin cover needs room at the crest as well as a clear landing.
+    if (top+ACTOR.height+.16 > overhead) return null;
     const tx = ex + fx * (inside + R + 0.18), tz = ez + fz * (inside + R + 0.18);
     const ty = occ.supportHeight(tx, tz, R * 0.6, top);
     if (!occ.clearAt(tx, ty, tz, R, ACTOR.height)) return null;
@@ -302,6 +309,7 @@ export class Actor {
     this.prevPos.copy(this.pos);
     this.prevYaw = this.yaw;
     this.time = time;
+    const previousHeight = this.bodyHeight;
     this.throwRequest = null;
     if (!this.alive) { this.vel.set(0, 0, 0); return null; }
 
@@ -346,7 +354,7 @@ export class Actor {
     this.ads += clamp((this.wantAds && !this.ammo.isReloading ? 1 : 0) - this.ads, -dt * adsRate * 1.5, dt * adsRate);
 
     if (cmd.weaponSlot >= 0) this.selectWeapon(GUN_ORDER[cmd.weaponSlot]);
-    if (cmd.nextWeapon) this.selectWeapon(GUN_ORDER[(GUN_ORDER.indexOf(this.weaponId) + 1) % 3]);
+    if (cmd.nextWeapon) this.selectWeapon(GUN_ORDER[cycleSlot(this.weaponId, 1)]);
     if (cmd.reload) this.reload();
 
     // --- jump buffer / coyote time / mantle
@@ -356,7 +364,8 @@ export class Actor {
     let probeYaw = this.yaw;
     if (Math.hypot(mx, mz) > 0.3) probeYaw = this.yaw + Math.atan2(-mx, mz); // world direction of the wish move
     this.mantleProbe = this.probeMantle(occ, probeYaw);
-    if (this.jumpBuf > 0 && this.mantleProbe && !this.mantle) {
+    const autoClimb = cmd.autoClimb && cmd.moveY > .58 && !cmd.crouch && !cmd.aim && !cmd.fly && !this.slide;
+    if ((this.jumpBuf > 0 || autoClimb) && this.mantleProbe && !this.mantle) {
       const m = this.mantleProbe;
       this.mantle = { kind: m.kind, t: 0, dur: m.kind === 'climb' ? ACTOR.climbTime : ACTOR.vaultTime, from: this.pos.clone(), to: m.to.clone(), top: m.top };
       this.jumpBuf = 0; this.slide = null; this.ads = Math.min(this.ads, 0.3);
@@ -366,7 +375,7 @@ export class Actor {
     if (this.mantle) {
       this.tickMantle(dt);
     } else {
-      this.tickMove(cmd, mx, mz, dt, occ, time);
+      this.tickMove(cmd, mx, mz, dt, occ, time, previousHeight);
     }
 
     this.updateLean(occ);
@@ -436,7 +445,7 @@ export class Actor {
     return null;
   }
 
-  tickMove(cmd, mx, mz, dt, occ, time) {
+  tickMove(cmd, mx, mz, dt, occ, time, previousHeight = this.bodyHeight) {
     const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
     const jet = this.powered('jetpack', time);
     if (this.slide) {
@@ -472,17 +481,29 @@ export class Actor {
     }
     const prevY = this.pos.y;
     this.pos.addScaledVector(this.vel, dt);
-    if (this.vel.y > 0) {
-      // head against a roof / the underside of something, or the map's flight ceiling
-      const top = Math.min(this.ceiling, occ.ceilingAbove(this.pos.x, this.pos.z, ACTOR.radius * 0.7, prevY + this.bodyHeight - 0.02));
-      if (this.pos.y + this.bodyHeight > top) { this.pos.y = Math.max(prevY, top - this.bodyHeight); this.vel.y = 0; }
+    if (this.vel.y > 0 || this.bodyHeight > previousHeight) {
+      // Use the previous head position so standing up mid-jump cannot skip a ceiling.
+      const top = Math.min(this.ceiling, occ.ceilingAbove(this.pos.x, this.pos.z, ACTOR.radius, prevY + previousHeight - .02));
+      if (this.pos.y + this.bodyHeight > top) {
+        this.pos.y = top - this.bodyHeight;
+        this.vel.y = Math.min(0,this.vel.y);
+      }
     }
-    const support = occ.supportHeight(this.pos.x, this.pos.z, ACTOR.radius * 0.6, prevY);
-    if (this.pos.y <= support) {
+    const walking = this.onGround && this.vel.y <= 0;
+    // Test steps at the same leading edge that would otherwise collide with the riser.
+    const radius = walking ? ACTOR.radius : ACTOR.radius * 0.6;
+    let support = occ.supportHeight(this.pos.x, this.pos.z, radius, prevY, walking ? ACTOR.mantleMin : 0);
+    if (walking && support > prevY) {
+      const top = occ.ceilingAbove(this.pos.x, this.pos.z, radius, prevY + this.bodyHeight);
+      if (support + this.bodyHeight > Math.min(top, this.ceiling)) support = prevY;
+    }
+    if (this.pos.y <= support || (walking && prevY - support <= 0.11)) {
       if (!this.onGround && this.vel.y < -1.5) { this.landImpact = clamp(-this.vel.y / 9, 0, 1); this.lastLandTime = time; }
       this.pos.y = support; this.vel.y = 0; this.onGround = true;
     } else this.onGround = false;
     occ.collideCylinder(this.pos, ACTOR.radius, this.bodyHeight);
+    // Resolve against the tread first, then limit vertical movement for both network peers.
+    if (walking && this.onGround) this.pos.y = Math.min(this.pos.y, prevY + ACTOR.stepSpeed * dt);
     // real displacement after collision -> velocity (prevents sliding speed build-up into walls)
     this.vel.x = (this.pos.x - this.prevPos.x) / dt;
     this.vel.z = (this.pos.z - this.prevPos.z) / dt;

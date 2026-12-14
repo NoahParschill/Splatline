@@ -120,7 +120,7 @@ test('manor: the ground floor rooms are reachable', () => {
   assert.equal(occ.supportHeight(0, 13.5, 0.3, -0.5), -2.4, 'tunnel floor');
   assert.ok(reaches(occ, [-11.5, 7.5], [-9.0, 8.0], -2.0, -0.6), 'cellar walkable from the stair foot');
   assert.ok(reaches(occ, [-11.5, 7.5], [11.0, 8.0], -2.0, -0.6), 'cellar runs under the whole house');
-  assert.ok(occ.blocked(0, 10.4, 0.3, 1.9) || true, 'tunnel mouth guarded by its door');
+  assert.ok(solidAt(occ,0,9.95,-2,-.7), 'tunnel mouth guarded by its door');
 });
 
 test('manor: the two floors are walkable', () => {
@@ -204,6 +204,17 @@ test('manor: the storm flashes, the view is one merged group and cheap to draw',
   const group = buildManorView(arena);
   assert.ok(group.isGroup, 'returns a THREE.Group');
   const ud = group.userData;
+  const knights=group.children.filter(o=>o.name==='knight');
+  assert.equal(knights.length,2);
+  assert.ok(knights[0].position.distanceTo(knights[1].position)>12);
+  for(const knight of knights){
+    const [body,head]=knight.children;
+    const base=new THREE.Box3().setFromObject(body), helmet=new THREE.Box3().setFromObject(head);
+    assert.ok(helmet.min.y<=base.max.y+.04,'helmet rests on collar');
+  }
+  const pianos=group.children.filter(o=>o.name==='piano');
+  assert.equal(pianos.length,2);
+  for(const piano of pianos)assert.equal(piano.children.find(m=>m.isInstancedMesh).count,28);
   for (const k of ['env', 'sunDir', 'sky', 'field', 'paintable', 'update', 'secretsView']) assert.ok(ud[k], `userData.${k}`);
   assert.equal(MANOR_META.dark, true);
   assert.ok(ud.env.fog && ud.env.fog.far >= 90, 'fog for 110 x 88');
@@ -211,6 +222,9 @@ test('manor: the storm flashes, the view is one merged group and cheap to draw',
   let meshes = 0;
   group.traverse((o) => { if (o.isMesh) meshes++; });
   assert.ok(meshes < 200, `draw calls stay low (${meshes} meshes)`);
+  for (const p of arena.secrets.passages) assert.ok(ud.secretsView.passages.has(p.id), p.id);
+  for (const t of arena.secrets.traps) assert.ok(ud.secretsView.traps.has(t.id), t.id);
+  for (const sw of arena.secrets.switches) assert.ok(ud.secretsView.glows.has(sw.id), sw.id);
   const L = ud.lightning;
   assert.ok(L && L.light && L.sky, 'lightning rig');
   const skyBase = L.sky.color.clone();
@@ -222,6 +236,58 @@ test('manor: the storm flashes, the view is one merged group and cheap to draw',
   assert.ok(skyBase.getHex() !== L.sky.color.getHex(), 'the sky brightens with the flash');
   assert.ok(L.rain, 'rain is drawn');
   assert.ok(ud.paintable.length >= 1, 'paintable surfaces');
+});
+
+test('manor: matching glass, doors and sloped roofs on both sides', () => {
+  for (const s of [-1, 1]) {
+    const v = (x,y,z) => new THREE.Vector3(s*x,y,s*z);
+    for(const [x,z] of [[30,2],[30,10],[24,4],[38,8],[19,2],[19,11],[23,4]]) {
+      const alongX = [24,38,23].includes(x);
+      const a = v(x-(alongX ? .5:0),1.5,z-(alongX?0:.5));
+      const b = v(x+(alongX ? .5:0),1.5,z+(alongX?0:.5));
+      assert.ok(occ.raycast(a,b) && occ.raycast(b,a));
+      assert.ok(!occ.lineOfSight(a,b));
+      assert.ok(!occ.clearAt(s*x,0,s*z,.3,1.8));
+    }
+    for (const x of [23,24,38]) {
+      assert.ok(occ.clearAt(s*x,0,s*6.2,.3,1.8));
+      assert.equal(occ.raycast(v(x-1,1.6,6.2),v(x+1,1.6,6.2)),null);
+    }
+    for(const [x,z,y] of [[29,4,4.2],[32,8,4.2],[21,6.5,5.6],[0,2,13.5],[11.6,5,10]]) {
+      const hit = occ.raycast(v(x,17,z),v(x,1,z));
+      assert.ok(hit && Math.abs(hit.point.y-y)<.001, 'roof '+[x,z,hit?.point.y]);
+    }
+    assert.ok(occ.raycast(v(39,4,6),v(36,4,6)), 'glass gable');
+    assert.ok(!occ.raycast(v(39,4.7,3),v(36,4.7,3)), 'free above slope');
+    for (const x of [-3,3]) assert.ok(occ.raycast(v(x,-1,18),v(x,-1,15)));
+  }
+});
+
+test('manor: switches are exposed and alcoves cannot lock a player inside', () => {
+  const local = new Sim({ map:'manor',seed:7 });
+  const actor = local.players[0];
+  const sec = local.secrets;
+  for (const sw of sec.switches) {
+    const s = sw.id.endsWith('-s') ? -1 : 1;
+    const target = sw.box.min.clone().lerp(sw.box.max,.5);
+    const start = target.clone();
+    if (sw.id.startsWith('candle') || sw.id.startsWith('spigot')) start.x += 1.5*s;
+    else start.z -= 1.5*s;
+    assert.equal(local.occ.raycast(start,target)?.box?.id,sw.box.id,sw.id);
+  }
+  for(const s of [-1,1]) for(const [id,x,y,z] of [['candle',-17.35,0,9.5],['lion',2.2,4.3,14]]) {
+    const sw = sec.get(id+(s<0?'-s':''));
+    assert.ok(sec.trigger(sw,actor,local));
+    const door = sw.targets[0];
+    actor.pos.set(s*x,y,s*z);
+    local.time = door.until+.01;
+    sec.step(local);
+    assert.ok(door.open);
+    actor.pos.set(32,0,32);
+    local.time = door.until+.01;
+    sec.step(local);
+    assert.ok(!door.open);
+  }
 });
 
 test('manor: bots play a match without falling apart', () => {
@@ -238,5 +304,102 @@ test('manor: bots play a match without falling apart', () => {
     const moved = s.ai.some((c, i) => Math.hypot(c.self.pos.x - start[i].x, c.self.pos.z - start[i].z) > 2);
     assert.ok(moved, `bots move (${seed}, ${mode})`);
     assert.ok(s.time > 29, 'sim time advanced');
+  }
+});
+
+test('manor: jumping into the cellar ceiling never pushes the player sideways or upstairs',()=>{
+  const p=sim.players[0];
+  for(const s of [-1,1]) for(const [x,z] of [[0,2],[2,6],[10,7],[-4,3],[0,13],[0,10.95],[-13.35,.2]]){
+    for (const duck of [false,true]) {
+      p.spawn({pos:new THREE.Vector3(s*x,-2.4,s*z),yaw:0},0);
+      let apex=-2.4;
+      for(let i=0;i<100;i++){
+        const k=i%45;
+        p.tick({moveY:0,moveX:0,yaw:0,pitch:0,jump:k===0,crouch:duck&&k>0&&k<10},TICK_DT,occ,i*TICK_DT);
+        apex=Math.max(apex,p.pos.y);
+        assert.ok(Math.hypot(p.pos.x-s*x,p.pos.z-s*z)<.001,'drift '+p.pos.toArray());
+        assert.ok(p.pos.y+p.bodyHeight<=-.22+1e-6,'head through ceiling '+p.pos.toArray());
+      }
+      assert.ok(apex>-2.25);
+    }
+  }
+});
+
+test('manor: releasing crouch during a jump cannot auto-climb through the cellar roof',()=>{
+  const p=sim.players[0];
+  for(const s of [-1,1]){
+    const yaw=23*1.345+(s<0?Math.PI:0);
+    p.spawn({pos:new THREE.Vector3(-3*s,-2.4,-9*s),yaw},0);
+    for(let i=0;i<60;i++){
+      p.tick({yaw,pitch:0,jump:i===0,moveX:0,moveY:1,crouch:i>=2&&i<12,autoClimb:true},TICK_DT,occ,i*TICK_DT);
+      assert.equal(p.mantle,null);
+      assert.ok(p.pos.y+p.bodyHeight<=-.22+1e-6);
+      assert.ok(p.pos.distanceTo(p.prevPos)<.2);
+    }
+    assert.ok(p.onGround);
+  }
+});
+
+test('manor: mirrored secret routes connect to the garden, cellar and lookout',()=>{
+  const sim=new Sim({map:'manor',seed:7}), actor=sim.players[0];
+  for(const s of [-1,1]){
+    const point=(x,y,z)=>new THREE.Vector3(x*s,y,z*s);
+    const open=id=>assert.ok(sim.secrets.trigger(sim.secrets.get(id+(s<0?'-s':'')),actor,sim),id);
+    const walk=(x,y,z,yaw,stop)=>{
+      yaw+=s<0?Math.PI:0;
+      actor.spawn({pos:point(x,y,z),yaw},0);
+      for(let i=0;i<300&&!stop(actor.pos.z*s);i++)
+        actor.tick({moveY:1,moveX:0,yaw,pitch:0,jump:false},TICK_DT,sim.occ,i*TICK_DT);
+      assert.ok(stop(actor.pos.z*s),'stuck at '+actor.pos.toArray());
+      return actor.pos.y;
+    };
+    open('latch');
+    assert.ok(sim.occ.lineOfSight(point(-14.6,1.3,9.5),point(-17.35,1.3,9.5)));
+    walk(-17.35,0,9.5,0,z=>z<7);
+    walk(-17.35,0,9.5,Math.PI,z=>z>17.15);
+    open('pull');
+    assert.ok(walk(-13.35,0,8.9,0,z=>z<.5)<-2.2);
+    assert.ok(walk(-13.35,-2.4,.4,Math.PI,z=>z>7.5)>-.05);
+    open('sluice');
+    walk(0,-2.4,16,0,z=>z<9);
+    // The garden stairs allow a second, independent approach to the gallery.
+    const climbYaw=Math.PI/2+(s<0?Math.PI:0);
+    actor.spawn({pos:point(13.3,0,13.68),yaw:climbYaw},0);
+    for(let i=0;i<270 && actor.pos.x*s>2.42;i++)
+      actor.tick({moveY:1,moveX:0,yaw:climbYaw,pitch:0,jump:false},TICK_DT,sim.occ,i*TICK_DT);
+    assert.ok(actor.pos.x*s<2.5 && actor.pos.y>4.2,'garden stairs '+actor.pos.toArray());
+    open('moon');
+    walk(1,4.3,13.8,0,z=>z<11.2);
+    assert.ok(walk(5.6,0,.4,Math.PI,z=>z>9)>4.1);
+    walk(1,4.3,10,Math.PI,z=>z>13.5);
+    assert.ok(sim.occ.lineOfSight(point(1.6,5.9,14),point(1.6,4.8,20)));
+    assert.ok(!sim.occ.lineOfSight(point(1.6,5,14),point(1.6,5,20)));
+  }
+});
+
+test('manor: open doors have clear visible and walkable thresholds on both halves',()=>{
+  const sim=new Sim({map:'manor',seed:7}), player=sim.players[0];
+  const view=buildManorView(sim.arena);
+  view.updateMatrixWorld(true);
+  const solidMeshes=[];
+  view.traverse(m=>{if(m.isMesh && !m.material.transparent)solidMeshes.push(m);});
+  const paths=[
+    [-6.25,3.1,-8.55,3.1],[-6.25,10.1,-8.55,10.1],[6.25,9.9,8.55,9.9],
+    [-9.6,5,-9.6,7.4],[-17.7,2,-15,2],[0,11,0,15.5],[0,37,0,42]
+  ];
+  for(const s of [-1,1]) for(const [x,z,u,v] of paths) for(const reverse of [false,true]){
+    const a=new THREE.Vector3(s*x,0,s*z), b=new THREE.Vector3(s*u,0,s*v);
+    const [from,to]=reverse?[b,a]:[a,b];
+    const dir=to.clone().sub(from).normalize(),yaw=Math.atan2(-dir.x,-dir.z);
+    const eye=from.clone().setY(1.6);
+    const name=from.toArray()+' to '+to.toArray();
+    const ray=new THREE.Raycaster(eye,dir,.01,from.distanceTo(to));
+    assert.ok(!ray.intersectObjects(solidMeshes,false).length,'visible obstruction '+name);
+    assert.ok(sim.occ.lineOfSight(eye,to.clone().setY(1.6)),'blocked sight '+name);
+    player.spawn({pos:from.clone(),yaw},0);
+    for(let i=0;i<130 && player.pos.distanceTo(to)>.12;i++){
+      player.tick({moveY:1,moveX:0,yaw,pitch:0,jump:false},TICK_DT,sim.occ,i*TICK_DT);
+    }
+    assert.ok(player.pos.distanceTo(to)<.13,'stuck '+name+' at '+player.pos.toArray());
   }
 });

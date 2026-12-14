@@ -7,6 +7,8 @@
 // slide), moves far sideways, or lifts. That leaves the right thumb free to hold FIRE through the
 // whole sprint -> slide -> shoot sequence.
 
+import { WHEEL_OPEN } from './Input.js';
+
 const FLICK_MS = 240;      // leaving forward -> down within this time counts as a slide swipe
 const FLICK_DOWN = -0.35;  // stick y that completes the swipe
 
@@ -16,21 +18,21 @@ export function isTouchDevice() {
   return coarse || 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 }
 
-// FIRE + AIM are the primary right-thumb pair; utility buttons wrap around them.
 const BUTTONS = [
   { id: 'fire', label: 'FIRE', cls: 'tc-fire', hold: true },
-  { id: 'aim', label: 'AIM', cls: 'tc-aim', toggle: true },
-  { id: 'reload', label: '↻', cls: 'tc-reload' },
-  { id: 'grenade', label: 'NADE', cls: 'tc-grenade' },
-  { id: 'jump', label: 'JUMP', cls: 'tc-jump', hold: true },    // held: jetpack / broom thrust
-  { id: 'slide', label: 'SLIDE', cls: 'tc-slide' },
-  { id: 'climb', label: 'CLIMB', cls: 'tc-climb', act: 'jump' },
-  { id: 'crouch', label: '▼', cls: 'tc-crouch', toggle: true },
-  { id: 'nextWeapon', label: '⇄', cls: 'tc-weapon' },
-  { id: 'leanL', label: '◤', cls: 'tc-leanl', hold: true },     // lean out of cover while held
-  { id: 'leanR', label: '◥', cls: 'tc-leanr', hold: true },
-  { id: 'flash', label: '☀', cls: 'tc-flash' },                  // weapon light on / off
+  { id: 'aim', label: 'Aim', cls: 'tc-aim', path:'M12 1v6m0 10v6M1 12h6m10 0h6M12 4a8 8 0 1 1 0 16 8 8 0 1 1 0-16M11 12h2' },
+  { id: 'reload', label: 'Reload', cls: 'tc-reload', path:'M20 10a8 8 0 1 0 0 5M20 4v6h-6' },
+  { id: 'nextWeapon', label: 'Swap', cls: 'tc-weapon', path:'M3 7h17l-4-4M21 17H4l4 4' },
+  { id: 'grenade', label: 'Grenade', cls: 'tc-grenade', path:'M9 7h6l4 6v5l-3 3H8l-3-3v-5l4-6ZM9 7V3h6v4m0-4h3l3 5M8 13h8m-8 4h8' },
+  { id: 'lights', label: 'Lights', cls: 'tc-lights', path:'M3 9h6l5-3v12l-5-3H3zM18 7l3-2m-3 7h5m-5 5 3 2' },
+  { id: 'crouch', label: 'Crouch', cls: 'tc-crouch', toggle:true, path:'M14 4a2 2 0 1 1 4 0 2 2 0 0 1-4 0M14 8l-6 6 8 1-5 6m-3-7-2 6H2m10-10 4 2h5' },
 ];
+const lightActions=['head','laser','allLights','flash'];
+const lightDirections=['up','right','down','left'];
+function button(b) {
+  const icon=b.path?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="'+b.path+'"/></svg>':'';
+  return '<button class="tc-btn '+b.cls+'" data-act="'+b.id+'" aria-label="'+b.label+'">'+icon+b.label+'</button>';
+}
 export const TOUCH_BUTTONS = BUTTONS.map((b) => b.id);
 
 export class TouchControls {
@@ -48,18 +50,48 @@ export class TouchControls {
     this.el.innerHTML = `
       <div class="tc-zone tc-left"></div>
       <div class="tc-zone tc-right"></div>
+      <div class="tc-edge" aria-label="Swipe up to jump"><span>⌃<br>⌃</span><b>JUMP</b></div>
       <div class="tc-stick"><div class="tc-knob"></div></div>
-      ${BUTTONS.map((b) => `<button class="tc-btn ${b.cls}" data-act="${b.id}" aria-label="${b.id}">${b.label}</button>`).join('')}
+      ${BUTTONS.map(button).join('')}
+      <div class="h-wheel tc-gear">${['HEAD LAMP','LASER','ALL','LIGHT'].map((name,i)=>'<div class="w-'+lightDirections[i]+'"><i>'+['◉','⊙','✦','☀'][i]+'</i>'+name+'<b></b></div>').join('')}<em></em></div>
     `;
     root.appendChild(this.el);
     this.stick = this.el.querySelector('.tc-stick');
     this.knob = this.el.querySelector('.tc-knob');
     this._bind();
+    this.indicator=this.el.querySelector('.tc-gear');
+    this.edge=this.el.querySelector('.tc-edge');
+    window.addEventListener('blur',()=>this.reset());
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)this.reset();});
+  }
+
+  reset(){
+    this.move=this.edgeSwipe=this.aimSwipe=this.radial=null;
+    this.looks.clear();this.stick.style.display='none';
+    this.stick.classList.remove('sprint','slide');
+    this.input.setTouchMove(0,0);this.input.touchSprint=false;
+    if(this.input.wheel?.touch)this.input.wheel=null;
+    this.aimToggled=this.crouchToggled=false;
+    this.input.touchHeld.clear();
+    this.indicator.classList.remove('show');
+    this.el.querySelectorAll('.active').forEach(b=>b.classList.remove('active'));
   }
 
   setVisible(v) { this.el.style.display = v ? '' : 'none'; }
-  // highlight CLIMB when a ledge is in reach
-  setClimbReady(on) { if (on !== this._climb) { this._climb = on; this.el.querySelector('.tc-climb').classList.toggle('ready', on); } }
+  updateGear(gear){
+    const w=this.radial;
+    if(!w || w.act!=='lights') return;
+    this.indicator.classList.toggle('show',performance.now()-w.t0>=WHEEL_OPEN);
+    const dir=this.input.wheelDir(w);
+    lightActions.forEach((act,i)=>{
+      const el=this.indicator.children[i];
+      const on=act==='allLights'?gear.head&&gear.flash&&gear.laser:gear[act];
+      el.classList.toggle('sel',i===dir);
+      el.classList.toggle('cur',on);
+      el.querySelector('b').textContent=on?'ON':'OFF';
+    });
+    this.indicator.lastElementChild.style.transform='translate('+w.x*.55+'px,'+w.y*.55+'px)';
+  }
   setScale(s) { this.layoutScale = s; this.el.style.setProperty('--tc-scale', s); }
 
   _bind() {
@@ -84,58 +116,66 @@ export class TouchControls {
       for (const t of e.changedTouches) this.looks.set(t.identifier, { x: t.clientX, y: t.clientY, fire: false });
     }, opt);
 
-    for (const btn of this.el.querySelectorAll('.tc-btn')) {
-      const act = btn.dataset.act;
-      const def = BUTTONS.find((b) => b.id === act);
-      btn.addEventListener('touchstart', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const t = e.changedTouches[0];
-        if (act === 'fire') {
-          this.looks.set(t.identifier, { x: t.clientX, y: t.clientY, fire: true });
-          this.input.setTouchHeld('fire', true);
-          btn.classList.add('active');
-        } else if (def.hold) {
-          this.input.setTouchHeld(act, true);
-          btn.classList.add('active');
-        } else if (def.toggle) {
-          const key = act === 'aim' ? 'aimToggled' : 'crouchToggled';
-          this[key] = !this[key];
-          this.input.setTouchHeld(act, this[key]);
-          btn.classList.toggle('active', this[key]);
-        } else if (act === 'grenade') {
-          // tap: throw; hold: next grenade kind
-          btn.classList.add('active');
-          clearTimeout(this.nadeHold);
-          this.nadeHeld = false;
-          this.nadeHold = setTimeout(() => { this.nadeHeld = true; this.input.tap('nadeCycle'); }, 380);
-        } else {
-          this.input.tap(def.act || act);
-          btn.classList.add('active');
-          setTimeout(() => btn.classList.remove('active'), 120);
+    this.el.querySelector('.tc-edge').addEventListener('touchstart',e=>{
+      e.preventDefault();
+      const t=e.changedTouches[0];
+      if(!this.edgeSwipe)this.edgeSwipe={id:t.identifier,x:t.clientX,y:t.clientY};
+    },opt);
+    for(const btn of this.el.querySelectorAll('.tc-btn')){
+      const act=btn.dataset.act;
+      btn.addEventListener('touchstart',e=>{
+        e.preventDefault();e.stopPropagation();
+        const t=e.changedTouches[0],id=t.identifier;
+        if(act==='fire'){
+          this.looks.set(id,{x:t.clientX,y:t.clientY,fire:true});
+          this.input.setTouchHeld('fire',true);
+        }else if(act==='grenade'||act==='lights'){
+          if(this.radial || this.input.wheel)return;
+          this.radial={act,id,btn,t0:performance.now(),ox:t.clientX,oy:t.clientY,x:0,y:0,touch:true};
+          if(act==='grenade')this.input.wheel=this.radial;
+        }else if(act==='aim'){
+          if(this.aimSwipe)return;
+          this.aimSwipe={id,x:t.clientX,btn};
+        }else if(act==='crouch'){
+          this.crouchToggled=!this.crouchToggled;
+          this.input.setTouchHeld(act,this.crouchToggled);
+          btn.classList.toggle('active',this.crouchToggled);
+          return;
+        }else{
+          this.input.tap(act);
+          setTimeout(()=>btn.classList.remove('active'),120);
         }
-      }, opt);
-      if (def.hold && act !== 'fire') {
-        const up = (e) => { e.preventDefault(); this.input.setTouchHeld(act, false); btn.classList.remove('active'); };
-        btn.addEventListener('touchend', up, opt);
-        btn.addEventListener('touchcancel', up, opt);
-      }
-      if (act === 'grenade') {
-        const up = (e) => {
-          e.preventDefault();
-          clearTimeout(this.nadeHold);
-          if (!this.nadeHeld) this.input.tap('grenade');
-          this.nadeHeld = true;
-          btn.classList.remove('active');
-        };
-        btn.addEventListener('touchend', up, opt);
-        btn.addEventListener('touchcancel', up, opt);
-      }
+        btn.classList.add('active');
+      },opt);
     }
 
     const onMove = (e) => {
       let handled = false;
       for (const t of e.changedTouches) {
+        const swipe=this.edgeSwipe,aim=this.aimSwipe,w=this.radial;
+        if(t.identifier===swipe?.id){
+          const rise=swipe.y-t.clientY;
+          if(!swipe.jumped && rise>27 && rise>Math.abs(swipe.x-t.clientX)){
+            swipe.jumped=true;this.input.setTouchHeld('jump',true);this.edge.classList.add('active');
+          }
+          handled=true;continue;
+        }
+        if(t.identifier===aim?.id){
+          const dx=t.clientX-aim.x;
+          if(Math.abs(dx)>25){
+            aim.dragged=true;
+            this.input.setTouchHeld('aim',true);
+            this.input.setTouchHeld('leanL',dx<0);
+            this.input.setTouchHeld('leanR',dx>0);
+          }
+          handled=true;continue;
+        }
+        if(t.identifier===w?.id){
+          const dx=t.clientX-w.ox,dy=t.clientY-w.oy;
+          const k=Math.min(1.35,90/Math.max(1,Math.hypot(dx,dy)));
+          w.x=dx*k;w.y=dy*k;
+          handled=true;continue;
+        }
         if (this.move && t.identifier === this.move.id) {
           let dx = t.clientX - this.move.ox, dy = t.clientY - this.move.oy;
           const r = this.radius * this.layoutScale;
@@ -200,7 +240,32 @@ export class TouchControls {
     };
 
     const onEnd = (e) => {
+      const canceled=e.type==='touchcancel';
       for (const t of e.changedTouches) {
+        const w=this.radial,aim=this.aimSwipe;
+        if(t.identifier===this.edgeSwipe?.id){
+          this.input.setTouchHeld('jump',false);
+          this.edge.classList.remove('active');this.edgeSwipe=null;
+        }
+        if(t.identifier===aim?.id){
+          if(!aim.dragged&&!canceled)this.aimToggled=!this.aimToggled;
+          for(const action of ['leanL','leanR'])this.input.setTouchHeld(action,false);
+          this.input.setTouchHeld('aim',this.aimToggled);
+          aim.btn.classList.toggle('active',this.aimToggled);
+          this.aimSwipe=null;
+        }
+        if(t.identifier===w?.id){
+          if(w.act==='grenade'){
+            if(canceled)this.input.wheel=null;
+            else this.input.wheelUp();
+          }else if(!canceled){
+            const dir=this.input.wheelDir(w);
+            if(dir>=0)this.input.tap(lightActions[dir]);
+            else if(performance.now()-w.t0<WHEEL_OPEN)this.input.tap('flash');
+          }
+          this.radial=null;
+          this.indicator.classList.remove('show');w.btn.classList.remove('active');
+        }
         if (this.move && t.identifier === this.move.id) {
           this.move = null;
           this.stick.style.display = 'none';
@@ -211,6 +276,7 @@ export class TouchControls {
         if (l) {
           this.looks.delete(t.identifier);
           if (l.fire) {
+            if ([...this.looks.values()].some(q=>q.fire)) continue;
             this.input.setTouchHeld('fire', false);
             this.el.querySelector('.tc-fire').classList.remove('active');
           }

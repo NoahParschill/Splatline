@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { Buckets, boxAt, setColor, worldUV, lcg } from './ViewKit.js';
 import { bakeLight } from './BakedLight.js';
+import { materialOf } from '../core/Surfaces.js';
 import { modelParts } from './ModelLib.js';
 
 export const kindOf = (min, max) => { const h = max[1] - min[1]; return min[1] > 0.05 ? 'roof' : h <= 1.1 ? 'low' : h < 2 ? 'medium' : 'tall'; };
@@ -18,7 +19,7 @@ export class Kit {
   constructor(occ, view) { this.occ = occ; this.view = view; this.s = 1; this.b = view ? new Buckets() : null; }
   get team() { return this.s > 0 ? 0 : 1; }
   mir(min, max) { return this.s > 0 ? [min, max] : [[-max[0], min[1], -max[2]], [-min[0], max[1], -min[2]]]; }
-  solid(min, max, kind = kindOf(min, max)) { const [a, b] = this.mir(min, max); this.occ.add(new THREE.Vector3(...a), new THREE.Vector3(...b), kind); }
+  solid(min, max, kind = kindOf(min, max)) { const [a, b] = this.mir(min, max); return this.occ.add(new THREE.Vector3(...a), new THREE.Vector3(...b), kind); }
   round(x, z, r, h) { this.occ.addCentered(x * this.s, z * this.s, r * 2, h, r * 2, 'can'); }
   // A wide cylinder as three overlapping boxes (an octagon inside the circle) so that paint lands
   // on its surface and not in the air off the corners of one square box.
@@ -67,7 +68,14 @@ export class Kit {
   }
   // a box drawn with material `key`; solid unless o.solid === false
   box(min, max, key, col, o = {}) {
-    if (o.solid !== false) this.solid(min, max, o.kind);
+    if (o.solid !== false) this.solid(min, max, o.kind).finish = key;
+    else if (!this.view && max[1]-min[1]<=.18 && max[0]-min[0]>.4 && max[2]-min[2]>.4) {
+      const type=materialOf(key);
+      if(type){
+        const [a,b]=this.mir(min,max);
+        (this.occ.floorFinishes??=[]).push({a,b,type});
+      }
+    }
     if (!this.view) return null;
     const g = boxAt(min, max, o.seg ?? 1);
     worldUV(g, o.uv ?? 2);
@@ -103,12 +111,28 @@ export const turn = (g, nx, nz) => g.rotateY(Math.atan2(nx, nz));
 
 // Soft contact shadows and shade under roofs, from the collision boxes (for outdoor maps).
 export function boxAO(boxes, { floorK = 0.4, roofK = 0.62 } = {}) {
-  const floor = boxes.filter((b) => b.min.y < 0.05);
-  const raised = boxes.filter((b) => b.min.y >= 0.05 && b.min.y < 9);
+  // Index footprints once, including the complete falloff of each shadow.
+  const cells = new Map();
+  const cell = v => Math.floor(v / 5);
+  const key = (i, j) => i * 65536 + j;
+  for (const b of boxes) {
+    if (b.min.y >= 9) continue;
+    const floor = b.min.y < 0.05, margin = floor ? 2.6 : 2;
+    for (let i = cell(b.min.x - margin); i <= cell(b.max.x + margin); i++) {
+      for (let j = cell(b.min.z - margin); j <= cell(b.max.z + margin); j++) {
+        const id = key(i, j);
+        if (!cells.has(id)) cells.set(id, { floor: [], raised: [] });
+        const bin = cells.get(id);
+        (floor ? bin.floor : bin.raised).push(b);
+      }
+    }
+  }
   const ss = (a, b, t) => { const k = Math.max(0, Math.min(1, (t - a) / (b - a))); return k * k * (3 - 2 * k); };
   return (x, y, z, nx, ny) => {
+    const bin = cells.get(key(cell(x), cell(z)));
+    if (!bin) return ny < -0.5 ? 0.8 : 1;
     let f = 1;
-    for (const b of floor) {
+    for (const b of bin.floor) {
       if (b.max.y <= y + 0.02 || y > b.max.y + 0.3) continue;
       const dx = Math.max(b.min.x - x, 0, x - b.max.x), dz = Math.max(b.min.z - z, 0, z - b.max.z);
       if (dx > 2.6 || dz > 2.6) continue;
@@ -116,7 +140,7 @@ export function boxAO(boxes, { floorK = 0.4, roofK = 0.62 } = {}) {
       if (ny > 0.5) f *= 1 - floorK + floorK * ss(0, 0.35 + 0.3 * h, d);
       else if (d > 0.05) f *= 0.84 + 0.16 * ss(0, 0.4 + 0.3 * h, d + Math.max(0, y) * 0.5);
     }
-    for (const b of raised) {
+    for (const b of bin.raised) {
       if (y >= b.min.y - 0.01) continue;
       const k = Math.min(x - b.min.x, b.max.x - x, z - b.min.z, b.max.z - z);
       if (k < -2) continue;

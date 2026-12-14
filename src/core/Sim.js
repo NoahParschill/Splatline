@@ -1,9 +1,11 @@
+import { Kayak } from '../world/Kayak.js';
 // Renderer-free, deterministic game simulation (fixed dt + seeded RNG).
 // Runs identically in the browser, in headless mode and in Node tests.
 // Teams: team 0 = 1..4 humans (or a bot in botVsBot mode), team 1 = 1..6 bots. With teamSize n (1..6)
 // team 1 is n bots and team 0 the humans plus bot teammates up to n (6 against 6 = 12 players).
 // Humans can join and leave a running match (multiplayer rooms): a joiner enters play at the next
 // round start. The map's secrets (switches, passages, traps) are stepped here too (world/Secrets.js).
+import { Undercover, slotsFor } from './Undercover.js';
 import * as THREE from 'three';
 import { Events } from './Events.js';
 import { Rng } from './Rng.js';
@@ -15,6 +17,19 @@ import { NavGrid } from '../ai/Skills.js';
 import { AIController } from '../ai/AIController.js';
 import { Squad } from '../ai/Squad.js';
 import { Points } from '../ui/Points.js';
+import { Streaks } from './Streaks.js';
+
+function tags(seed) {
+  const names = [...BOT_NAMES, 'vanta','moin','puddle','nixie','Nebel','Toast','fika','Pixxel','SubLime','Mikael','Nori','Lynx','Runa','Wolke','Kyro','Alva','ElCap','Sisu','timo','Fuchs','cherry','flux','tilt','Jelly','Koala','Kivi','Gizmo','Koda'];
+  let x=seed|0;
+  const rand=n=>((x=(Math.imul(x,1664525)+1013904223)>>>0)>>>8)%n;
+  const result=[];
+  while(names.length) {
+    const tag=names.splice(rand(names.length),1)[0], n=rand(99)+1;
+    result.push([tag,tag+n,tag+'_'+n,'[PX]'+tag,tag.toLowerCase()+n,'x'+tag+'x',tag+'.gg','[FI]'+tag][rand(8)].slice(0,12));
+  }
+  return result;
+}
 import { PAINT_COLORS, BOT_NAMES, MAX_HUMANS, MAX_BOTS } from '../world/Materials.js';
 import { BOUNCE_CHANCE, BLOCK_CHANCE, HEAD_MUL, GRENADE_DAMAGE } from '../weapon/Guns.js';
 import { Pickups, POWER } from './Pickups.js';
@@ -46,21 +61,26 @@ export function emptyCmd(yaw = 0, pitch = 0) {
 }
 
 export class Sim {
-  constructor({ seed = 1234, botVsBot = false, difficulty = 'normal', bots = 1, teamSize = 0, humans = null, mode = 'coop', ffaTarget = FFA.target, map = 'yard', hitMode = 'one', powerups = true } = {}) {
+  constructor({ seed = 1234, tagSeed = seed, botVsBot = false, difficulty = 'normal', bots = 1, teamSize = 0, humans = null, mode = 'coop', caseSize = 6, ffaTarget = FFA.target, map = 'yard', hitMode = 'one', powerups = true, revives = true } = {}) {
     const aiSkill = DIFFICULTY[difficulty].skill;
     this.aiSkill = aiSkill;
-    this.mode = mode === 'ffa' ? 'ffa' : 'coop';
-    const ffa = this.mode === 'ffa';
+    this.mode = ['ffa','undercover'].includes(mode) ? mode : 'coop';
+    this.caseGame = this.mode === 'undercover' ? new Undercover(this) : null;
+    const ffa = this.mode !== 'coop'; // independent spawn slots and public colours
     this.seed = seed;
+    this.streaks = new Streaks();
+    this.tags = tags(tagSeed);
     this.rng = new Rng(seed);
     this.events = new Events();
     this.arena = createArena(map);
     this.map = this.arena.map;
+    this.kayak = this.map === 'sweden' ? new Kayak() : null;
     this.occ = this.arena.occluders;
     this.nav = new NavGrid(this.occ);
     this.secrets = this.arena.secrets ?? null;
     if (this.secrets) this.secrets.onGate = (p, closed) => this.nav.setGate(p.box, closed);
     this.ballistics = new Ballistics(this.occ, this.events);
+    if (this.kayak) this.ballistics.onSceneryHit = (a,b,limit) => this.kayak.tryHit(a,b,limit,this.time);
     this.grenades = new Grenades(this.occ, this.events, this.rng.fork(11));
     this.spawnRng = this.rng.fork(12);
     this.time = 0;
@@ -73,14 +93,15 @@ export class Sim {
     this.bounceRng = this.rng.fork(9);
     this.blockRng = this.rng.fork(11);
     this.splats = 0;
+    this.revives = !this.caseGame && revives !== false;
     this.hitMode = hitMode === 'hp' ? 'hp' : 'one';     // one broken ball = out, or 100 HP
     this.pickups = new Pickups(this.arena, this.ffaSpots(), this.rng.fork(13));
-    this.pickups.enabled = powerups !== false;
+    this.pickups.enabled = !this.caseGame && powerups !== false;
 
     // co-op: humans = team 0 vs bots = team 1. FFA: every player is its own team (team = id).
     // teamSize n (1-6): BRAVO is n bots, ALPHA the humans plus bot teammates up to n; 0 = classic (the
     // humans against `bots` bots). Enemy bots come first in the player list, teammates after them.
-    this.slots = ffaSlots(this.arena.large);
+    this.slots = this.caseGame ? slotsFor(caseSize) : ffaSlots(this.arena.large);
     const humanList = (humans && humans.length ? humans : [{ name: 'You' }]).slice(0, ffa ? this.slots : MAX_HUMANS);
     this.teamSize = ffa ? 0 : Math.max(0, Math.min(6, teamSize | 0));
     const foes = this.teamSize || Math.max(1, Math.min(MAX_BOTS, bots | 0));
@@ -92,10 +113,11 @@ export class Sim {
       a.human = true;
       this.players.push(a);
     });
+    this.tags = this.tags.filter(n => !this.players.some(p=>p.name===n));
     const nh = this.players.length;
     for (let i = 0; i < this.botCount; i++) {
       const team = ffa ? nh + i : i < foes ? 1 : 0;
-      this.players.push(new Actor({ id: nh + i, team, name: BOT_NAMES[i], color: this.freeColor(false), kit: this.arena.kit, rng: this.rng.fork(i === 0 ? 2 : 20 + i) }));
+      this.players.push(new Actor({ id: nh + i, team, name: this.tags[i], color: this.freeColor(false), kit: this.arena.kit, rng: this.rng.fork(i === 0 ? 2 : 20 + i) }));
     }
     this.points = new Points(this.players.length, { mode: this.mode, target: ffaTarget });
     const enemiesOf = (actor) => this.players.filter((p) => p.team !== actor.team);
@@ -131,7 +153,7 @@ export class Sim {
   get humans() { return this.players.filter((p) => p.human && !p.left); }
   get active() { return this.players.filter((p) => !p.left); }
   // most humans this match takes: all slots in free for all, else the team size (or 4)
-  get humanCap() { return this.ffa ? this.slots : this.teamSize ? Math.min(MAX_HUMANS, this.teamSize) : MAX_HUMANS; }
+  get humanCap() { return (this.ffa || this.caseGame) ? this.slots : this.teamSize ? Math.min(MAX_HUMANS, this.teamSize) : MAX_HUMANS; }
 
   // A paint colour nobody uses yet: humans take the human palette first, bots the bot palette
   // (past the 4 human colours, free for all with 12 slots, they borrow bot colours).
@@ -155,7 +177,7 @@ export class Sim {
     a.ceiling = this.arena.ceiling ?? 14;
     a.bench(this.time);
     a.joining = true;
-    const sp = this.arena.spawns.find((s) => s.team === (this.ffa ? 0 : a.team));
+    const sp = this.arena.spawns.find((s) => s.team === (this.ffa || this.caseGame ? 0 : a.team));
     a.pos.copy(sp.pos); a.prevPos.copy(sp.pos); a.yaw = sp.yaw;
     this.players.push(a);
     this.points.addPlayer();
@@ -168,18 +190,19 @@ export class Sim {
   addHuman(name) {
     const humans = this.humans;
     if (humans.length >= this.humanCap) return null;
-    const full = this.ffa ? this.active.length >= this.slots : this.teamSize && this.active.filter((p) => p.team === 0).length >= this.teamSize;
+    const full = (this.ffa || this.caseGame) ? this.active.length >= this.slots : this.teamSize && this.active.filter((p) => p.team === 0).length >= this.teamSize;
     if (full) {
-      const bots = this.active.filter((p) => !p.human && (this.ffa || p.team === 0));
+      const bots = this.active.filter((p) => !p.human && (this.ffa || this.caseGame || p.team === 0));
       this.removeBot(bots.find((b) => !b.alive) || bots[bots.length - 1]);
     }
     const color = this.freeColor(true);
     const id = this.players.length;
-    const a = new Actor({ id, team: this.ffa ? id : 0, name: name || `Player ${humans.length + 1}`, color, kit: this.arena.kit, rng: this.rng.fork(60 + id) });
+    const a = new Actor({ id, team: this.ffa || this.caseGame ? id : 0, name: name || `Player ${humans.length + 1}`, color, kit: this.arena.kit, rng: this.rng.fork(60 + id) });
     a.human = true;
     this._join(a);
     this.cmds.set(id, emptyCmd(a.yaw));
     this.events.emit('playerJoin', { actor: a });
+    if(this.caseGame && this.time-this.roundStartTime<25 && this.roundOverAt<0) this.startRound();
     return a;
   }
 
@@ -195,15 +218,15 @@ export class Sim {
     this.roundCheckPending = true;
     this.events.emit('playerLeave', { actor: a });
     if (this.humans.length === 0) return;
-    if (this.ffa ? this.active.length < this.slots : this.teamSize && this.active.filter((p) => p.team === 0).length < this.teamSize) this.addBot(0);
+    if ((this.ffa || this.caseGame) ? this.active.length < this.slots : this.teamSize && this.active.filter((p) => p.team === 0).length < this.teamSize) this.addBot(0);
   }
 
   // team: the side of a new bot in team mode (1 = BRAVO, the default; 0 = a teammate of the humans)
   addBot(team = 1) {
     const taken = new Set(this.active.map((p) => p.name));
-    const i = Math.max(0, BOT_NAMES.findIndex((n) => !taken.has(n)));
+    const i = Math.max(0, this.tags.findIndex((n) => !taken.has(n)));
     const id = this.players.length;
-    const a = new Actor({ id, team: this.ffa ? id : team, name: BOT_NAMES[i], color: this.freeColor(false), kit: this.arena.kit, rng: this.rng.fork(80 + id) });
+    const a = new Actor({ id, team: this.ffa || this.caseGame ? id : team, name: this.tags[i], color: this.freeColor(false), kit: this.arena.kit, rng: this.rng.fork(80 + id) });
     this._join(a);
     const enemies = this.players.filter((p) => p !== a && p.team !== a.team);
     const c = new AIController(this, a, enemies, this.rng.fork(90 + id), { skill: this.aiSkill });
@@ -276,7 +299,7 @@ export class Sim {
   // not in the line of sight of an enemy that has already been placed.
   pickSpawns() {
     const used = new Set();
-    if (this.ffa) {
+    if (this.ffa || this.caseGame) {
       const out = new Map();
       for (const p of this.active) { const sp = this.pickFfaSpawn(p, used); used.add(sp.index); out.set(p, sp); }
       return out;
@@ -310,8 +333,10 @@ export class Sim {
     }
     this.ballistics.clear();
     this.grenades.clear();
+    this.streaks.reset(this.players, this.ffa || !this.tick);
     this.secrets?.reset();
     this.pickups.reset(this.time);
+    this.caseGame?.start();
     for (const c of this.ai) c.reset();
     this.roundOverAt = -1;
     this.roundStartTime = this.time;
@@ -355,7 +380,7 @@ export class Sim {
     target.armor -= soak; amount -= soak;
     target.hp -= amount;
     target.lastDamage = this.time;
-    shooter.stats.damage = (shooter.stats.damage || 0) + amount + soak;
+    if (shooter !== target) shooter.stats.damage = (shooter.stats.damage || 0) + amount + soak;
     if (target.hp > 0.5) {
       this.events.emit('damage', { target, shooter, zone, point, amount: Math.round(amount + soak), hp: Math.round(target.hp), armor: Math.round(target.armor) });
       if (ball) this.notifyNear(point, ball);
@@ -402,14 +427,20 @@ export class Sim {
   }
 
   eliminate(target, shooter, zone, point, dir) {
+    const friendly=this.caseGame?.friendly(target,shooter);
+    this.caseGame?.witness(target, shooter, zone);
+    this.streaks.score(target,shooter,this);
     target.eliminate(this.time);
-    if (!this.ffa && this.aliveCount(target.team) > 0) { target.downed = true; target.downUntil = this.time + REVIVE.bleed; target.reviveT = 0; }
-    if (zone !== 'trap') shooter.stats.hits++;
-    shooter.stats.eliminations++;
+    if (this.revives && !this.ffa && this.aliveCount(target.team) > 0) { target.downed = true; target.downUntil = this.time + REVIVE.bleed; target.reviveT = 0; }
+    if (shooter !== target && !friendly) {
+      if (zone !== 'trap') shooter.stats.hits++;
+      shooter.stats.eliminations++;
+    }
     target.splats.push({ point: point.clone(), local: point.clone().sub(target.pos), color: shooter.color, zone });
     const how = zone === 'head' ? ' (head)' : zone === 'grenade' ? ' (grenade)' : zone === 'trap' ? ' (trap)' : '';
-    this.points.onHit(shooter.id, zone, this.time, `${shooter.name} ✹ ${target.name}${how}`, target.id);
-    this.events.emit('elimination', { target, shooter, zone, point, dir });
+    if(!friendly) this.points.onHit(shooter.id, zone, this.time, `${shooter.name} ✹ ${target.name}${how}`, target.id);
+    this.events.emit('elimination', { target, shooter, zone, point, dir, friendly });
+    if(friendly)this.caseGame.penalty(shooter,target);
     if (this.ffa) {
       target.respawnAt = this.time + FFA.respawn;
       if (this.matchOverAt < 0 && this.points.kills[shooter.id] >= this.points.target) {
@@ -441,7 +472,7 @@ export class Sim {
   }
 
   checkRoundEnd() {
-    if (this.ffa || this.roundOverAt >= 0) return;
+    if (this.ffa || this.caseGame || this.roundOverAt >= 0) return;
     const a0 = this.aliveCount(0), a1 = this.aliveCount(1);
     if (a0 > 0 && a1 > 0) return;
     const winner = a0 > 0 ? 0 : a1 > 0 ? 1 : -1;
@@ -487,9 +518,14 @@ export class Sim {
 
   step(dt) {
     this.time += dt;
+    this.kayak?.tick(this.time);
     this.tick++;
     if (this.occ.doors.length) this.occ.updateDoors(this.players);
 
+    if(this.caseGame && this.roundOverAt>=0){
+      if(this.time>=this.roundOverAt)this.startRound();
+      return;
+    }
     // 1. commands
     const cmds = this.players.map((p) => {
       const c = this.controllerFor(p);
@@ -503,7 +539,7 @@ export class Sim {
       if (this.netInputs && p.human) { this.tickQueued(p, dt); continue; }
       this.tickActor(p, cmds[i], dt);
     }
-    for (const h of this.cmds.values()) { h.jump = false; h.reload = false; h.nextWeapon = false; h.weaponSlot = -1; h.grenade = false; h.nadeType = -1; h.slide = false; }
+    for (const h of this.cmds.values()) { h.scan = h.drone = h.rain = h.intercept = false; h.jump = false; h.reload = false; h.nextWeapon = false; h.weaponSlot = -1; h.grenade = false; h.nadeType = -1; h.slide = false; }
 
     // 3. projectiles and grenades
     if (this.lagHist) this._recordLagHistory();
@@ -517,12 +553,14 @@ export class Sim {
       }
     }
     this.grenades.step(dt, this.players, (ev) => this.onBurst(ev));
+    this.streaks.step(this,dt);
     this.secrets?.step(this);
     this.pickups.step(this.time, this.players, (a, type, spot) => this.givePower(a, type, spot));
-    if (!this.ffa) this.stepRevives(dt);
+    if (this.revives && !this.ffa) this.stepRevives(dt);
     for (const s of this.squads) s.share(this.time);
     if (this.roundCheckPending) { this.roundCheckPending = false; this.checkRoundEnd(); }
 
+    if (this.caseGame) { this.caseGame.tick(); return; }
     // 4. FFA: respawns, match restart after a win
     if (this.ffa) {
       this.respawnDue();
@@ -550,6 +588,7 @@ export class Sim {
     const spawn = (dir) => { const b = this.ballistics.spawn(actor, shot.origin, dir, shot.speed, actor.color); if (rewind) b.rewind = rewind; return b; };
     const ball = spawn(shot.dir);
     const extra = shot.pellets ? shot.pellets.map((dir) => ({ dir, ball: spawn(dir) })) : null;   // pellet shotgun
+    this.caseGame?.talk.observeShot(actor,shot.dir);
     this.events.emit('shot', { actor, origin: shot.origin, dir: shot.dir, ball, extra });
     // sound for the other side's bots
     for (const c of this.ai) if (c.self.team !== actor.team) c.perception.onSound(actor.pos, actor.gun.sound, this.time);
@@ -674,7 +713,9 @@ export class Sim {
   }
 
   tickActor(p, cmd, dt) {
+    if(this.caseGame) cmd=this.caseGame.command(p,cmd);
     const shot = p.tick(cmd, dt, this.occ, this.time);
+    this.streaks.use(this,p,cmd);
     if (shot) this.fire(p, shot);
     if (p.throwRequest) {
       // second line of defence (online): never more throws than the cooldown allows

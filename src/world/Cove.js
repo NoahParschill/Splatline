@@ -13,6 +13,7 @@ import * as THREE from 'three';
 import { Occluders } from './Occluders.js';
 import { boxAt, worldUV, canvasTexture, lcg } from './ViewKit.js';
 import { bakedMaterial } from './BakedLight.js';
+import { cloudSky } from './OutdoorSky.js';
 import { Kit, darken, at, colored, face, boxAO, buildBuckets, skyDome } from './MapKit.js';
 import { modelGroup } from './ModelLib.js';
 
@@ -221,6 +222,9 @@ function log(K, x0, x1, z) {
 function chest(K, x0, z0, x1, z1) {
   K.solid([x0, 0, z0], [x1, 0.8, z1], 'low');
   if (!K.view) return;
+  if (K.model('detail_chest', (x0 + x1) / 2, 0, (z0 + z1) / 2, {
+    wood: ['wood', 0x804823, 1], iron: ['metal', 0x3a3a3a], brass: ['gold', 0xe9b84f],
+  }, 0, [x1 - x0, 1, z1 - z0])) return;
   K.box([x0, 0, z0], [x1, 0.55, z1], 'wood', 0x6a3a1a, { solid: false, uv: 1 });
   K.geo('wood', colored(new THREE.CylinderGeometry((z1 - z0) / 2, (z1 - z0) / 2, x1 - x0, 12, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateX(-Math.PI / 2).translate((x0 + x1) / 2, 0.55, (z0 + z1) / 2), 0x6a3a1a));
   for (const x of [x0 + 0.15, x1 - 0.15]) K.box([x - 0.05, 0, z0 - 0.01], [x + 0.05, 0.56, z1 + 0.01], 'metal', 0x3a3a3a, { solid: false });
@@ -609,7 +613,7 @@ function coveMaterials() {
     fire: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
     glow: new THREE.MeshBasicMaterial({ map: T.flag, vertexColors: true, transparent: true, alphaTest: 0.3 }),
     buoy: new THREE.MeshStandardMaterial({ roughness: 0.4 }),
-    sea: new THREE.MeshStandardMaterial({ map: T.waves, color: 0x2a7a8a, roughness: 0.15, metalness: 0.3, transparent: true, opacity: 0.88, depthWrite: false }),
+    sea: new THREE.MeshStandardMaterial({ map: T.waves, bumpMap: T.waves, bumpScale: 0.075, color: 0x319fa5, roughness: 0.19, metalness: 0.15, transparent: true, opacity: 0.88, depthWrite: false }),
     foam: new THREE.MeshBasicMaterial({ map: T.foam, transparent: true, depthWrite: false, opacity: 0.8 }),
     sky: new THREE.MeshBasicMaterial({ map: T.sky, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false }),
     flame: new THREE.MeshBasicMaterial({ map: T.flame, color: 0xffa040, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }),
@@ -646,7 +650,8 @@ export function buildCoveView(arena) {
   {
     const n = 200, pos = [], uv = [], idx = [];
     for (let i = 0; i <= n; i++) {
-      const a = (i / n) * Math.PI * 2, [x0, z0] = shore(a, 0.93), [x1, z1] = shore(a, 1.03);
+      const a = (i / n) * Math.PI * 2, spray = 0.026 * Math.sin(a * 31) + 0.014 * Math.cos(a * 53);
+      const [x0, z0] = shore(a, 0.91 + spray), [x1, z1] = shore(a, 1.045 + spray);
       pos.push(x0, 0.075, z0, x1, 0.075, z1); uv.push(0.15, i * 0.6, 0.85, i * 0.6);
       if (i < n) idx.push(i * 2, i * 2 + 2, i * 2 + 1, i * 2 + 1, i * 2 + 2, i * 2 + 3);
     }
@@ -735,9 +740,9 @@ export function buildCoveView(arena) {
     ghost.rotation.y = Math.PI / 2;
   };
   const env = {
-    background: 0xf0a070, fog: { color: 0xf0b088, near: 50, far: 200 }, exposure: 1.05,
-    hemi: { sky: 0x9ab0d8, ground: 0x8a6a4a, intensity: 1.0 },
-    sun: { color: 0xffb070, intensity: 3.4, dir: SUN_DIR, dist: 100, box: [-50, 50, 44, -44], near: 30, far: 200, bias: -0.0006, normalBias: 0.04, needsShadow: true },
+    background: 0xf0a070, fog: { color: 0xefac8b, near: 20, far: 132 }, exposure: 1.05,
+    hemi: { sky: 0xa4c5ef, ground: 0xd2976a, intensity: 1.18 },
+    sun: { color: 0xffb070, intensity: 3.4, dir: SUN_DIR, dist: 100, box: [-50, 50, 44, -44], near: 30, far: 200, bias: -0.0006, normalBias: 0.04, needsShadow: true, key: true },
     fill: { color: 0x8aa8ff, intensity: 0.4, pos: [30, 25, -20] },
     lamps: [],
     decalAmbient: 1,
@@ -826,8 +831,21 @@ function textures() {
   }, { repeat: false });
   T.waves = canvasTexture(256, 256, (g, w, h) => {
     const rnd = lcg(13);
-    g.fillStyle = '#c8e0e0'; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 90; i++) { g.strokeStyle = `rgba(255,255,255,${0.15 + rnd() * 0.3})`; g.lineWidth = 1 + rnd() * 2; g.beginPath(); const x = rnd() * w, y = rnd() * h; g.moveTo(x, y); g.quadraticCurveTo(x + 10, y - 4, x + 24 + rnd() * 20, y); g.stroke(); }
+    g.fillStyle = '#bad6d9'; g.fillRect(0, 0, w, h);
+    // Intersecting wave trains. Use matching heights at both ends of a tile.
+    for (let i = 0; i < 62; i++) {
+      const p = rnd() * 6.28, q = rnd() * 6.28;
+      g.lineWidth = 1 + rnd() * 1.6;
+      g.strokeStyle = i % 2 ? 'rgba(255,248,213,0.42)' : 'rgba(35,90,120,0.28)';
+      for (const offset of [-h, 0, h]) {
+        g.beginPath();
+        for (let x = 0; x <= w; x += 2) {
+          const a = x * Math.PI * 2 / w;
+          g.lineTo(x, offset + i * h / 62 + Math.sin(a * 3 + p) * 3 + Math.sin(a * 8 + q) * 1.6);
+        }
+        g.stroke();
+      }
+    }
   });
   T.foam = canvasTexture(64, 256, (g, w, h) => {
     const rnd = lcg(17);
@@ -839,17 +857,24 @@ function textures() {
     gr.addColorStop(0, 'rgba(255,240,180,1)'); gr.addColorStop(0.4, 'rgba(255,140,40,0.8)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = gr; g.beginPath(); g.moveTo(w / 2, 0); g.quadraticCurveTo(w, h * 0.7, w / 2, h); g.quadraticCurveTo(0, h * 0.7, w / 2, 0); g.fill();
   }, { repeat: false });
-  T.sky = canvasTexture(1024, 512, (g, w, h) => {
+  T.sky = canvasTexture(2048, 1024, (g, w, h) => {
     const gr = g.createLinearGradient(0, 0, 0, h);
     gr.addColorStop(0, '#2a3a78'); gr.addColorStop(0.28, '#8a7ab0'); gr.addColorStop(0.42, '#f08a5a'); gr.addColorStop(0.49, '#ffc070'); gr.addColorStop(0.5, '#3a6a8a'); gr.addColorStop(1, '#1a4a5a');
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
-    const u = ((Math.atan2(SUN_DIR.z, -SUN_DIR.x) / (2 * Math.PI)) + 1) % 1, v = Math.acos(SUN_DIR.y) / Math.PI;
-    blob(g, u * w, v * h, 300, 'rgba(255,170,90,0.6)');
-    blob(g, u * w, v * h, 70, 'rgba(255,240,200,0.95)');
-    g.fillStyle = '#fff2c8'; g.beginPath(); g.arc(u * w, v * h, 16, 0, 7); g.fill();
-    const rnd = lcg(19);
-    for (let i = 0; i < 60; i++) { const x = rnd() * w, y = h * (0.15 + rnd() * 0.28), r = 20 + rnd() * 60; blob(g, x, y, r, `rgba(255,${130 + rnd() * 60 | 0},${110 + rnd() * 40 | 0},${0.2 + rnd() * 0.25})`); }
-    g.fillStyle = 'rgba(255,200,120,0.5)'; g.fillRect(u * w - 30, h * 0.5, 60, h * 0.12);   // sun glitter on the sea
+    cloudSky(g, w, h, SUN_DIR, { seed: 19, shade: [145, 85, 125], light: [255, 195, 139], cover: 0.49, stretch: 3.2, radius: 0.024 });
+    // Small chains of distant volcanic islands beyond the buoys.
+    for (const [u, span, height] of [[0.17, 0.10, 0.033], [0.29, 0.045, 0.019], [0.55, 0.09, 0.05], [0.76, 0.08, 0.026], [0.94, 0.04, 0.018]]) {
+      const haze = g.createLinearGradient(0, h * 0.45, 0, h * 0.501);
+      haze.addColorStop(0, '#735575'); haze.addColorStop(1, '#c58a80');
+      g.fillStyle = haze;
+      g.beginPath();
+      for (let i = 0; i <= 160; i++) {
+        const t = i / 160;
+        const ridge = 0.73 + 0.19 * Math.cos(t * 19 + u * 15) + 0.09 * Math.sin(t * 33) + 0.03 * Math.cos(t * 78);
+        g.lineTo(w * (u + (t - 0.5) * span), h * (0.5 - height * Math.sin(t * Math.PI) * ridge));
+      }
+      g.fill();
+    }
   }, { repeat: false });
   return T;
 }

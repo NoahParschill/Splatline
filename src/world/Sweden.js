@@ -8,11 +8,14 @@
 // Point-symmetric: everything is built once in the north half (MapKit.Kit, s = 1) and mirrored by
 // s = -1; the canal crossings are absolute, because both halves share them.
 import * as THREE from 'three';
+import { kayakView } from './KayakView.js';
+import { channel } from './Kayak.js';
 import { Occluders } from './Occluders.js';
 import { Secrets } from './Secrets.js';
 import { SecretsView } from './SecretsView.js';
 import { setColor, worldUV, canvasTexture, lcg } from './ViewKit.js';
 import { bakedMaterial } from './BakedLight.js';
+import { cloudSky } from './OutdoorSky.js';
 import {
   Kit, boxAO, buildBuckets, skyDome, quad, tri, panel, at, colored, turn, cyl,
   darken, lighten, mergeGeos as merge,
@@ -37,16 +40,18 @@ export function swedenWater(x, z) {
   return 0.5 + 0.06 * Math.cos(x * 0.31 + z * 0.7);
 }
 
-const RED = 0x8e3024, RED_D = 0x6d241b, WHITE = 0xf0ebdc, ROOF = 0x512d24;
+const RED = 0xbb4835, RED_D = 0x973329, WHITE = 0xf0ebdc, ROOF = 0x795044;
 const WOOD = 0x8a6c46, WOOD_D = 0x5d4631, WOOD_L = 0xb39262;
 const STONE = 0x8d8b80, MOSS = 0x627746, HAY = 0xc3a65c, GRASS = 0x708a49;
 const DIRT = 0x8a7352, LEAF = 0x6a9448, BIRCHLEAF = 0x9cbc5c;
 
 // ------------------------------------------------------------------ textures
 function textures() {
+  // Vertex colours already carry the full albedo. Keep the texture palette light so e.g.
+  // Falun red on a red board and pine green on pine needles don't turn almost black.
   const grass = canvasTexture(512, 512, (g, w, h) => {
     const r = lcg(11);
-    g.fillStyle = '#5c7a3b'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#d6e8ac'; g.fillRect(0, 0, w, h);
     for (let i = 0; i < 9000; i++) {
       const x = r() * w, y = r() * h, k = r();
       g.strokeStyle = k > 0.72 ? `rgba(132,158,74,${0.25 + r() * 0.35})`
@@ -62,7 +67,7 @@ function textures() {
   });
   const dirt = canvasTexture(256, 256, (g, w, h) => {
     const r = lcg(21);
-    g.fillStyle = '#8a7352'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#f2e3cc'; g.fillRect(0, 0, w, h);
     for (let i = 0; i < 2400; i++) {
       const x = r() * w, y = r() * h, s = 0.6 + r() * 2.4;
       g.fillStyle = r() > 0.55 ? `rgba(112,88,60,${0.3 + r() * 0.4})` : `rgba(174,153,116,${0.2 + r() * 0.35})`;
@@ -75,7 +80,7 @@ function textures() {
   });
   const gravel = canvasTexture(256, 256, (g, w, h) => {
     const r = lcg(31);
-    g.fillStyle = '#8c8878'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#dedbd1'; g.fillRect(0, 0, w, h);
     for (let i = 0; i < 1800; i++) {
       const x = r() * w, y = r() * h, s = 1 + r() * 4;
       const c = 105 + (r() * 70) | 0;
@@ -85,10 +90,10 @@ function textures() {
   });
   const rock = canvasTexture(256, 256, (g, w, h) => {
     const r = lcg(41);
-    g.fillStyle = '#807d72'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#dedad0'; g.fillRect(0, 0, w, h);
     for (let i = 0; i < 700; i++) {
       const x = r() * w, y = r() * h, s = 3 + r() * 18;
-      g.fillStyle = r() > 0.5 ? `rgba(112,110,102,${0.2 + r() * 0.3})` : `rgba(158,154,140,${0.15 + r() * 0.25})`;
+      g.fillStyle = r() > 0.5 ? `rgba(135,135,133,${0.2 + r() * 0.3})` : `rgba(250,248,241,${0.15 + r() * 0.25})`;
       g.beginPath(); g.ellipse(x, y, s, s * 0.6, r() * 3, 0, 7); g.fill();
     }
     for (let i = 0; i < 90; i++) {
@@ -96,33 +101,63 @@ function textures() {
       g.beginPath(); g.moveTo(r() * w, r() * h); g.lineTo(r() * w, r() * h); g.stroke();
     }
   });
+  // Paper birch: broken lenticels and peeling curls on the bark itself.
+  const birch = canvasTexture(256, 512, (g, w, h) => {
+    const r = lcg(517);
+    g.fillStyle = '#fff9ee';
+    g.fillRect(0,0,w,h);
+    for (let i=0;i<580;i++) {
+      const x=r()*w, y=r()*h, width=3+r()*56;
+      g.fillStyle = i%2 ? 'rgba(107,88,69,.09)' : 'rgba(200,191,168,.21)';
+      g.fillRect(x,y,width,1+r()*6);
+    }
+    for (let i=0;i<94;i++) {
+      const x=r()*w, y=r()*h, size=i%7===0 ? 14+r()*18 : 2+r()*13;
+      const rise=size*(.05+r()*.26);
+      for(const u of [x-w,x,x+w]) {
+        g.fillStyle = i%7===0 ? '#544e49' : '#81786d';
+        g.beginPath();
+        g.moveTo(u-size,y);
+        g.quadraticCurveTo(u,y-rise,u+size,y-.6);
+        g.lineTo(u+size*.23,y+rise*.35);
+        g.lineTo(u-size*.1,y+rise);
+        g.closePath();
+        g.fill();
+        if (i%7===0) {
+          g.fillStyle='#b4a694';
+          g.fillRect(u-size*.85,y+rise+1,size*1.65,1.3);
+          g.fillRect(u+size*.27,y-4,size*.79,1.6);
+        }
+      }
+    }
+  });
   const bark = canvasTexture(128, 256, (g, w, h) => {
     const r = lcg(51);
-    g.fillStyle = '#5f4b37'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#efeae3'; g.fillRect(0, 0, w, h);
     for (let i = 0; i < 260; i++) {
       const x = r() * w;
-      g.strokeStyle = r() > 0.5 ? `rgba(46,35,25,${0.25 + r() * 0.4})` : `rgba(132,104,74,${0.2 + r() * 0.3})`;
+      g.strokeStyle = r() > 0.5 ? `rgba(98,86,74,${0.1 + r() * 0.35})` : `rgba(255,244,232,${0.2 + r() * 0.3})`;
       g.lineWidth = 1 + r() * 4;
       g.beginPath(); g.moveTo(x, 0); g.lineTo(x + (r() - 0.5) * 10, h); g.stroke();
     }
   });
   const needles = canvasTexture(256, 256, (g, w, h) => {
     const r = lcg(61);
-    g.fillStyle = '#2f4a2c'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#c9e6bd'; g.fillRect(0, 0, w, h);
     for (let i = 0; i < 5000; i++) {
       const x = r() * w, y = r() * h;
-      g.strokeStyle = r() > 0.45 ? `rgba(64,94,50,${0.4 + r() * 0.4})` : `rgba(39,62,36,${0.4 + r() * 0.4})`;
+      g.strokeStyle = r() > 0.45 ? `rgba(237,255,170,${0.4 + r() * 0.4})` : `rgba(104,138,88,${0.4 + r() * 0.4})`;
       g.lineWidth = 0.8;
       g.beginPath(); g.moveTo(x, y); g.lineTo(x + (r() - 0.5) * 7, y + 2 + r() * 4); g.stroke();
     }
   });
   const wood = canvasTexture(256, 256, (g, w, h) => {
     const r = lcg(71);
-    g.fillStyle = '#9a7a50'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#f4e8d9'; g.fillRect(0, 0, w, h);
     for (let y = 0; y < h; y += 26) {
       g.fillStyle = `rgba(58,42,28,${0.25 + r() * 0.12})`; g.fillRect(0, y, w, 2);
       for (let i = 0; i < 60; i++) {
-        g.strokeStyle = `rgba(120,94,62,${0.13 + r() * 0.18})`; g.lineWidth = 0.8;
+        g.strokeStyle = `rgba(114,95,84,${0.04 + r() * 0.1})`; g.lineWidth = 0.8;
         const yy = y + 4 + r() * 18;
         g.beginPath(); g.moveTo(0, yy); g.bezierCurveTo(w * 0.3, yy + (r() - 0.5) * 5, w * 0.7, yy + (r() - 0.5) * 5, w, yy); g.stroke();
       }
@@ -130,26 +165,34 @@ function textures() {
   });
   const siding = canvasTexture(128, 256, (g, w, h) => {
     const r = lcg(81);
-    g.fillStyle = '#8e3024'; g.fillRect(0, 0, w, h);
-    for (let x = 0; x < w; x += 16) { g.fillStyle = 'rgba(78,24,18,0.55)'; g.fillRect(x, 0, 2, h); }
+    g.fillStyle = '#efe7d9'; g.fillRect(0, 0, w, h);
+    for (let x = 0; x < w; x += 16) {
+      g.fillStyle = '#8d827b'; g.fillRect(x, 0, 2, h);
+      g.fillStyle = '#fffaf3'; g.fillRect(x + 2, 0, 1, h);
+      for (const y of [26, 154]) {
+        g.fillStyle = '#655858'; g.fillRect(x + 8, y, 1.6, 1.6);
+      }
+    }
     for (let i = 0; i < 500; i++) {
-      g.fillStyle = r() > 0.5 ? `rgba(114,38,28,${0.2 + r() * 0.3})` : `rgba(158,63,46,${0.12 + r() * 0.2})`;
-      g.fillRect(r() * w, r() * h, 1 + r() * 6, 1 + r() * 3);
+      g.fillStyle = r() > 0.5 ? 'rgba(119,103,92,0.18)' : 'rgba(255,251,246,0.3)';
+      g.fillRect(r() * w, r() * h, 0.7 + r(), 2 + r() * 16);
     }
   });
   const roof = canvasTexture(256, 256, (g, w, h) => {
     const r = lcg(91);
-    g.fillStyle = '#512d24'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#756963'; g.fillRect(0, 0, w, h);
     for (let y = 0; y < h; y += 16) {
-      for (let x = (y / 16) % 2 ? 0 : 12; x < w; x += 24) {
-        g.fillStyle = `rgba(${95 + r() * 30 | 0},${56 + r() * 20 | 0},${42 + r() * 16 | 0},0.75)`;
-        g.beginPath(); g.roundRect(x + 1, y + 1, 22, 14, 3); g.fill();
+      for (let x = (y / 16) % 2 ? 0 : -16; x < w; x += 32) {
+        const c = 190 + r() * 52 | 0;
+        g.fillStyle = `rgb(${c},${c - 10},${c - 17})`;
+        g.beginPath(); g.roundRect(x + 1, y + 1, 30, 14, 3); g.fill();
+        g.fillStyle = '#fff0d6'; g.fillRect(x + 3, y + 12, 26, 1.5);
       }
     }
   });
   const hay = canvasTexture(256, 256, (g, w, h) => {
     const r = lcg(101);
-    g.fillStyle = '#b99a52'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#fceabf'; g.fillRect(0, 0, w, h);
     for (let i = 0; i < 2600; i++) {
       const x = r() * w, y = r() * h;
       g.strokeStyle = r() > 0.5 ? `rgba(222,198,124,${0.4 + r() * 0.4})` : `rgba(132,107,52,${0.3 + r() * 0.4})`;
@@ -159,7 +202,7 @@ function textures() {
   });
   const water = canvasTexture(256, 256, (g, w, h) => {
     const r = lcg(111);
-    g.fillStyle = '#3b6574'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#91c4c6'; g.fillRect(0, 0, w, h);
     for (let i = 0; i < 220; i++) {
       const y = r() * h, x = r() * w;
       g.strokeStyle = r() > 0.5 ? `rgba(158,190,196,${0.08 + r() * 0.16})` : `rgba(28,58,70,${0.1 + r() * 0.2})`;
@@ -182,31 +225,14 @@ function textures() {
   const sky = canvasTexture(1024, 512, (g, w, h) => {
     const grd = g.createLinearGradient(0, 0, 0, h);
     grd.addColorStop(0, '#3f78bd');
-    grd.addColorStop(0.4, '#8fbbe3');
-    grd.addColorStop(0.58, '#cfe2ef');
+    grd.addColorStop(0.33, '#78abdc');
+    grd.addColorStop(0.5, '#d4e5e9');
     grd.addColorStop(0.68, '#e4ecee');
     grd.addColorStop(1, '#b9c8c4');
     g.fillStyle = grd; g.fillRect(0, 0, w, h);
-    const r = lcg(131);
-    for (let b = 0; b < 26; b++) {
-      const y = h * (0.24 + r() * 0.34), x = r() * w, s = 40 + r() * 150;
-      g.fillStyle = `rgba(252,244,226,${0.05 + r() * 0.12})`;
-      for (let i = 0; i < 10; i++) {
-        g.beginPath(); g.ellipse(x + (r() - 0.5) * s * 2.4, y + (r() - 0.5) * s * 0.35, s * (0.2 + r() * 0.35), s * (0.05 + r() * 0.12), 0, 0, 7); g.fill();
-      }
-    }
-    // the sun high in the north-west
-    const sx = w * 0.20, sy = h * 0.30;
-    const sun = g.createRadialGradient(sx, sy, 4, sx, sy, 150);
-    sun.addColorStop(0, 'rgba(255,246,214,1)');
-    sun.addColorStop(0.08, 'rgba(255,231,176,0.9)');
-    sun.addColorStop(0.4, 'rgba(255,206,140,0.22)');
-    sun.addColorStop(1, 'rgba(255,200,130,0)');
-    g.fillStyle = sun; g.fillRect(0, 0, w, h);
-    g.fillStyle = 'rgba(255,250,231,1)';
-    g.beginPath(); g.arc(sx, sy, 17, 0, 7); g.fill();
+    cloudSky(g, w, h, SUN_DIR, { seed: 131, shade: [161, 182, 203], light: [255, 251, 231], cover: 0.49 });
   });
-  return { grass, dirt, gravel, rock, bark, needles, wood, siding, roof, hay, water, foam, sky };
+  return { grass, dirt, gravel, rock, bark, birch, needles, wood, siding, roof, hay, water, foam, sky };
 }
 
 const MATS = new WeakMap();
@@ -218,12 +244,14 @@ function swedenMaterials() {
     grass: std({ map: T.grass, vertexColors: true, roughness: 1 }),
     dirt: std({ map: T.dirt, vertexColors: true, roughness: 1 }),
     gravel: std({ map: T.gravel, vertexColors: true, roughness: 1 }),
-    rock: std({ map: T.rock, vertexColors: true, roughness: 0.95, flatShading: true }),
-    bark: std({ map: T.bark, vertexColors: true, roughness: 0.95 }),
+    rock: std({ map: T.rock, bumpMap:T.rock, bumpScale:0.065, vertexColors: true, roughness: 0.95, flatShading: true }),
+    birch: std({ map:T.birch, bumpMap:T.birch, bumpScale:.009, vertexColors:true, roughness:.92 }),
+    bark: std({ map: T.bark, bumpMap:T.bark, bumpScale:0.036, vertexColors: true, roughness: 0.95 }),
+    canopy: std({ vertexColors:true, roughness:1 }),
     pine: std({ map: T.needles, vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }),
     leaf: std({ map: T.needles, vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }),
     wood: std({ map: T.wood, vertexColors: true, roughness: 0.85 }),
-    red: std({ map: T.siding, vertexColors: true, roughness: 0.82 }),
+    red: std({ map: T.siding, bumpMap:T.siding, bumpScale:0.025, vertexColors: true, roughness: 0.82 }),
     white: std({ map: T.wood, vertexColors: true, roughness: 0.7 }),
     roof: std({ map: T.roof, vertexColors: true, roughness: 0.88 }),
     hay: std({ map: T.hay, vertexColors: true, roughness: 1 }),
@@ -233,15 +261,11 @@ function swedenMaterials() {
     fabric: std({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }),
     glow: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
     foam: new THREE.MeshBasicMaterial({ map: T.foam, transparent: true, opacity: 0.55, depthWrite: false, color: 0xffffff }),
-    water: new THREE.MeshStandardMaterial({ map: T.water, color: 0x3f82c4, transparent: true, opacity: 0.88, roughness: 0.08, metalness: 0.2, envMapIntensity: 2.4, depthWrite: false }),   // dark-blue lake, mirrors the sky
+    water: new THREE.MeshStandardMaterial({ map: T.water, bumpMap: T.water, bumpScale: 0.038, color: 0x498ab5, transparent: true, opacity: 0.88, roughness: 0.13, metalness: 0.15, envMapIntensity: 1.65, depthWrite: false }),
     sky: new THREE.MeshBasicMaterial({ map: T.sky, side: THREE.BackSide, fog: false, toneMapped: false }),
     door: new THREE.MeshStandardMaterial({ map: T.wood, color: 0x7a5b3c, roughness: 0.86 }),
     logs: new THREE.MeshStandardMaterial({ map: T.wood, color: 0x8a6a44, roughness: 0.9, flatShading: true }),
   };
-  // sunlit midsummer greens: the needle texture and the occlusion under the canopy darken a lot
-  m.pine.color.setScalar(1.15);
-  m.leaf.color.setScalar(1.1);
-  m.water.map && (m.water.map.repeat.set(1, 1));
   MATS.set(swedenMaterials, m);
   return m;
 }
@@ -268,12 +292,23 @@ function patch(K, x0, x1, z0, z1, y, key, c, uv = 3) {
   return K.box([x0, y, z0], [x1, y + 0.025, z1], key, c, { solid: false, uv });
 }
 
+// The same material buckets light the sculpted and fallback meshes. World-space
+// UVs keep grain at a fixed size even for long, flattened granite shelves.
+function tuft(K,x,z,seed) {
+  K.model('sve_tuft_'+Math.abs(Math.floor(seed)%5),x,0.015,z,
+    { tips:['leaf',seed%2 ? 0x97ad54 : 0x769546,0.65] },seed*2.39);
+}
 function boulder(K, x, z, rx, rz, h, seed = 1, c = 0x89877b) {
-  const r = lcg(seed * 97 + 13);
+  K.solid([x - rx * 0.82, 0, z - rz * 0.82], [x + rx * 0.82, h * 0.95, z + rz * 0.82], 'can');
+  if (K.view && z>6.5 && h>0.4) for(let j=0;j<4;j++) tuft(K,x+Math.cos(j*2.4+seed)*rx,z+Math.sin(j*2.4+seed)*rz,seed+j);
+  if (K.model('sve_granite_'+Math.abs(Math.floor(seed)%5),x,0,z,{
+    granite:['rock',(col,px,py,pz,ny)=>col.set(ny>0.63 && py>h*0.52 ? 0x918f72 : c).multiplyScalar(0.65+0.54*Math.max(0,py/h)),1.6],
+    shale:['rock',darken(c,0.16),0.9],
+  },(seed%2)*Math.PI,[rx,h,rz])) return;
   const g = new THREE.DodecahedronGeometry(1, 0);
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
-    const f = 0.82 + r() * 0.4;
+    const f = 1 + 0.16*Math.sin(seed+p.getX(i)*8+p.getZ(i)*13);
     p.setXYZ(i, p.getX(i) * f, p.getY(i) * f, p.getZ(i) * f);
   }
   g.computeVertexNormals();
@@ -282,34 +317,48 @@ function boulder(K, x, z, rx, rz, h, seed = 1, c = 0x89877b) {
   setColor(g, (cc, gx, gy) => cc.set(c).multiplyScalar(0.72 + 0.34 * Math.max(0, gy / h)));
   worldUV(g, 2.5);
   K.geo('rock', g);
-  K.solid([x - rx * 0.82, 0, z - rz * 0.82], [x + rx * 0.82, h * 0.95, z + rz * 0.82], 'can');
 }
 
 function tree(K, x, z, kind = 'pine', seed = 1) {
   const r = lcg(seed * 131 + 7);
   const h = kind === 'birch' ? 7.5 + r() * 4 : 8.5 + r() * 6;
   const tr = kind === 'birch' ? 0.20 : 0.30;
+  K.round(x, z, tr + 0.12, h * 0.7);
+  if(!K.view) return;
+  const birch = kind === 'birch';
+  const surface = birch ? 'birch' : 'bark';
+  const bark = birch ? 0xfffdf7 : 0x644733;
+  for(let i=0;i<3;i++) tuft(K,x+0.48*Math.sin(i*2+seed),z+0.48*Math.cos(i*2+seed),seed+i);
+  if (!K.model('sve_bole_'+(seed%3),x,0,z,{wood:[surface,bark,birch ? 1.65 : 1.15]},seed,[tr,h,tr])) {
   const trunk = cyl(tr, h * 0.72, 7);
   trunk.translate(x, h * 0.36, z);
   setColor(trunk, kind === 'birch' ? 0xe7e4d2 : 0x5a4431);
   worldUV(trunk, 1.4);
-  K.geo('bark', trunk);
-  K.round(x, z, tr + 0.12, h * 0.7);
+  K.geo(surface, trunk);
+  }
+  for(let j=0;j<6;j++){
+    const a=seed+j*2.4, len=kind==='birch'?1.9:1.55, rise=kind==='birch'?h*.18:.38;
+    const axis=new THREE.Vector3(len*Math.cos(a),rise,len*Math.sin(a));
+    const limb=new THREE.CylinderGeometry(.036,tr*.46,axis.length(),5);
+    limb.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),axis.clone().normalize()));
+    limb.translate(x+axis.x*.5,h*((kind === 'birch' ? 0.43 : 0.24)+.054*j)+rise*.5,z+axis.z*.5);
+    addGeo(K,surface,limb,bark,1.2);
+  }
   if (kind === 'birch') {
     for (let i = 0; i < 4; i++) {
       const a = r() * 6.28, rad = 0.9 + r() * 1.6;
+      const crown = new THREE.IcosahedronGeometry(1,0).scale(2.13,1.53,2.01);
+      crown.translate(x+Math.cos(a)*rad,h*(.47+i*.095)+1.2,z+Math.sin(a)*rad);
+      K.geo('canopy',setColor(crown,0x82a34e));
+      if(K.model('sve_hazel_'+((seed+i)%5),x+Math.cos(a)*rad,h*(0.47+i*0.095),z+Math.sin(a)*rad,{
+        heart:['leaf',0x71964c,2],leaf:['leaf',BIRCHLEAF,2],tips:['leaf',0xa2c65a,1.7]
+      },a,[1.95,2.52,1.86])) continue;
       const g = new THREE.IcosahedronGeometry(1, 1);
       g.scale(1.3 + r() * 0.9, 0.9 + r() * 0.7, 1.3 + r() * 0.9);
       g.translate(x + Math.cos(a) * rad, h * (0.62 + i * 0.1), z + Math.sin(a) * rad);
       setColor(g, (c, gx, gy) => c.set(BIRCHLEAF).multiplyScalar(0.8 + 0.28 * (gy / h)));
       worldUV(g, 3);
       K.geo('leaf', g);
-    }
-    // dark birch bark marks
-    for (let i = 0; i < 5; i++) {
-      const g = boxAt([x - tr - 0.01, h * (0.12 + i * 0.1), z - tr - 0.01], [x + tr + 0.01, h * (0.12 + i * 0.1) + 0.16, z + tr + 0.01], 1);
-      setColor(g, 0x2f2a24); worldUV(g, 1);
-      K.geo('bark', g);
     }
     return;
   }
@@ -318,7 +367,12 @@ function tree(K, x, z, kind = 'pine', seed = 1) {
     const f = 1 - i / tiers;
     const rad = (2.5 * f + 0.5) * (0.85 + r() * 0.3);
     const th = h * (0.28 + i * 0.18);
-    const g = new THREE.ConeGeometry(rad, h * 0.35, 9, 1);
+    const silhouette = new THREE.ConeGeometry(rad*.99,h*.35,8);
+    silhouette.translate(x,th,z);
+    K.geo('canopy',setColor(silhouette,0x527742));
+    if(i<3) K.model('sve_spruce_'+((i+seed)%3),x,th,z,
+      {heart:['pine',0x44673c,1.8],leaf:['pine',0x648847,2]},seed+i*1.6,[rad,h*.35,rad]);
+    const g = new THREE.ConeGeometry(rad*.83, h * 0.35, 9, 1);
     g.rotateY(r() * 6.28);
     g.translate(x + (r() - 0.5) * 0.5, th, z + (r() - 0.5) * 0.5);
     setColor(g, (c, gx, gy) => c.set(0x5a8a48).multiplyScalar(0.72 + 0.4 * (gy / h)));
@@ -330,6 +384,10 @@ function tree(K, x, z, kind = 'pine', seed = 1) {
 function stump(K, x, z, r, seed = 1) {
   const rr = lcg(seed * 17 + 3);
   const hh = 0.55 + rr() * 0.4;
+  K.round(x, z, r, hh);
+  if (K.model('detail_stump' + seed % 3, x, 0, z, {
+    bark: ['bark', 0x6b5138, 1.4], cut: ['wood', 0xd5b781, 1], grain: ['wood', 0xa67e50, 1],
+  }, seed, [r, hh, r])) return;
   const g = cyl(r, hh, 9);
   g.translate(x, hh / 2, z);
   setColor(g, (c, gx, gy) => c.set(0x6b5138).multiplyScalar(0.8 + 0.3 * (gy / 0.6)));
@@ -338,10 +396,13 @@ function stump(K, x, z, r, seed = 1) {
   const top = new THREE.CircleGeometry(r * 0.92, 10);
   top.rotateX(-Math.PI / 2); top.translate(x, hh + 0.005, z);
   addGeo(K, 'wood', top, 0xc9a874, 1);
-  K.round(x, z, r, hh);
 }
 
 function woodpile(K, cx, cz, seed = 1, len = 2.6, wid = 1.25, h = 1.3) {
+  if (K.model('sve_logs', cx, 0, cz, villageRoles, 0, [len, 1, wid])) {
+    K.solid([cx - len / 2, 0, cz - wid / 2], [cx + len / 2, Math.max(h, 1.42), cz + wid / 2], 'low');
+    return;
+  }
   const r = lcg(seed * 43 + 5);
   const rows = 4, cols = 5;
   for (let j = 0; j < rows; j++) {
@@ -400,6 +461,15 @@ function hedge(K, x0, z0, x1, z1, h = 1.8, seed = 1) {
   const n = Math.max(1, Math.round(len / 1.15));
   for (let i = 0; i <= n; i++) {
     const t = i / n, x = x0 + dx * t, z = z0 + dz * t;
+    if (K.view) {
+      tuft(K,x+dz/len*.65,z-dx/len*.65,seed+i);
+      const bush = new THREE.IcosahedronGeometry(1,0).scale(1.11,h*.61,.87);
+      bush.rotateY(Math.atan2(-dz,dx)).translate(x,h*.49,z);
+      K.geo('canopy',setColor(bush,0x668946));
+    }
+    if(K.model('sve_hazel_'+Math.abs(Math.floor(seed+i)%5),x,0,z,{
+      heart:['leaf',0x476637,1.2], leaf:['leaf',i%3?0x678e43:0x71924d,1.4], tips:['leaf',0x98b354,1.25]
+    },Math.atan2(-dz,dx)+Math.sin(seed+i)*.3,[1.03,h*(.92+.08*Math.sin(i*4.2)),.78])) continue;
     const g = new THREE.IcosahedronGeometry(0.85 + r() * 0.45, 1);
     g.scale(0.8 + r() * 0.3, h / 1.7 + r() * 0.25, 0.7 + r() * 0.3);
     g.translate(x + (r() - 0.5) * 0.5, 0.55 + r() * 0.35, z + (r() - 0.5) * 0.4);
@@ -434,23 +504,35 @@ function fallenTree(K, x, z, len = 5, alongX = true, seed = 1) {
   }
 }
 
-function stringLights(K, ax, ay, az, bx, by, bz, n, color = 0xffd59a, power = 0.7) {
-  for (let i = 0; i <= n; i++) {
-    const t = i / n;
-    const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
-    const y = ay + (by - ay) * t - Math.sin(t * Math.PI) * 0.45;
-    const g = new THREE.SphereGeometry(0.075, 6, 5);
-    g.translate(x, y, z);
-    addGeo(K, 'glow', g, color, 0);
-    if (i % 2 === 0) K.lamps.push({ pos: V(x, y, z), color, power, range: 3.5, wrap: 0.4, los: false });
-  }
-  // the cord itself
-  for (let i = 0; i < n; i++) {
-    const t = i / n, t2 = (i + 1) / n;
-    const x = ax + (bx - ax) * t, z = az + (bz - az) * t, y = ay + (by - ay) * t - Math.sin(t * Math.PI) * 0.45;
-    const x2 = ax + (bx - ax) * t2, z2 = az + (bz - az) * t2, y2 = ay + (by - ay) * t2 - Math.sin(t2 * Math.PI) * 0.45;
-    const g = boxAt([Math.min(x, x2) - 0.01, Math.min(y, y2) - 0.01, Math.min(z, z2) - 0.01], [Math.max(x, x2) + 0.01, Math.max(y, y2) + 0.01, Math.max(z, z2) + 0.01], 1);
-    addGeo(K, 'metal', g, 0x2e2a24, 1);
+function stringLights(K, ax, ay, az, bx, by, bz, n, color, power) {
+  if (!K.view) return;
+  const ivory = new THREE.Color(0xfff8d2);
+  const sag = Math.hypot(bx-ax,bz-az)*.046;
+  const curve = new THREE.QuadraticBezierCurve3(V(ax,ay,az),
+    V((ax+bx)/2,(ay+by)/2-2*sag,(az+bz)/2),V(bx,by,bz));
+  addGeo(K,'metal',new THREE.TubeGeometry(curve,n*4,.014,5),0x433e32,0);
+  for (let i=0;i<n;i++) {
+    const {x,y,z} = curve.getPoint((i+.5)/n);
+    const drop = .09 + .034*Math.sin(i*2.7+ax);
+    const paper = i%3===1;
+    const h = paper ? .127 : .093;
+    const tint = paper ? color : (i%2 ? 0xffdf9e : 0xffeed0);
+    const cy = y-drop-.061-h;
+    addGeo(K,'metal',cyl(.011,drop,5).translate(x,y-drop/2,z),0x453e33,0);
+    addGeo(K,'metal',new THREE.CylinderGeometry(.032,.052,.075,8).translate(x,y-drop-.03,z),0x966531,0);
+    const bulb = new THREE.SphereGeometry(paper ? .126 : .071,10,7);
+    bulb.scale(1,paper ? 1.01 : 1.32,1).translate(x,cy,z);
+    setColor(bulb,(c,u,v)=>c.set(tint).lerp(ivory,.24)
+      .multiplyScalar(.98-.47*Math.pow((v-cy)/h,2)));
+    K.geo('glow',bulb);
+    if (paper) {
+      for (const k of [-.54,0,.54]) {
+        const hoop = new THREE.TorusGeometry(.126*Math.sqrt(1-k*k),.004,3,10);
+        addGeo(K,'paint',hoop.rotateX(Math.PI/2).translate(x,cy+k*h,z),0xae602f,0);
+      }
+      addGeo(K,'metal',cyl(.041,.032,7).translate(x,cy-h,z),0x855634,0);
+    }
+    if (i%2===0) K.lamps.push({pos: V(x*K.s,cy,z*K.s),color:tint,power,range:3.5,wrap:.4,los:false});
   }
 }
 
@@ -470,9 +552,34 @@ function post(K, x, z, h = 2.2, r = 0.09, c = 0x6e5840) {
   K.round(x, z, r, h);
 }
 
+// The same layout still builds simulation boxes and baked occlusion, including
+// when the Blender shell replaces the procedural drawing in the view.
+const villageRoles = {
+  falun:['red',0xc54230], batten:['red',0xde5c42], ochre:['wood',0xffc364],
+  timber:['wood',0x94613e], cedar:['wood',0xcc9059], cream:['white',0xfff6df],
+  tile:['roof',0x99533f], seam:['metal',0x594745], iron:['metal',0x364653],
+  stone:['rock',0xa69b88], slate:['rock',0x776f64], skyglass:['paint',0x38596b],
+  reflection:['paint',0x7dabb8], gold:['paint',0xffc62f], blue:['paint',0x11609a],
+  coral:['paint',0xff5532], moss:['leaf',0x628141], fern:['leaf',0x97aa52],
+  hay:['hay',HAY], hide:['bark',0x65442e],
+};
+function shell(K, name, x, z, y=0) {
+  if (!K.view || !K.model('sve_' + name, x, y, z, villageRoles)) return K;
+  return Object.assign(Object.create(K), { view: false });
+}
+
 function rowboat(K, cx, cz, alongZ = true, c = 0x9a4a32) {
+  const boat = K.model('sve_skiff', cx, 0, cz, villageRoles);
   // a low-poly clinker boat; decks are visual, the gunwales are the only colliders
   const L = 2.7, W = 1.15, H = 0.55;
+  if (!boat) drawSkiff(K, cx, cz, c, L, W, H);
+  if (alongZ) {
+    K.solid([cx - W / 2, 0, cz - L / 2], [cx - W / 2 + 0.12, H, cz + L / 2], 'low');
+    K.solid([cx + W / 2 - 0.12, 0, cz - L / 2], [cx + W / 2, H, cz + L / 2], 'low');
+  }
+}
+
+function drawSkiff(K, cx, cz, c, L, W, H) {
   const g = boxAt([cx - W / 2, 0.04, cz - L / 2], [cx + W / 2, 0.16, cz + L / 2], 2);
   addGeo(K, 'paint', g, c, 2);
   for (const s of [-1, 1]) {
@@ -489,13 +596,11 @@ function rowboat(K, cx, cz, alongZ = true, c = 0x9a4a32) {
     const seat = boxAt([x - 0.18, 0.32, cz - L / 2 + 0.25], [x + 0.18, 0.4, cz + L / 2 - 0.25], 2);
     addGeo(K, 'wood', seat, 0x97754a, 1.5);
   }
-  if (alongZ) {
-    K.solid([cx - W / 2, 0, cz - L / 2], [cx - W / 2 + 0.12, H, cz + L / 2], 'low');
-    K.solid([cx + W / 2 - 0.12, 0, cz - L / 2], [cx + W / 2, H, cz + L / 2], 'low');
-  }
 }
 
 function maypole(K, x, z) {
+  const scene = K;
+  K = shell(K, 'pole', x, z);
   const g = cyl(0.16, 7.4, 8);
   g.translate(x, 3.7, z);
   addGeo(K, 'wood', g, 0xc3a56a, 2);
@@ -524,6 +629,7 @@ function maypole(K, x, z) {
     g2.translate(x + Math.cos(a) * 0.5, 6.3, z - Math.sin(a) * 0.5);
     addGeo(K, 'fabric', g2, cols[i % cols.length], 0.8);
   }
+  K = scene;
   for (let i = 0; i < 10; i++) {
     const a = r() * 6.28, rad = 3 + r() * 5;
     const fx = x + Math.cos(a) * rad, fz = z + Math.sin(a) * rad;
@@ -614,19 +720,37 @@ function backdrop(M) {
     if (r() < 0.12) continue;                                   // clearings
     spots.push([x, z]);
   }
-  const forest = new THREE.InstancedMesh(treeGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), spots.length);
+  // Divide the horizon into sectors so each camera only submits trees
+  // inside its frustum. Distant silhouettes use two open crowns.
+  const bins = new Map();
+  const farParts = [new THREE.CylinderGeometry(.35,.52,4,5,1,true).translate(0,2,0),
+    new THREE.ConeGeometry(3.2,7.6,6,1,true).translate(0,5.25,0),
+    new THREE.ConeGeometry(2.05,6.6,6,1,true).translate(0,9.12,0)];
+  const distant = merge(farParts.map((g,i)=>setColor(g.toNonIndexed(),[0x483a30,0x294629,0x34582e][i])));
+  const material = new THREE.MeshStandardMaterial({vertexColors:true,roughness:.95});
   const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), at3 = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
-  spots.forEach(([x, z], i) => {
-    const k = 0.8 + r() * 0.9;
-    q.setFromAxisAngle(up, r() * 6.28);
-    sc.set(k * (0.85 + r() * 0.3), k, k * (0.85 + r() * 0.3));
-    mtx.compose(at3.set(x, -0.3, z), q, sc);
-    forest.setMatrixAt(i, mtx);
-    const v = 0.72 + r() * 0.5; forest.setColorAt(i, col.setRGB(v * (0.86 + r() * 0.2), v, v * (0.8 + r() * 0.2)));   // shade per tree
-  });
-  forest.castShadow = false;
-  forest.frustumCulled = false;
-  root.add(forest);
+  for (const [x,z] of spots) {
+    const far = Math.hypot(x,z)>125;
+    const id = Math.floor((Math.atan2(z,x)+Math.PI)*6/Math.PI)%12 + (far?12:0);
+    if (!bins.has(id)) bins.set(id,[]);
+    const k = .8+r()*.9;
+    q.setFromAxisAngle(up,r()*6.28);
+    sc.set(k*(.85+r()*.3),k,k*(.85+r()*.3));
+    mtx.compose(at3.set(x,-.3,z),q,sc);
+    const v=.72+r()*.5;
+    col.setRGB(v*(.86+r()*.2),v,v*(.8+r()*.2));
+    bins.get(id).push([mtx.clone(),col.clone()]);
+  }
+  for(const [id,trees] of bins) {
+    const forest = new THREE.InstancedMesh(id>=12 ? distant : treeGeo,material,trees.length);
+    forest.name='forest-sector';
+    trees.forEach(([matrix,tint],i)=>{
+      forest.setMatrixAt(i,matrix);
+      forest.setColorAt(i,tint);
+    });
+    forest.computeBoundingSphere();
+    root.add(forest);
+  }
   root.traverse((o) => { o.userData.backdrop = true; });
   return root;
 }
@@ -687,11 +811,6 @@ function waterMesh(M) {
   const shape = new THREE.Shape();
   // shape y is -z, turned into z by rotateX(-PI/2)
   shape.moveTo(-64, -WATER_Z); shape.lineTo(64, -WATER_Z); shape.lineTo(64, WATER_Z); shape.lineTo(-64, WATER_Z); shape.closePath();
-  for (const [a, b] of [[-BRIDGE_HALF, BRIDGE_HALF], [-JETTY_OUT, -JETTY_IN], [JETTY_IN, JETTY_OUT]]) {
-    const h = new THREE.Path();
-    h.moveTo(a, -WATER_Z); h.lineTo(b, -WATER_Z); h.lineTo(b, WATER_Z); h.lineTo(a, WATER_Z); h.closePath();
-    shape.holes.push(h);
-  }
   const g = new THREE.ShapeGeometry(shape, 10);
   g.rotateX(-Math.PI / 2);
   worldUV(g, 7);
@@ -733,14 +852,16 @@ function powerLine(K) {
   }
   for (const x of [-12.3, -11, -9.7]) {
     const sag = x === -11 ? 0.55 : 0.4;
-    const g = boxAt([x - 0.025, 7.78 - sag, -9.2], [x + 0.025, 7.86, 9.2], 1);
+    const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(x,7.94,-9.2),
+      new THREE.Vector3(x,7.94-2*sag,0), new THREE.Vector3(x,7.94,9.2));
+    const g = new THREE.TubeGeometry(curve,16,0.023,5,false);
     addGeo(K, 'metal', g, 0x3a3730, 2);
-    const g2 = boxAt([x - 0.02, 7.6 - sag, -9.2], [x + 0.02, 7.7 - sag, 9.2], 1);
-    addGeo(K, 'metal', g2, 0x3a3730, 2);
+
   }
 }
 // ------------------------------------------------------------------ buildings
 function roofX(K, x0, x1, z0, z1, eave, ridge, c = ROOF, over = 0.45) {
+  if (!K.view) return;
   const zc = (z0 + z1) / 2, half = (z1 - z0) / 2 + over, rise = ridge - eave;
   const slope = Math.hypot(half, rise), ang = Math.atan2(rise, half);
   for (const s of [-1, 1]) {
@@ -753,12 +874,18 @@ function roofX(K, x0, x1, z0, z1, eave, ridge, c = ROOF, over = 0.45) {
     const g = tri([x, eave, z0 - over], [x, eave, z1 + over], [x, ridge, zc], [x < (x0 + x1) / 2 ? -1 : 1, 0, 0]);
     addGeo(K, 'red', g, RED_D, 0);
   }
+  // Light fascia and a weathered metal gutter under each eave.
+  for(const z of [z0-over,z1+over]){
+    box(K,[x0-over,eave-.15,z-.055],[x1+over,eave+.025,z+.055],'white',WHITE,{solid:false,uv:1});
+    box(K,[x0-over,eave-.19,z-.07],[x1+over,eave-.13,z+.07],'metal',0x525c60,{solid:false});
+  }
   // ridge board
   const rb = boxAt([x0 - over, ridge - 0.1, zc - 0.08], [x1 + over, ridge + 0.06, zc + 0.08], 1);
   addGeo(K, 'roof', rb, darken(c, 0.25), 1);
 }
 
 function roofZ(K, x0, x1, z0, z1, eave, ridge, c = ROOF, over = 0.45) {
+  if (!K.view) return;
   const xc = (x0 + x1) / 2, half = (x1 - x0) / 2 + over, rise = ridge - eave;
   const slope = Math.hypot(half, rise), ang = Math.atan2(rise, half);
   for (const s of [-1, 1]) {
@@ -793,6 +920,7 @@ function windowX(K, x, y, z, w, h, out = 1) {
 
 function cottage(K, x0, z0, x1, z1, h = 2.7, ridge = 4.8, doorX = null, porch = false) {
   const t = 0.24;
+  K = shell(K, porch ? 'villa' : 'guest', (x0 + x1) / 2, z0);
   const dx = doorX ?? (x0 + x1) / 2;
   K.box([x0, 0, z1 - t], [x1, h, z1], 'red', RED);
   K.box([x0, 0, z0], [x0 + t, h, z1], 'red', RED);
@@ -848,6 +976,8 @@ function dalaHorse(K, x, y, z, s = 1) {
 
 function barn(K) {
   const x0 = -18, x1 = -8, z0 = 37, z1 = 45, h = 4.6, ridge = 6.7, t = 0.3;
+  const scene = K;
+  K = shell(K, 'barn', -13, z0);
   // walls: big south door gap
   K.box([x0, 0, z1 - t], [x1, h, z1], 'red', RED_D);
   K.box([x0, 0, z0], [x0 + t, h, z1], 'red', RED_D);
@@ -860,6 +990,13 @@ function barn(K) {
   for (const x of [x0 + 0.08, x1 - 0.2]) for (const z of [z0 + 0.08, z1 - 0.18]) {
     box(K, [x, 0, z], [x + 0.2, h, z + 0.2], 'white', WHITE, { solid: false, uv: 1 });
   }
+  for (const x of [-14.14,-10.36]) {
+    box(K,[x-.09,0,z0-.09],[x+.09,2.52,z0],'white',WHITE,{solid:false});
+    for(const y of [.42,2.04]) box(K,[x-.12,y,z0-.14],[x+.12,y+.09,z0-.095],'metal',0x434a4f,{solid:false});
+  }
+  for(const z of [38.8,40.8,42.8,44.5]) box(K,[-16.1,2.28,z-.075],[-8.3,2.45,z+.075],'wood',WOOD_D,{solid:false});
+  const exterior = K;
+  K = scene;
   // loft floor (under it stays walkable; the ramp comes up along the west wall)
   K.box([-16.05, 2.45, z0 + 0.35], [x1 - 0.3, 2.56, z1 - 0.35], 'wood', 0x7e623f, { seg: 2, uv: 2 });
   // solid timber posts carry the loft so it is not a free-floating head-height slab
@@ -871,15 +1008,17 @@ function barn(K) {
   for (let i = 0; i < steps; i++) {
     const za = zA + (zB - zA) * i / steps, zb = zA + (zB - zA) * (i + 1) / steps;
     const top = (rise * (i + 1)) / steps;
-    K.box([-17.7, 0, za], [-16.1, top, zb + 0.015], 'wood', i % 2 ? 0x836746 : 0x775c3d, { uv: 1 });
+    K.box([-17.7, 0, za], [-16.1, top, zb + 0.015], 'wood', i % 2 ? 0x836746 : 0x775c3d, { uv: 1, kind: 'stair' });
   }
   // loft railing along the ramp side
-  for (const z of [39, 41.5, 44]) post(K, -16.35, z, 2.45, 0.07, 0x6b5238);
-  box(K, [-16.42, 3.28, 39], [-16.28, 3.4, 44.3], 'wood', WOOD_L, { solid: false, uv: 1 });
+  for (const z of [39, 41.5, 43.2]) post(K, -16.35, z, 3.28, 0.07, 0x6b5238);
+  box(K, [-16.42, 3.28, 39], [-16.28, 3.4, 43.3], 'wood', WOOD_L, { solid: false, uv: 1 });
+  K = exterior;
   // east hay door, loft rail and windows
   box(K, [x1 - t - 0.03, 2.65, 40.4], [x1 + 0.03, 4.25, 42.8], 'wood', 0x5b432c, { solid: false, uv: 1 });
   box(K, [x1 - 0.02, 2.6, 40.3], [x1 + 0.04, 4.3, 42.9], 'white', WHITE, { solid: false, uv: 1 });
   windowZ(K, -13, 3.4, z1 - 0.02, 0.9, 0.8, -1);
+  K = scene;
   // interior: hay bales, beams, a hanging lantern
   for (const [x, z] of [[-12.2, 39.6], [-9.0, 38.8], [-11.4, 43.8]]) {
     const g = new THREE.BoxGeometry(1.2, 0.85, 0.9);
@@ -892,6 +1031,7 @@ function barn(K) {
     addGeo(K, 'wood', beam, 0x5f4730, 2);
   }
   lantern(K, -13, 2.05, 39.8, 0.26, 0xffc06a);
+  K = exterior;
   roofZ(K, x0, x1, z0, z1, h, ridge, ROOF);
   box(K, [x0 + 3.5, ridge - 1.0, z1 - 2.2], [x0 + 4.4, ridge + 0.7, z1 - 1.6], 'white', 0xd8d2c2, { solid: false, uv: 1 });
 }
@@ -919,6 +1059,10 @@ function gate(K, x, z, w = 3.6) {
 }
 
 function hayWagon(K, x, z) {
+  if (K.model('sve_wagon', x, 0, z, villageRoles)) {
+    K.solid([x - 1.55, 0, z - 0.9], [x + 1.55, 1.7, z + 0.9], 'tall');
+    return;
+  }
   const bed = boxAt([x - 1.5, 0.55, z - 0.8], [x + 1.5, 1.05, z + 0.8], 1);
   addGeo(K, 'wood', bed, 0x8a6c46, 1.5);
   for (const dx of [-1.15, 1.15]) for (const dz of [-0.82, 0.82]) {
@@ -936,35 +1080,75 @@ function hayWagon(K, x, z) {
 }
 
 // ------------------------------------------------------------------ crossings
-function bridge(K) {
-  const half = 3.35, z0 = -8.4, z1 = 8.4;
-  // deck planks (visual; actors walk at grade, the dry water hole lies underneath)
-  for (let z = z0; z < z1; z += 0.46) {
-    const g = boxAt([-half, 0.075, z], [half, 0.11, Math.min(z1, z + 0.42)], 1);
-    addGeo(K, 'wood', g, z % 1 < 0.5 ? 0x96774c : 0x8a6b44, 1.5);
+// Both approaches rise by less than 10 cm per board. Leave a real opening
+// beneath each span, including the collision geometry used by paint and sight.
+function canalDeck(K,cx,half) {
+  // Five collision shapes per span instead of a collision test per board.
+  const center = cx ? 1.16 : half;
+  if (!K.view) {
+    for (const [a,b,w,slope] of [[-7.2,-2.4,half,.30],[-2.4,-1.9,center,.30],
+      [-1.9,1.9,center,0],[1.9,2.4,center,-.30],[2.4,7.2,half,-.30]]) {
+      const eave = .032+(7.2-Math.max(Math.abs(a),Math.abs(b)))*.30;
+      K.solid([cx-w,eave-.17,a],[cx+w,eave+Math.abs(slope)*(b-a),b],'stair');
+      const deck = K.occ.boxes.at(-1);
+      deck.walkableDeck = true;
+      if (slope) deck.slope = {axis:'z',pitch:slope*K.s,eave,thickness:.17};
+    }
+  } else {
+    for (let i=0;i<72;i++) {
+      const z = (i-36)*.2, d = Math.abs(z+.1);
+      const top = .032 + Math.min(1.59,(7.2-d)*.30);
+      const w = d<2.4 ? center : half;
+      K.box([cx-w,top-.17,z],[cx+w,top,z+.2],'wood',i%3?0x99744f:0x805d40,{solid:false,uv:1.55});
+    }
   }
+  for(const s of [-1,1]) for(const side of [-1,1]) {
+    const x = cx+side*half;
+    if (cx) {
+      K.solid([x-.12,0,s*5.4-3],[x+.12,2.61,s*5.4+3],'medium');
+      K.occ.boxes.at(-1).slope={axis:'z',pitch:-s*.26*K.s,eave:1.05,thickness:2.61};
+    } else {
+      K.box([x-.128,-.05,s*5.4-3],[x+.128,1.58,s*5.4+3],'wood',0x77352d,{uv:1.8});
+    }
+  }
+  for(const z of [-7,-2.65,2.65,7]) for(const side of [-1,1]){
+    const x = cx+side*(half-.19);
+    K.box([x-.13,-.25,z-.11],[x+.13,(8.4-Math.abs(z))*.26,z+.11],'wood',0x563623,{uv:1.4});
+  }
+}
+
+function bridge(K) {
+  const scene = K;
+  const half = 3.35, z0 = -8.4, z1 = 8.4;
+  canalDeck(K,0,half);
+  K = shell(K, 'bridge', 0, 0, 1.56);
   // solid side walls / railings
   for (const s of [-1, 1]) {
-    K.box([s * half - 0.14, 0, z0], [s * half + 0.14, 1.9, z1], 'wood', 0x7c6040, { uv: 1.5 });
-    for (const z of [z0 + 0.4, -2.8, 2.8, z1 - 0.4]) post(K, s * half, z, 2.25, 0.11, 0x6b5238);
+    K.box([s * half - 0.14, 1.56, z0], [s * half + 0.14, 3.46, z1], 'wood', 0x7c6040, { uv: 1.5 });
+    for (const z of [z0 + 0.4, -2.8, 2.8, z1 - 0.4]) post(K, s * half, z, 3.81, 0.11, 0x6b5238);
   }
   // portal frames and roof
   for (const z of [z0, z1]) {
-    box(K, [-half - 0.2, 2.0, z - 0.16], [half + 0.2, 2.3, z + 0.16], 'wood', 0x7c6040, { solid: false, uv: 1.5 });
-    box(K, [-half - 0.1, 2.3, z - 0.1], [half + 0.1, 2.5, z + 0.1], 'white', WHITE, { solid: false, uv: 1 });
+    box(K, [-half - 0.2, 3.56, z - 0.16], [half + 0.2, 3.86, z + 0.16], 'wood', 0x7c6040, { solid: false, uv: 1.5 });
+    box(K, [-half - 0.1, 3.86, z - 0.1], [half + 0.1, 4.06, z + 0.1], 'white', WHITE, { solid: false, uv: 1 });
   }
-  roofZ(K, -half - 0.45, half + 0.45, z0 - 0.2, z1 + 0.2, 2.35, 3.35, ROOF, 0.25);
+  roofZ(K, -half - 0.45, half + 0.45, z0 - 0.2, z1 + 0.2, 3.91, 4.91, ROOF, 0.25);
   for (const z of [-5.4, 5.4]) {
     for (const x of [-2.2, 2.2]) {
-      const brace = boxAt([x - 0.06, 1.9, z - 0.06], [x + 0.06, 2.34, z + 0.06], 1);
+      const brace = boxAt([x - 0.06, 3.46, z - 0.06], [x + 0.06, 3.9, z + 0.06], 1);
       addGeo(K, 'wood', brace, 0x6b5238, 1);
     }
-    lantern(K, 0, 2.1, z, 0.26, 0xffbe72);
+    if (scene.view) {
+      addGeo(scene,'metal',cyl(.025,.25,6).translate(0,4.36,z),0x33291f,0);
+      addGeo(scene,'glow',new THREE.SphereGeometry(.123,10,7).scale(1,1.32,1).translate(0,4.14,z),0xffcf82,0);
+      addGeo(scene,'metal',cyl(.089,.057,8).translate(0,4.292,z),0x695133,0);
+      scene.lamps.push({pos:V(0,4.14,z),color:0xffbe72,power:1.1,range:6,wrap:.4,los:false});
+    }
   }
   // painted sign over each portal
   for (const z of [z0 - 0.24, z1 + 0.24]) {
     const g = panel(1.7, 0.55);
-    g.translate(0, 2.72, z);
+    g.translate(0, 4.28, z);
     addGeo(K, 'paint', g, 0x2e5d78, 0.8);
   }
 }
@@ -974,7 +1158,7 @@ function ford(K) {
   patch(K, 24.2, 39.8, -5.7, 5.7, 0.02, 'gravel', 0x9d9988, 3.2);
   for (let i = 0; i < 18; i++) {
     const x = 25 + r() * 14, z = -4 + r() * 8;
-    boulder(K, x, z, 0.22 + r() * 0.3, 0.2 + r() * 0.25, 0.16 + r() * 0.14, 500 + i, 0x8b897c);
+    boulder(K, x, Math.abs(z-channel(x))<1.38 ? channel(x)-1.44 : z, 0.22 + r() * 0.3, 0.2 + r() * 0.25, 0.16 + r() * 0.14, 500 + i, 0x8b897c);
   }
   // islet with a willow, splitting the ford into two channels
   boulder(K, 28, 0, 2.1, 1.6, 1.0, 777, 0x7c7a6d);
@@ -997,34 +1181,23 @@ function ford(K) {
 
 function jetty(K) {
   const cx = 52, w = 1.5;
-  patch(K, 48.6, 55.4, -6, 6, 0.02, 'gravel', 0x9a9174, 3);
+  canalDeck(K,cx,w);
+  const scene = K;
+  K = shell(K, 'jetty', cx, 0);
   for (const [za, zb] of [[2.4, 8.4], [-8.4, -2.4]]) {
-    for (let z = za; z < zb; z += 0.5) {
-      const g = boxAt([cx - w, 0.045, z], [cx + w, 0.075, Math.min(zb, z + 0.46)], 1);
-      addGeo(K, 'wood', g, 0x91724a, 1.5);
-    }
-    for (const x of [cx - w, cx + w]) {
-      K.box([x - 0.1, 0, za], [x + 0.1, 1.05, zb], 'wood', 0x7a5f40, { uv: 1.2 });
-      for (let z = za + 0.4; z < zb; z += 2) post(K, x, z, 1.9, 0.08, 0x6b5238);
-    }
-    for (const z of [za + 1.5, zb - 1.5]) {
-      for (const x of [cx - w + 0.1, cx + w - 0.1]) {
-        const pile = cyl(0.12, 1.8, 6);
-        pile.translate(x, -0.5, z);
-        addGeo(K, 'wood', pile, 0x5c4430, 1);
+    for (const x of [cx-w,cx+w]) {
+      for (let z=za;z<zb;z+=.5) {
+        const h = (8.4-Math.abs(z+.25))*.26;
+        K.box([x-.1,h,z],[x+.1,h+1.05,z+.5],'wood',0x7a5f40,{solid:false,uv:1.2});
       }
     }
   }
-  // two lashed rowboats and a plank walkway in the middle
-  rowboat(K, cx, -1.35);
-  rowboat(K, cx, 1.35);
-  for (let z = -2.3; z < 2.3; z += 0.5) {
-    const g = boxAt([cx - 0.6, 0.5, z], [cx + 0.6, 0.56, z + 0.46], 1);
-    addGeo(K, 'wood', g, 0xa08050, 1.2);
-  }
+  rowboat(scene,cx+2.35,-4.15);
+  rowboat(scene,cx+2.35,4.15);
   // arch over the landward end, red crayfish lanterns
   for (const x of [cx - 1.8, cx + 1.8]) post(K, x, 8.7, 2.5, 0.11, 0x6b5238);
   box(K, [cx - 2.0, 2.5, 8.58], [cx + 2.0, 2.75, 8.82], 'wood', 0x7a5f40, { solid: false, uv: 1.5 });
+  K = scene;
   for (const x of [cx - 1.5, cx, cx + 1.5]) {
     const g = new THREE.SphereGeometry(0.12, 7, 6);
     g.translate(x, 2.38, 8.7);
@@ -1034,6 +1207,7 @@ function jetty(K) {
   // sauna on the bank at the jetty
   const sx0 = 56.6, sx1 = 60.8, sz0 = 6.6, sz1 = 10.2;
   const h = 2.25, t = 0.2;
+  K = shell(K, 'sauna', (sx0 + sx1) / 2, sz0);
   K.box([sx0, 0, sz1 - t], [sx1, h, sz1], 'wood', 0x7d5a3a);
   K.box([sx0, 0, sz0], [sx0 + t, h, sz1], 'wood', 0x7d5a3a);
   K.box([sx1 - t, 0, sz0], [sx1, h, sz1], 'wood', 0x7d5a3a);
@@ -1043,6 +1217,7 @@ function jetty(K) {
   roofX(K, sx0, sx1, sz0, sz1, h, 3.5, darken(ROOF, 0.1));
   box(K, [sx1 - 0.8, 2.6, sz1 - 0.8], [sx1 - 0.2, 3.8, sz1 - 0.2], 'rock', 0x77746a, { solid: false, uv: 1 });
   windowZ(K, sx0 + 0.7, 1.45, sz0 - 0.01, 0.65, 0.6, 1);
+  K = scene;
   lantern(K, sx0 + 0.35, 1.9, sz0 - 0.25, 0.2, 0xffb45a);
   patch(K, sx0, sx1, sz0 - 1.2, sz0, 0.03, 'wood', 0x9a7b4e);
   // benches and a warm stove glow inside
@@ -1053,6 +1228,9 @@ function jetty(K) {
 
 // ------------------------------------------------------------------ secrets
 function secretTunnel(K) {
+  const scene = K;
+  K = shell(K, 'cellar', -19.5, 24);
+  const exterior = K;
   // turf root cellar with a walk-in north mouth, and a stone slab under the road
   const x0 = -22, x1 = -17, z0 = 24, z1 = 30, h = 2.15;
   K.box([x0, 0, z0], [x0 + 0.3, h, z1], 'rock', 0x7b7668, { uv: 1.5 });
@@ -1073,6 +1251,7 @@ function secretTunnel(K) {
     g.translate(x0 - 0.2 + (i % 4) * 1.4, h + 0.35, z0 + 0.2 + Math.floor(i / 4) * 4.8);
     addGeo(K, 'leaf', g, 0x56693a, 2);
   }
+  K = scene;
   // stone stoop and open north mouth
   patch(K, x0 + 1.0, x0 + 3.5, z1, z1 + 1.2, 0.02, 'gravel', 0x918c78);
   for (const x of [x0 + 0.85, x0 + 3.55]) {
@@ -1086,11 +1265,13 @@ function secretTunnel(K) {
     g.translate(x0 + 0.7, 1.3, z0 + 1.2 + i * 1.4);
     addGeo(K, 'paint', g, 0x7d5a38, 1);
   }
+  K = exterior;
   // tunnel south, under the raised road
   const tx0 = -20.65, tx1 = -18.35, tz0 = 16.7, tz1 = 24.0;
   K.box([tx0 - 0.25, 0, tz0], [tx0, 2.15, tz1], 'rock', 0x6f6b60, { uv: 1.6 });
   K.box([tx1, 0, tz0], [tx1 + 0.25, 2.15, tz1], 'rock', 0x6f6b60, { uv: 1.6 });
   K.box([tx0 - 0.3, 2.15, tz0], [tx1 + 0.3, 2.4, tz1], 'rock', 0x716d61, { uv: 1.6 });
+  K = scene;
   for (let z = tz0; z < tz1; z += 0.55) {
     const g = boxAt([tx0, 0.01, z], [tx1, 0.045, Math.min(tz1, z + 0.5)], 1);
     addGeo(K, 'gravel', g, 0x7d786a, 1.2);
@@ -1155,12 +1336,13 @@ function farm(K) {
   hayBale(K, -3.4, 36.8, 33);
   hayBale(K, 1.8, 33.8, 34);
   hayWagon(K, 0, 28.2);
-  gate(K, 14, 28.6, 3.4);
+  const paddock = shell(K, 'paddock', 14, 28.6);
+  gate(paddock, 14, 28.6, 3.4);
   // paddock with a rail fence east of the farm
-  fence(K, 16, 30.5, 30, 30.5);
-  fence(K, 16, 30.5, 16, 39.5);
-  fence(K, 30, 30.5, 30, 39.5);
-  fence(K, 16, 39.5, 26, 39.5);
+  fence(paddock, 16, 30.5, 30, 30.5);
+  fence(paddock, 16, 30.5, 16, 39.5);
+  fence(paddock, 30, 30.5, 30, 39.5);
+  fence(paddock, 16, 39.5, 26, 39.5);
   hayBale(K, 20.2, 34.2, 35);
   hayBale(K, 25.4, 36.8, 36);
   boulder(K, 28.2, 33.4, 1.1, 0.9, 0.8, 37, 0x858270);
@@ -1169,8 +1351,12 @@ function farm(K) {
   hedge(K, 2, 31.2, 12, 31.2, 1.8, 39);
   hedge(K, 16, 31.2, 24, 31.2, 1.8, 40);
   // crayfish lanterns over the courtyard and along the porch
-  stringLights(K, 3.6, 2.5, 39.8, 13, 2.3, 38.6, 8, 0xff4a2e, 0.55);
-  stringLights(K, -7.4, 2.35, 39.6, 3.4, 2.2, 39.9, 8, 0xffd08a, 0.5);
+  if (K.view) {
+    addGeo(K,'wood',cyl(.063,3.32,8).translate(3.6,1.66,39.8),WOOD_D,1.6);
+    addGeo(K,'metal',cyl(.086,.11,8).translate(3.6,3.29,39.8),0x876542,0);
+  }
+  stringLights(K, 3.6,3.19,39.8, 12.35,2.77,39, 10,0xff6035,.55);
+  stringLights(K, -8,3.12,39.6, 3.6,3.19,39.8, 13,0xffaf50,.5);
   // flag pole by the barn
   const fp = cyl(0.07, 6.5, 6);
   fp.translate(-6.6, 3.25, 44.6);
@@ -1225,6 +1411,10 @@ function forest(K) {
 }
 
 function moose(K, x, z) {
+  if (K.model('sve_moose', x, 0, z, villageRoles)) {
+    K.solid([x - 1.35, 0, z - 0.7], [x + 1.4, 2.3, z + 0.7], 'tall');
+    return;
+  }
   const c = 0x5b4630;
   const body = boxAt([x - 1.25, 1.15, z - 0.55], [x + 1.0, 2.05, z + 0.55], 1);
   addGeo(K, 'bark', body, c, 1.5);
@@ -1296,6 +1486,8 @@ function clearcut(K) {
 }
 
 function boathouse(K) {
+  const scene = K;
+  K = shell(K, 'boathouse', -14, 8.4);
   const x0 = -16.5, x1 = -11.5, z0 = 8.4, z1 = 12.2, h = 2.7, t = 0.22;
   K.box([x0, 0, z1 - t], [x1, h, z1], 'red', RED_D);
   K.box([x0, 0, z0], [x0 + t, h, z1], 'red', RED_D);
@@ -1306,14 +1498,17 @@ function boathouse(K) {
   roofX(K, x0, x1, z0, z1, h, 4.3, ROOF);
   windowZ(K, x1 - 1.1, 1.5, z0, 0.8, 0.8, 1);
   patch(K, x0 + 0.7, x1 - 0.7, 6, z0, 0.02, 'wood', 0x8d7048);
+  const fallback = K === scene;
+  K = scene;
   // slipway, overturned boat and fishing nets
+  const boat = shell(K, 'dinghy', x0 + 1.8, 14.2);
   const hull = new THREE.CylinderGeometry(0.85, 0.3, 2.6, 7, 1, false, 0, Math.PI);
   hull.rotateZ(Math.PI / 2);
   hull.rotateY(0.3);
   hull.translate(x0 + 1.8, 0.5, 14.2);
-  addGeo(K, 'paint', hull, 0x3f6d78, 1.5);
+  addGeo(boat, 'paint', hull, 0x3f6d78, 1.5);
   K.solid([x0 + 0.7, 0, 13.2], [x0 + 2.9, 1.1, 15.2], 'low');
-  for (let i = 0; i < 4; i++) {
+  if (fallback && K.view) for (let i = 0; i < 4; i++) {
     const g = boxAt([x1 - 2.2 + i * 0.25, 1.2, z0 - 0.5], [x1 - 2.1 + i * 0.25, 2.0, z0 - 0.3], 1);
     addGeo(K, 'fabric', g, 0x9a8f74, 0.6);
   }
@@ -1370,6 +1565,8 @@ function road(K) {
   patch(K, 12.6, 15.4, 21, 36, 0.018, 'dirt', 0x8a7452, 2.2);
   patch(K, -8, 14, 19.8, 22.2, 0.018, 'dirt', 0x8a7452, 2.2);
   patch(K, -63, -31, 19.8, 22.2, 0.018, 'dirt', 0x8a7452, 2.2);
+  const scene = K;
+  K = shell(K, 'overpass', -19.5, 21);
   // the raised timber bridge over the root-cellar tunnel
   for (const [x0, x1, up] of [[-31, -23, true], [-16, -8, false]]) {
     const n = 48;
@@ -1385,6 +1582,7 @@ function road(K) {
   for (const z of [19.75, 22.25]) {
     box(K, [-23, 2.5, z - 0.08], [-16, 3.35, z + 0.08], 'wood', 0x7a5f40, { solid: false, uv: 1.2 });
   }
+  K = scene;
   // farm lane gate and fence along the road
   // wheel ruts
   for (const x of [13.25, 14.75]) patch(K, x - 0.16, x + 0.16, 22, 35.5, 0.032, 'dirt', 0x6e5a3f, 1.2);
@@ -1485,6 +1683,7 @@ export function buildSwedenView(arena) {
   K.secrets = { addSwitch() {}, addPassage() {}, addTrap() {} };
 
   ground(K);
+  K.model('sve_mill', 78, 0, 0, villageRoles, Math.PI / 2);
   for (const s of [1, -1]) { K.s = s; layoutHalf(K); }
   K.s = 1;
   bridge(K);
@@ -1493,27 +1692,53 @@ export function buildSwedenView(arena) {
 
   const ao = boxAO(scratch.boxes);
   const opts = {
-    cast: { grass: false, dirt: false, gravel: false, glow: false, foam: false },
+    cast: { grass: false, dirt: false, gravel: false, glow: false, foam: false, pine:false, leaf:false },
     unlit: ['glow', 'foam'],
   };
   // trees and hedges stand inside their own hitboxes: box occlusion would turn them black, so
   // they get a light, even occlusion instead
+  const silhouettes = K.b.groups.get('canopy');
+  K.b.groups.delete('canopy');
   const veg = new Map();
   for (const k of ['pine', 'leaf']) if (K.b.groups.has(k)) { veg.set(k, K.b.groups.get(k)); K.b.groups.delete(k); }
   buildBuckets(group, K.b, M, { lamps: K.lamps, boxes: scratch.boxes, ao }, opts);
-  K.b.groups = veg;
-  buildBuckets(group, K.b, M, { lamps: K.lamps, boxes: scratch.boxes, ao: (x, y) => 0.62 + 0.3 * Math.min(1, y / 6) }, opts);
+  // Cull trees by grove. A single map-wide canopy was submitted in full
+  // even when a reflection face only saw one corner of the forest.
+  const groves = new Map();
+  for (const [material, list] of veg) for (const g of list) {
+    const p = g.attributes.position;
+    const i = Math.floor(p.getX(0) / 32), j = Math.floor(p.getZ(0) / 48);
+    const id = Math.max(-2, Math.min(1, i)) * 2 + (j < 0 ? 0 : 1);
+    if (!groves.has(id)) groves.set(id, new Map());
+    const bin = groves.get(id);
+    if (!bin.has(material)) bin.set(material, []);
+    bin.get(material).push(g);
+  }
+  const leafLight = { lamps: K.lamps, boxes: scratch.boxes, ao: (x, y) => 0.62 + 0.3 * Math.min(1, y / 6) };
+  // A low-resolution canopy for shadow depth and cubemap captures. Both
+  // passes see the same silhouettes, and the main camera keeps the detailed foliage.
+  const detailed = new THREE.Group();
+  detailed.name = 'canopy-detail';
+  const canopy = new THREE.Group();
+  canopy.name = 'canopy-silhouette';
+  group.add(detailed,canopy);
+  for (const bin of groves.values()) {
+    K.b.groups = bin;
+    buildBuckets(detailed,K.b,M,leafLight,opts);
+  }
+  K.b.groups = new Map([['canopy',silhouettes]]);
+  buildBuckets(canopy,K.b,M,leafLight,opts);
+  const simple = canopy.children[0];
+  simple.layers.set(2); // the sun camera already includes this layer
+  const probeDetail = enabled => {
+    detailed.visible = !enabled;
+    if (enabled) simple.layers.enable(0);
+    else simple.layers.disable(0);
+  };
 
   // water and the shaded channel under the bridge
   const water = waterMesh(M);
   group.add(water);
-  const under = new THREE.Mesh(new THREE.PlaneGeometry(9.2, 12.6), M.water.clone());
-  under.material.opacity = 0.9;
-  under.rotation.x = -Math.PI / 2;
-  under.position.set(0, 0.02, 0);
-  under.renderOrder = 1;
-  group.add(under);
-
   const sky = skyDome(M.sky, 440);   // beyond the forest that runs to the horizon
   group.add(sky);
   group.add(backdrop(M));
@@ -1560,7 +1785,7 @@ export function buildSwedenView(arena) {
         it.mesh.rotation.x = Math.sin(time * 26) * 0.03;
       } else if (t.cdUntil > time) {
         const since = time - (t.cdUntil - t.cooldown);
-        const k = Math.min(1, Math.max(0, since) / 0.9);
+        const k = Math.min(1, Math.max(0, since) / 0.9, (t.cdUntil-time)/2);
         it.mesh.position.z = it.baseZ + it.dir * k * 2.5;
         it.mesh.rotation.x = it.dir * k * 3.4;
       } else {
@@ -1570,10 +1795,10 @@ export function buildSwedenView(arena) {
   };
 
   const env = {
-    fog: { color: 0xc3d5e4, near: 70, far: 330 },   // light haze: the far forest turns blue
+    fog: { color: 0xc3d5e4, near: 28, far: 222 },   // light haze: the far forest turns blue
     background: 0xbcd3e6,
     exposure: 1.05,
-    hemi: { sky: 0xbcd4ee, ground: 0x5d6b3c, intensity: 1.1 },
+    hemi: { sky: 0xbad7ff, ground: 0x9ca669, intensity: 1.24 },
     sun: {
       color: 0xfff0d4,
       intensity: 3.6,
@@ -1585,6 +1810,7 @@ export function buildSwedenView(arena) {
       bias: -0.0004,
       normalBias: 0.025,
       needsShadow: true,
+      key: true,
     },
     fill: { color: 0x9fb3b8, intensity: 0.32, pos: [45, 38, -65] },
     lamps: K.lamps.slice(0, 6).map((l) => ({
@@ -1593,17 +1819,19 @@ export function buildSwedenView(arena) {
     far: 480,
   };
 
+  const updateBoat = kayakView(group);
   function update(dt, t, camera, sim) {
+    updateBoat(t,sim?.kayak);
     if (M.water.map) {
       M.water.map.offset.x = (t * 0.006) % 1;
       M.water.map.offset.y = (t * 0.0025) % 1;
     }
-    const live = sim?.secrets ?? arena?.secrets;
-    if (live) sv.update(live, t);
+    // Game.render updates secretsView once after this callback.
   }
 
   group.userData = {
     env,
+    probeDetail,
     sunDir: SUN_DIR.clone(),
     sky,
     field: arena?.field ?? { halfX: 64, halfZ: 48, wallH: 2.4 },

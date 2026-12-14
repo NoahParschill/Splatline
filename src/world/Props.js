@@ -188,7 +188,9 @@ const MODEL = {
     return model('prop_barrier', out, { segA: ['plastic', 0xd8322a], segB: ['plastic', 0xf0f0f0], cap: ['plastic', 0x30343a] });
   },
   crates(s, out) {
-    const crate = (x, y, z, t, ry) => model('prop_crate', out, { panel: ['wood', t, 0.8], frame: ['wood', shade(t, 0.82), 0.8] }, (g) => g.rotateY(ry).translate(x, y, z));
+    const crate = (x, y, z, t, ry) => model(y && modelParts('detail_braced') ? 'detail_braced' : 'prop_crate', out, {
+      panel: ['wood', t, 0.8], frame: ['wood', shade(t, 0.82), 0.8], metal: ['metal', 0x5c5750],
+    }, (g) => g.rotateY(ry).translate(x, y, z));
     return crate(0, 0, 0, 0xe8e2d6, 0) && crate(0, 0.8, 0, 0xd8cdb8, R90) && crate(0.86, 0, 0.1, 0xf0e6d8, Math.PI);
   },
 };

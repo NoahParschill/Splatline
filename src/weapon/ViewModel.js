@@ -183,11 +183,55 @@ export class ViewModel {
   }
 
   // Angular diameter of the scope lens on screen (for the scope camera FOV).
-  lensAngle() {
-    const s = this.sight;
+  lensAngle(s = this.sight) {
     if (!s || s.type !== 'acog') return 0;
     const dist = Math.max(0.03, s.eyeZ - s.aimZ);
     return 2 * Math.atan(s.lensRadius / dist);
+  }
+
+  // Draw all current first-person models with the screen shader variant. The normal
+  // world pass immediately clears this tiny viewport before the frame is shown.
+  warmModels(renderer, scene) {
+    const models = Object.values(this.guns);
+    const cam = this.camera, sight = models.find(g => g.userData.sight?.type === 'acog')?.userData.sight;
+    if (sight) this.scope.render(renderer, scene, cam, this.lensAngle(sight));
+    const viewport = renderer.getViewport(new THREE.Vector4());
+    const bg = scene.background, mask = cam.layers.mask, near = cam.near;
+    const rootVisible = this.root.visible;
+    const saved = models.map(g => [g, g.visible, g.position.clone(), g.rotation.clone()]);
+    const culled = [];
+    try {
+      this.root.visible = true;
+      for (const model of models) {
+        model.visible = true;
+        model.traverse(o => {
+          if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; }
+        });
+        const s = model.userData.sight;
+        model.position.set(0, -(s.axisY || 0), -(s.eyeZ || .4));
+        model.rotation.set(0, 0, 0);
+      }
+      cam.layers.set(1);
+      cam.near = .01;
+      cam.updateProjectionMatrix();
+      scene.background = null;
+      if (sight) renderer.shadowMap.autoUpdate = false;
+      renderer.setViewport(0, 0, 4, 4);
+      renderer.render(scene, cam);
+    } finally {
+      renderer.setViewport(viewport);
+      scene.background = bg;
+      cam.layers.mask = mask;
+      cam.near = near;
+      cam.updateProjectionMatrix();
+      for (const [g, visible, pos, rotation] of saved) {
+        g.position.copy(pos);
+        g.rotation.copy(rotation);
+        g.visible = visible;
+      }
+      this.root.visible = rootVisible;
+      for (const o of culled) o.frustumCulled = true;
+    }
   }
 
   // World position of the reticle centre (for alignment tests).

@@ -38,6 +38,9 @@ for (const map of MAP_IDS) {
     const apex = ACTOR.jumpVel ** 2 / (2 * ACTOR.gravity) + ACTOR.height;
     const overlap = (a, b) => a.min.x < b.max.x && b.min.x < a.max.x && a.min.z < b.max.z && b.min.z < a.max.z;
     for (const b of occ.boxes) {
+      for (const axis of ['x', 'y', 'z']) {
+        assert.ok(b.min[axis] <= b.max[axis], `${map}: inverted ${axis} bounds at ${b.min.toArray()}`);
+      }
       if (b.min.y <= ACTOR.height) continue;    // stands on the floor or hangs too low to get under: a wall
       if (occ.boxes.some((o) => o !== b && Math.abs(o.max.y - b.min.y) < 0.05 && overlap(o, b))) continue;   // stacked
       assert.ok(b.min.y >= apex + (map === 'yard' ? 0 : 0.3), `box at y ${b.min.y.toFixed(2)} over (${b.min.x}, ${b.min.z}) is above jump height ${apex.toFixed(2)}`);

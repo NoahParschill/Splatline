@@ -29,7 +29,7 @@ function lamp(K, x, y, z, color, power, range, o = {}) {
   K.lamps.push(l);
 }
 // Blender models (assets/models/forest.glb): role -> [bucket, colour, uv tile]
-const PINE = { bark: ['bark', 0x6a5a4a, 1.6], needles: ['pine', 0x2c4630, 2] };
+const PINE = { bark: ['bark', 0x97795d, 1.6], needles: ['pine', 0x527964, 2] };
 const TABLE = { wood: ['wood', 0x9a7a50, 1], dark: ['wood', 0x6a4a30, 1], metal: ['metal', 0x8a8a8a] };
 const LOGBENCH = { bark: ['bark', 0x6a5440, 1], end: ['wood', 0xb08a5a, 0.6], moss: ['dirt', 0x4a6a2a, 1] };
 const CAMPFIRE = { stone: ['rock', 0x8a8478, 1], log: ['bark', 0x4a3a2a, 1], char: ['bark', 0x1a1410, 1], ember: ['glow', 0xc8401a], ash: ['dirt', 0x3a3632, 1] };
@@ -354,6 +354,10 @@ function boulder(K, x0, z0, x1, z1, h, seed, kind) {
   }
   if (!K.view) return;
   const rnd = lcg(seed);
+  if (K.model('detail_slab' + seed % 3, cx, 0, cz, {
+    stone: ['rock', (c, x, y, z, ny) => c.setHex(ny > 0.56 && y > h * 0.54 ? 0x58713a : 0x8a8478)
+      .multiplyScalar(0.68 + 0.38 * y / h), 1.4],
+  }, 0, [(x1 - x0) / 2, h, (z1 - z0) / 2])) return;
   const g = new THREE.DodecahedronGeometry(1, 1);   // already non-indexed: flat faces
   const p = g.attributes.position, key = (v) => `${v.x.toFixed(3)},${v.y.toFixed(3)},${v.z.toFixed(3)}`, off = new Map(), v = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const k = key(v); if (!off.has(k)) off.set(k, 0.82 + rnd() * 0.3); const s = off.get(k); p.setXYZ(i, v.x * s, v.y * s, v.z * s); }
@@ -421,7 +425,15 @@ function fieldTrees(K) {
   T.forEach(([x, z, r, h], i) => {
     trunk(K, x, z, h);
     pine(K, x, z, h, 2.2 + h * 0.08, 40 + i + K.team * 20, 3.1, true);
+    if (!K.view) return;
+    // Paired trail blazes wrap the irregular trunks in team colours.
+    for (const [y, color] of [[1.38, 0xffe6bc], [1.23, K.team ? 0x5ba8df : 0xe75d39]]) {
+      const radius = 0.15 * (2.2 + h * 0.08);
+      K.geo('paint', colored(new THREE.CylinderGeometry(radius, radius, 0.10, 12).translate(x, y, z), color));
+    }
   });
+  // A low amber catenary between two of the trunks over the campfire trail.
+  stringLights(K, [-4.5, 3.25, 18.6], [4.8, 3.12, 8.8], 13, 0.56, 0xffbe70, 4);
 }
 
 function trees(K) {
@@ -558,7 +570,7 @@ function forestMaterials() {
     ground: std({ map: T.floor, vertexColors: true, roughness: 1 }),
     dirt: std({ map: T.floor, vertexColors: true, roughness: 1 }),
     bark: std({ map: T.bark, vertexColors: true, roughness: 0.95 }),
-    pine: std({ map: T.needles, vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }),
+    pine: std({ map: T.needles, vertexColors: true, roughness: 0.78, side: THREE.DoubleSide }),
     fern: std({ map: T.fern, vertexColors: true, roughness: 0.9, alphaTest: 0.45, side: THREE.DoubleSide }),
     rock: std({ map: T.rock, vertexColors: true, roughness: 0.9, flatShading: true }),
     wood: std({ map: T.planks, vertexColors: true, roughness: 0.85 }),
@@ -723,8 +735,8 @@ export function buildForestView(arena) {
     figure.visible = figT > 1.5;
   };
   const env = {
-    background: 0x151d2b, fog: { color: 0x1d2738, near: 4, far: 60 }, exposure: 1.55,
-    hemi: { sky: 0x4a5a8a, ground: 0x221a12, intensity: 1.0 },
+    background: 0x151d2b, fog: { color: 0x30445e, near: 3, far: 61 }, exposure: 1.55,
+    hemi: { sky: 0x718bc3, ground: 0x4a4741, intensity: 1.28 },
     sun: { color: 0xa8bcf2, intensity: 1.35, dir: MOON_DIR, dist: 70, box: [-46, 46, 40, -40], near: 10, far: 160, bias: -0.0006, normalBias: 0.05, needsShadow: true },
     fill: { color: 0xff8a40, intensity: 0, pos: [0, 10, 0] },
     lamps: [
@@ -905,7 +917,14 @@ function textures() {
     blob(g, u * w, v * h, 40, 'rgba(210,225,255,0.6)');
     g.fillStyle = '#eef2ff'; g.beginPath(); g.arc(u * w, v * h, 10, 0, 7); g.fill();
     g.fillStyle = 'rgba(150,160,190,0.45)'; g.beginPath(); g.arc(u * w - 3, v * h - 2, 3, 0, 7); g.fill(); g.beginPath(); g.arc(u * w + 4, v * h + 3, 2, 0, 7); g.fill();
-    for (let i = 0; i < 18; i++) { const x = rnd() * w, y = h * (0.15 + rnd() * 0.25); g.strokeStyle = `rgba(30,40,60,${0.4 + rnd() * 0.3})`; g.lineWidth = 6 + rnd() * 14; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 90, y - 8, x + 220 + rnd() * 120, y + 6); g.stroke(); }
+    // Long wisps illuminated from behind the canopy.
+    for (let i = 0; i < 125; i++) {
+      const x = rnd() * w, y = h * (0.12 + rnd() * 0.32), rx = 35 + rnd() * 105, ry = 4 + rnd() * 13;
+      const rim = i % 3 === 0 ? 'rgba(107,145,192,0.19)' : 'rgba(6,14,30,0.46)';
+      for (const px of [x, x < w / 2 ? x + w : x - w]) {
+        g.save(); g.translate(px, y); g.scale(1, ry / rx); blob(g, 0, 0, rx, rim); g.restore();
+      }
+    }
   }, { repeat: false });
   T.mist = canvasTexture(256, 256, (g, w, h) => {
     const rnd = lcg(23);
@@ -922,7 +941,14 @@ function textures() {
     const gr = g.createRadialGradient(w / 2, h * 0.84, 4, w / 2, h * 0.6, h * 0.6);
     gr.addColorStop(0, 'rgba(255,240,180,1)'); gr.addColorStop(0.35, 'rgba(255,150,40,0.85)'); gr.addColorStop(0.7, 'rgba(200,50,10,0.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = gr;
-    g.beginPath(); g.moveTo(w * 0.15, h); g.quadraticCurveTo(w * 0.1, h * 0.4, w * 0.5, 8); g.quadraticCurveTo(w * 0.9, h * 0.4, w * 0.85, h); g.fill();
+    g.beginPath(); g.moveTo(20, h);
+    g.bezierCurveTo(8, 220, 37, 178, 14, 109);
+    g.quadraticCurveTo(46, 144, 43, 175);
+    g.bezierCurveTo(74, 112, 26, 115, 77, 12);
+    g.bezierCurveTo(53, 91, 103, 95, 84, 162);
+    g.quadraticCurveTo(110, 142, 106, 85);
+    g.bezierCurveTo(132, 160, 94, 210, 110, h);
+    g.fill();
   }, { repeat: false });
   T.flameLick = canvasTexture(64, 256, (g, w, h) => {
     const rnd = lcg(4242);

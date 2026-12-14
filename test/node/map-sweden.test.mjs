@@ -26,6 +26,30 @@ const put = (sim, p, x, z, yaw = 0, y = 0) => {
 };
 const freeze = (sim) => { for (const c of sim.ai) c.frozen = true; for (const p of sim.players) p.shieldUntil = 0; return sim; };
 
+test('both barn stairs stay grounded walking and sprinting up and down', () => {
+  for (const s of [1, -1]) for (const sprint of [false, true]) {
+    const sim = fresh(), p = sim.players[0], cmd = sim.cmds.get(p.id);
+    for (const up of [true, false]) {
+      put(sim, p, -16.9 * s, (up ? 37.85 : 44.2) * s, (up ? s : -s) > 0 ? Math.PI : 0, up ? 0 : 2.56);
+      cmd.moveX = 0;
+      cmd.moveY = 1;
+      cmd.sprint = sprint;
+      for (let i = 0; i < 110; i++) {
+        sim.step(TICK_DT);
+        assert.ok(p.onGround, `airborne at ${p.pos.toArray()}`);
+        if (up ? s * p.pos.z >= 44.15 : s * p.pos.z <= 38) break;
+      }
+      assert.equal(p.pos.y, up ? 2.56 : 0, `stuck at ${p.pos.toArray()}`);
+      if (up) {
+        cmd.moveY = 0;
+        cmd.moveX = -1;
+        run(sim, 0.5);
+        assert.ok(s * p.pos.x > -15.5 && p.pos.y === 2.56, 'step onto the loft');
+      }
+    }
+  }
+});
+
 function fresh() {
   const sim = new Sim({ map: 'sweden', seed: 5, bots: 1 });
   return freeze(sim);

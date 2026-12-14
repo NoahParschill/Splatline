@@ -1,12 +1,18 @@
 // Browser game: renders the deterministic Sim, maps human input to commands, owns HUD/options/audio.
 import * as THREE from 'three';
+import { CaseView } from './ui/CaseView.js';
+import { warmEffects } from './perf/WarmEffects.js';
+import { channel } from './world/Kayak.js';
+import { Atmosphere } from './world/Atmosphere.js';
 import { Sim, REVIVE } from './core/Sim.js';
-import { oneHanded } from './weapon/Guns.js';
+import { cycleSlot, oneHanded } from './weapon/Guns.js';
 import { Loop, TICK_DT } from './core/Loop.js';
 import { Clock } from './core/Clock.js';
 import { Input } from './core/Input.js';
 import { TouchControls, isTouchDevice } from './core/TouchControls.js';
+import { contactSurface, footSurface } from './core/Surfaces.js';
 import { GameAudio } from './core/Audio.js';
+import { Music } from './core/Music.js';
 import { Rng } from './core/Rng.js';
 import { clamp, DEG } from './core/math.js';
 import { buildArenaView, MAPS, MAP_IDS, mapId, isDarkMap } from './world/Arena.js';
@@ -16,6 +22,7 @@ import { PaintMarks } from './world/PaintMarks.js';
 import { PaintLayer } from './world/PaintLayer.js';
 import { Tracers } from './world/Tracers.js';
 import { GrenadeView } from './world/GrenadeView.js';
+import { themeFor } from './world/ItemThemes.js';
 import { PickupView } from './world/PickupView.js';
 import { CharacterView } from './actor/CharacterView.js';
 import { ANIMATION_NAMES } from './actor/AnimationController.js';
@@ -25,6 +32,8 @@ import { ViewModel } from './weapon/ViewModel.js';
 import { PaintSplat } from './weapon/PaintSplat.js';
 import { NADES } from './weapon/Grenades.js';
 import { Perf } from './perf/Perf.js';
+import { FootShade } from './world/FootShade.js';
+import { StreakView } from './ui/StreakView.js';
 import { Quality } from './perf/Quality.js';
 import { analyzeBudget, measureDisplayHz } from './perf/FrameBudget.js';
 import { HUD, POWER_UI } from './ui/HUD.js';
@@ -37,7 +46,16 @@ export class Game {
   constructor(container, { seed = 1234, quality, aiEnabled = true, autostart = false } = {}) {
     this.container = container;
     this.seed = seed;
+    this.matchIndex = 0;
     this.touch = isTouchDevice();
+    // Phones: always fullscreen. Browsers only allow it inside a tap, and drop it on the back
+    // gesture, a notification or an app switch, so every tap asks again while it is not active
+    // (touchend / pointerup are the events that count as a user gesture for touch).
+    if (this.touch && typeof document !== 'undefined') {
+      const again = () => { if (!document.fullscreenElement) this.goFullscreen(); };
+      window.addEventListener('touchend', again, { capture: true, passive: true });
+      window.addEventListener('pointerup', again, { capture: true, passive: true });
+    }
     document.body.classList.toggle('touch', this.touch);
     // A PC (a mouse is the main pointer, also on laptops with a touch screen) and a phone / tablet
     // keep separate settings. Default preset: Ultra on a PC, High on touch devices. A ?quality=
@@ -67,9 +85,12 @@ export class Game {
     this.sun = new THREE.DirectionalLight(0xffc38a, 2.8);
     this.fill = new THREE.DirectionalLight(0x6f8fd8, 0.55);
     this.scene.add(this.hemi, this.sun, this.sun.target, this.fill);
+    this.sun.shadow.camera.layers.enable(2); // first-person body casts onto the world only
+    this.footShade = new FootShade(this.scene);
     this.lamps = [];
     const urlMap = new URLSearchParams(location.search).get('map');
     if (urlMap && MAPS[urlMap]) this.settings.map = urlMap;
+    if(new URLSearchParams(location.search).get('mode')==='undercover')this.settings.mode='undercover';
 
     this.camera = new THREE.PerspectiveCamera(this.settings.fov || 75, 1, 0.03, 400);
     this.camera.layers.enable(1);
@@ -88,9 +109,15 @@ export class Game {
     this.lampRig = new LampRig(this.scene);
     this.flashLights = new FlashLights(this.scene, 4);   // muzzle flashes, paint hits, grenade bursts
     this.vestLights = new VestLights(this.scene, 2);     // LED vests light their surroundings (dark maps)
+    this.atmosphere = new Atmosphere();
     this.envProbe = new EnvProbe(this.renderer, this.scene);   // live reflections
     this.gear = { flash: false, head: false, laser: false };   // weapon light (F), head lamp (H), laser (L)
     this.audio = new GameAudio();
+    this.audio.music = new Music(this.audio);
+    this.audio.music.setVolume(this.settings.musicVolume);
+    document.addEventListener('visibilitychange',()=>{
+      if(document.hidden)this.audio.music.update(0,false);
+    });
     this.audio.setVolume(this.settings.volume);
     this.audio.setMuted(this.settings.muted);
 
@@ -108,6 +135,8 @@ export class Game {
     this.hud.showPerf = this.settings.perfHud ?? !this.touch;
     this.touchUI = new TouchControls(this.input, this.ui);
     this.touchUI.setVisible(this.touch);
+    this.rewardView = new StreakView(this);
+    this.caseView = new CaseView(this);
     this.touchUI.setScale(this.settings.touchScale);
     if (this.touch) this.hud.setHint(false);
     this.options = new Options(this.ui, {
@@ -119,9 +148,10 @@ export class Game {
       onBots: (n) => { if (this.sim?.net) this.sim.configure({ bots: n }); else this.newMatch(); },
       onTeamSize: (n) => { if (this.sim?.net) this.sim.configure({ teamSize: n }); else this.newMatch(); },
       onDifficulty: (lvl) => this.sim.setDifficulty(lvl),
-      onMap: (id) => { this.startMap?.(id); if (this.sim?.net) this.sim.configure({ map: id }); else this.newMatch(); },
+      onMap: (id) => { this.startMap?.(id); if (this.sim?.net) this.sim.configure({ map: id }); else this.loadArena(id); },
       getMap: () => this.sim?.map,
-      onMode: (m) => { this.startMode?.(m); if (this.sim?.net) this.sim.configure({ mode: m }); else this.newMatch(); },
+      getRevives: () => this.sim?.revives,
+      onMode: (m) => { this.startMode?.(m); if (this.sim?.net) this.sim.configure({ mode: m, caseSize:this.settings.caseSize }); else this.newMatch(); },
       getMode: () => this.sim?.mode,
       onMenu: () => this.showMainMenu(),
       isGuest: () => !!this.sim?.net && !this.sim.isHost,
@@ -139,8 +169,9 @@ export class Game {
       if (e.code === 'Escape') { if (this.options.visible) this.options.hide(true); else if (!this.startEl) this.openOptions(); }
       if (e.code === 'F3') { this.hud.showAI = !this.hud.showAI; e.preventDefault(); }
     });
-    this.renderer.domElement.addEventListener('mousedown', () => this.audio.unlock());
-    window.addEventListener('touchend', () => this.audio.unlock());
+    // Include the menu, name field and map cards in the first audio gesture.
+    window.addEventListener('pointerdown', () => this.audio.unlock(), true);
+    window.addEventListener('touchend', () => this.audio.unlock(), true);
     document.addEventListener('pointerlockchange', () => this.hud.setHint(!document.pointerLockElement && !this.touch && !this.startEl));
 
     this.perf = new Perf(240);
@@ -167,11 +198,66 @@ export class Game {
 
   // Local match (solo): co-op vs 1-6 bots (or n against n with bot teammates), or free-for-all (4 players, 12 on large maps).
   newMatch() {
+    this.loadToken = null;
     this.leaveNet(false);
+    this.attachSim(this.localSim());
+  }
+
+  localSim() {
     const st = this.settings;
-    const sim = new Sim({ seed: this.seed, bots: st.bots, teamSize: st.teamSize, difficulty: st.difficulty, mode: st.mode, map: st.map, hitMode: st.hitMode, powerups: st.powerups, humans: [{ name: 'You' }] });
+    const sim = new Sim({ seed: this.seed, tagSeed: this.seed + this.matchIndex++, bots: st.bots, teamSize: st.teamSize, difficulty: st.difficulty, mode: st.mode, caseSize:st.caseSize, map: st.map, hitMode: st.hitMode, powerups: st.powerups, revives: st.revives, humans: [{ name: 'You' }] });
     for (const c of sim.ai) c.frozen = !this.aiEnabled;
-    this.attachSim(sim);
+    return sim;
+  }
+
+  // Let the browser present each stage before heavier synchronous work.
+  loadingArt(id) {
+    if (this.loadingImage?.id === id) return this.loadingImage;
+    const image = new Image();
+    image.decoding = 'async';
+    image.src = 'assets/maps/loading/' + id + '.webp';
+    return this.loadingImage = {id, image, ready:image.decode().then(()=>true,()=>false)};
+  }
+
+  async loadArena(id, client = null, welcome = null) {
+    const build = () => client ? new NetSim(client,welcome) : this.localSim();
+    const token = this.loadToken = {};
+    if (this.sim.map === id) {
+      this.loadToken = null;
+      if (client) this.attachSim(build());
+      return;
+    }
+    const overlay = document.createElement('div');
+    overlay.className = 'arena-load';
+    overlay.innerHTML = '<div><small>LOADING MAP</small><h2></h2><progress max="3" value="0"></progress><span role="status"></span></div>';
+    overlay.querySelector('h2').textContent = MAPS[id].name;
+    const art = this.loadingArt(id);
+    overlay.style.backgroundImage = 'url("assets/maps/'+id+'.jpg")';
+    art.ready.then(ok=>{
+      if(ok && this.loadToken===token)overlay.style.backgroundImage='url("'+art.image.src+'")';
+    });
+    this.ui.append(overlay);
+    const stage = async (value,label) => {
+      overlay.querySelector('progress').value = value;
+      overlay.querySelector('span').textContent = label;
+      if (!document.hidden) await new Promise(resolve => {
+        const timeout = setTimeout(resolve,250);
+        requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(timeout);resolve();}));
+      });
+      return token === this.loadToken && (!client || client === this.net);
+    };
+    try {
+      await Promise.race([art.ready,new Promise(resolve=>setTimeout(resolve,900))]);
+      if (!await stage(0,'Preparing field')) return;
+      const sim = build();
+      if (!await stage(1,'Building scenery')) return;
+      this.attachSim(sim);
+      if (!await stage(2,'Preparing models and effects')) return;
+      await stage(3,'Ready');
+    } finally {
+      if (token === this.loadToken) this.loadToken = null;
+      overlay.remove();
+    }
   }
 
   attachSim(sim) {
@@ -180,15 +266,20 @@ export class Game {
     // (they would be dropped here without being freed and stand around in the scene)
     this.views = [];
     this.sim = sim;
+    this.pickupView.setMap(sim.map);
+    this.hud.itemTheme=themeFor(sim.map);
     this.setArena(sim.arena);
     sim.onRoster = () => this.syncViews();
     this.syncViews();
+    this.renderWarmupPending = true; // new player models even when the arena is reused
     this.paintMarks.clear(); this.paintLayer.clear(); this.fx.clear(); this.tracers.clear(); this.grenadeView.clear(); this.pickupView.clear();
     this.look = { yaw: this.me.yaw, pitch: 0, dx: 0, dy: 0 };
     this.stepDist = new Map();
+    this.doorState = new WeakMap();
     this.prev = {};
     this.bindSimEvents();
     this.hud.setMode(sim.mode, sim.net ? sim.code : null);
+    if (this.options?.visible) this.options.sync();
     if (this.onMatch) this.onMatch(sim);
   }
 
@@ -199,8 +290,14 @@ export class Game {
     this.arenaView = buildArenaView(arena, this.mats);
     this.scene.add(this.arenaView);
     const F = arena.field;
-    this.paintLayer.setRect({ minX: -F.halfX - 0.5, maxX: F.halfX + 0.5, minZ: -F.halfZ - 0.5, maxZ: F.halfZ + 0.5 });
-    for (const m of this.arenaView.userData.paintable) this.paintLayer.apply(m);
+    this.paintLayer.setRect({ minX: -F.halfX - 0.5, maxX: F.halfX + 0.5, minZ: -F.halfZ - 0.5, maxZ: F.halfZ + 0.5 }, arena.occluders.boxes);
+    for (const m of this.arenaView.userData.paintable) {
+      this.paintLayer.apply(m);
+      this.envProbe.smooth(m);
+    }
+    // Matte terrain can update less often, keep glossy floors and water responsive.
+    this.probeInterval = ['yard', 'stadium', 'forest', 'shrine', 'voxel', 'manor', 'starship'].includes(arena.map) ? 2 : 1;
+    this.atmosphere.apply(this.arenaView);
     this.applyEnv(this.arenaView.userData.env);
     this.setWeaponStyle(this.arenaView.userData.weapons || this.sim.arena?.kit || 'gun');
     if (this.ready) this.applyQuality();
@@ -228,7 +325,10 @@ export class Game {
     env.live = this.lamps;   // the map's update() may animate them (flickering fires)
     this.paintMarks.setAmbient?.(env.decalAmbient ?? 1);
     this.flashLights?.clear();
-    if (this.envProbe) this.envProbe.primed = false;   // new map: capture the whole cube again
+    if (this.envProbe) {
+      this.envProbe.intensity = env.reflections ?? 0.46;
+      this.envProbe.primed = false;
+    }   // new map: capture the whole cube again
   }
 
   // Paint markers, or wands on the wizard map: first person, characters, HUD names, bolts, sounds.
@@ -248,12 +348,13 @@ export class Game {
 
   // One character view per player id (players can join a running online match).
   syncViews() {
-    const ffa = this.sim.mode === 'ffa';
+    const ffa = this.sim.mode !== 'coop';
     this.sim.players.forEach((p, i) => {
       if (this.views[i] && this.views[i].ffa !== ffa) { this.views[i].dispose(this.scene); this.views[i] = null; }   // vest colours differ
       if (!p || this.views[i]) return;
-      const v = new CharacterView(p, this.mats, this.weaponStyle, { ffa });
+      const v = new CharacterView(p, this.mats, this.weaponStyle, { ffa, map:this.sim.map });
       v.ffa = ffa;
+      v.actorId = p.id;
       this.scene.add(v.root);
       this.scene.add(v.paint);
       this.views[i] = v;
@@ -267,8 +368,23 @@ export class Game {
     const ffa = this.sim.mode === 'ffa';
     const CUE = { wand: 'spell', blaster: 'blaster', pulse: 'pulse' };
     const near = (p, r) => p.distanceToSquared(this.camera.position) < r * r;
+    const paintImpact = (ball,point,surface) => {
+      if (!ball || ball.volley?.sounded) return;
+      if (ball.volley) ball.volley.sounded = true;
+      if (!near(point,55)) return;
+      if(ball.owner!==this.me && this.me.alive && point.distanceToSquared(this.me.eye())<4**2 &&
+         this.sim.occ.lineOfSight(this.me.eye(),point))this.audio.music.alert(.73);
+      const voice = CUE[this.weaponStyle] || 'shot';
+      this.audio.play(voice+'_'+(ball.weaponId || 'auto'),{pos:point,surface,gain:isMe(ball.owner)?1.05:.9});
+      if(surface!=='cloth')this.audio.play('splat',{pos:point,surface,gain:surface==='water'?.45:.24});
+    };
     ev.on('shot', (e) => {
-      this.audio.play(`${CUE[this.weaponStyle] || 'shot'}_${e.actor.weaponId}`, { pos: at(e.actor), gain: isMe(e.actor) ? 0.8 : 1 });
+      if(!this.paused && !this.startEl)this.audio.music.shot(this.sim,this.me,e);
+      // Multiple pellets carry one sound, located at the first contact.
+      if(e.extra?.length && e.ball){
+        const volley=e.ball.volley={sounded:false};
+        for(const pellet of e.extra)pellet.ball.volley=volley;
+      }
       // muzzle flash: lights the shooter, the weapon and what is around for a moment
       const a = e.actor, f = a.forward(new THREE.Vector3());
       const p = a.eye(new THREE.Vector3()).addScaledVector(f, isMe(a) ? 0.9 : 0.7).add(new THREE.Vector3(0, -0.12, 0));
@@ -284,21 +400,32 @@ export class Game {
       if (e.box?.door) this.fx.burst(e.point, e.normal, e.color, 0.8);   // sliding doors keep no paint
       else if (e.normal.y > 0.7 && inWater(e.point)) this.fx.burst(e.point.clone().setY(0.08), e.normal, 0xd8ecf0, 0.9);   // paint in the sea splashes away
       else this.fx.world(e.point, e.normal, e.color, e);
-      if (e.ball) { this.tracers.onImpact(e.ball, e.point); this.audio.play('splat', { pos: e.point, gain: 0.7 }); }
+      if (e.ball) { this.tracers.onImpact(e.ball, e.point); paintImpact(e.ball,e.point,contactSurface(this.sim,e.point,e.box,e.normal.y>.65)); }
       if (e.ball && near(e.point, 25)) this.flashLights.flash(e.point.clone().addScaledVector(e.normal, 0.25), e.color, 2.5, 3, 0.16);   // paint pop
     });
-    ev.on('hit', (e) => this.tracers.onImpact(e.ball, e.point));
+    ev.on('hit', (e) => {
+      this.tracers.onImpact(e.ball, e.point);
+      paintImpact(e.ball,e.point,'cloth');
+    });
     ev.on('elimination', (e) => {
       const nade = e.zone === 'grenade';
       const view = this.views[e.target.id];
       if (view) this.fx.character(view, e.point, e.shooter.color, { scale: nade ? 1.3 : 1, blobs: nade ? 6 : 3 });
-      if (isMe(e.shooter)) {
+      if(e.zone==='penalty'){
+        if(isMe(e.target)){this.audio.play('out');this.hud.banner('REMOVED FROM ROUND',3,'TWO FRIENDLY ELIMINATIONS','bad');}
+        return;
+      }
+      if(isMe(e.shooter) && (e.friendly || this.sim.caseState?.lastMistake===e.target.id)){
+        this.hud.banner('FRIENDLY FIRE',2.4,'8 S LOCK · NEXT MISTAKE ENDS YOUR ROUND','bad');
+        return;
+      }
+      if (isMe(e.shooter) && !isMe(e.target)) {
         this.hud.hitMarker(true); this.audio.play('hitmarker'); this.audio.play('elim');
         const k = this.sim.points.kills?.[this.meId] ?? 0;
         const sub = ffa ? `${k} / ${this.sim.points.target} KILLS` : e.zone === 'head' ? 'HEADSHOT +150' : nade ? 'GRENADE +75' : e.zone === 'trap' ? 'TRAP +100' : 'ELIMINATION +100';
         this.hud.banner(`${e.target.name.toUpperCase()} OUT`, 1.6, sub, 'good');
       }
-      if (isMe(e.target)) { this.audio.play('out'); this.hud.banner(e.target.downed ? 'DOWNED' : 'ELIMINATED', 2.4, e.zone === 'trap' ? `TRAP SET BY ${e.shooter.name.toUpperCase()}` : `PAINTED BY ${e.shooter.name.toUpperCase()}`, 'bad'); this.hud.direction(this.angleTo(e.shooter.pos), true); }
+      if (isMe(e.target)) { this.audio.play('out'); this.hud.banner(e.target.downed ? 'DOWNED' : 'ELIMINATED', 2.4, isMe(e.shooter) ? 'OWN GRENADE' : e.zone === 'trap' ? `TRAP SET BY ${e.shooter.name.toUpperCase()}` : `PAINTED BY ${e.shooter.name.toUpperCase()}`, 'bad'); if (!isMe(e.shooter)) this.hud.direction(this.angleTo(e.shooter.pos), true); }
     });
     // secrets (world/Secrets.js): a passage opens, a trap creaks, then goes off
     const mid = (a, b) => a.clone().add(b).multiplyScalar(0.5);
@@ -312,7 +439,7 @@ export class Game {
       const c = mid(e.trap.min, e.trap.max);
       this.audio.play('creak', { pos: c, gain: 1.6 });
       if (isMe(e.by)) this.hud.banner('TRAP SET', 0.9, 'STAND CLEAR OF THE AREA');
-      else if (this.me.alive && this.me.team !== e.by.team && this.sim.secrets.inArea(e.trap, this.me)) this.hud.banner('WATCH OUT', 0.8, 'SOMETHING CREAKS ABOVE', 'bad');
+      else if (this.me.alive && this.me.team !== e.by.team && this.sim.secrets.inArea(e.trap, this.me)) this.hud.banner('WATCH OUT', 0.8, ({pit:'MOVE OFF THE HATCH',fall:'CLEAR THE DROP ZONE',burst:'PAINT BURST',cloud:'SPORE CLOUD'})[e.trap.kind], 'bad');
     });
     ev.on('trapFire', (e) => {
       const c = e.trap.kind === 'fall' ? mid(e.trap.min, e.trap.max) : e.trap.pos.clone();
@@ -320,12 +447,14 @@ export class Game {
       if (e.trap.kind === 'fall' || e.trap.kind === 'pit') this.flashLights.flash(c.setY(c.y + 0.5), 0xffd9a0, 60, 14, 0.35);   // dust and sparks
     });
     ev.on('bounce', (e) => {
+      if(isMe(e.target))this.audio.music.alert(.82);
       this.fx.burst(e.point, new THREE.Vector3(0, 1, 0), e.shooter.color, 0.6);
       this.audio.play('bounce', { pos: e.point });
-      if (isMe(e.shooter)) { this.hud.hitMarker(false); this.hud.banner('BOUNCE', 0.7, 'BALL DID NOT BREAK'); }
+      if (isMe(e.shooter) && !isMe(e.target)) { this.hud.hitMarker(false); this.hud.banner('BOUNCE', 0.7, 'BALL DID NOT BREAK'); }
       if (isMe(e.target)) this.hud.banner('LUCKY', 0.9, 'IT BOUNCED');
     });
     ev.on('shieldBlock', (e) => {
+      if(isMe(e.target))this.audio.music.alert(.88);
       this.fx.burst(e.point, new THREE.Vector3(0, 1, 0), 0x9fe8ff, 0.8);
       this.audio.play('shield', { pos: e.point, gain: 0.6 });
       if (isMe(e.shooter)) this.hud.banner('SHIELDED', 0.7, 'SPAWN PROTECTION');
@@ -336,6 +465,7 @@ export class Game {
       this.audio.play('round');
       for (const v of this.views) v?.clearSplats();   // character paint is washed off; the yard keeps its paint
       this.tracers.clear(); this.grenadeView.clear();
+      this.envProbe.primed = false;   // refresh all faces at the new spawn
       this.look.yaw = this.me.yaw; this.look.pitch = 0;
     });
     ev.on('respawn', (e) => {
@@ -344,18 +474,26 @@ export class Game {
       this.views[this.meId]?.clearSplats();
     });
     ev.on('roundEnd', (e) => {
+      this.fanfareUntil=performance.now()+2300;
+      if(this.sim.mode==='undercover'){
+        const state=this.sim.caseState || this.sim.caseGame.view(this.me);
+        this.audio.play((state.role==='traitor')===!!e.winner?'victory':'defeat');
+        return;
+      }
       const mine = this.me.team;
-      if (e.winner === mine) this.hud.banner('ROUND WON', 2.6, 'ALPHA TAKES IT', 'good');
-      else if (e.winner === 1 - mine) this.hud.banner('ROUND LOST', 2.6, 'BRAVO TAKES IT', 'bad');
+      this.audio.play(e.winner === mine ? 'victory' : e.winner === 1-mine ? 'defeat' : 'draw');
+      if (e.winner === mine) this.hud.banner('ROUND WON', 2.6, mine === 0 ? 'ALPHA TAKES IT' : 'BRAVO TAKES IT', 'good');
+      else if (e.winner === 1 - mine) this.hud.banner('ROUND LOST', 2.6, mine === 1 ? 'ALPHA TAKES IT' : 'BRAVO TAKES IT', 'bad');
       else this.hud.banner('DRAW', 2.6, e.timeout ? 'TIME LIMIT' : 'TRADE', 'gold');
     });
     ev.on('matchEnd', (e) => {
       const won = isMe(e.winner);
       this.hud.banner(won ? 'YOU WIN' : `${e.winner.name.toUpperCase()} WINS`, 5.5, `${this.sim.points.target} KILLS · NEXT MATCH IN 6 S`, won ? 'good' : 'bad');
-      this.audio.play('round');
+      this.audio.play(won ? 'victory' : 'defeat');
     });
     ev.on('damage', (e) => {
-      if (isMe(e.shooter)) { this.hud.hitMarker(false); this.audio.play('hitmarker'); }
+      if(isMe(e.target))this.audio.music.alert(1);
+      if (isMe(e.shooter) && !isMe(e.target)) { this.hud.hitMarker(false); this.audio.play('hitmarker'); }
       if (isMe(e.target)) { this.audio.play('hurt'); this.hud.direction(this.angleTo(e.shooter.pos), true); }
       const view = this.views[e.target.id];
       if (view && e.zone !== 'grenade') this.fx.character(view, e.point, e.shooter.color, { scale: 0.7, blobs: 1 });
@@ -363,7 +501,7 @@ export class Game {
     ev.on('armorBreak', (e) => {
       this.fx.burst(e.point, new THREE.Vector3(0, 1, 0), 0x7ec8ff, 0.8);
       this.audio.play('armorBreak', { pos: e.point });
-      if (isMe(e.shooter)) this.hud.banner('ARMOR', 0.8, 'THEIR ARMOR TOOK IT');
+      if (isMe(e.shooter) && !isMe(e.target)) this.hud.banner('ARMOR', 0.8, 'THEIR ARMOR TOOK IT');
       if (isMe(e.target)) this.hud.banner('ARMOR BROKEN', 1.2, 'THAT WAS CLOSE', 'bad');
     });
     ev.on('pickup', (e) => {
@@ -372,7 +510,7 @@ export class Game {
       if (isMe(e.actor)) {
         const k = e.type === 'jetpack' && this.weaponStyle === 'wand' ? 'broom' : e.type;
         const sub = { jetpack: 'HOLD SPACE TO FLY', broom: 'HOLD SPACE TO FLY', shield: 'NOTHING GETS THROUGH', rapid: 'DOUBLE FIRE RATE', armor: this.sim.hitMode === 'hp' ? '+50 ARMOR' : 'STOPS ONE HIT', supply: 'AMMO, GRENADES & HEALTH' }[k];
-        this.hud.banner(POWER_UI[k].name, 1.4, sub, 'gold');
+        this.hud.banner(this.hud.itemTheme[k] ?? POWER_UI[k].name, 1.4, this.touch && e.type==='jetpack'?'SWIPE UP & HOLD AT RIGHT EDGE':sub, 'gold');
       }
     });
     ev.on('revive', (e) => {
@@ -385,12 +523,12 @@ export class Game {
     ev.on('grenadeBounce', (e) => this.audio.play('grenadeBounce', { pos: e.point }));
     ev.on('grenadeBurst', (e) => {
       const type = e.type || 'splat';
-      this.grenadeView.burst(e.pos, e.color, type);
+      this.grenadeView.burst(e.pos, e.color, type, e.floor);
       const L = { splat: [e.color, 55, 12, 0.45], flash: [0xffffff, 160, 18, 0.5], freeze: [0x9fe8ff, 45, 11, 0.5], smoke: [0xc8c8c8, 8, 6, 0.3] }[type] || [e.color, 40, 10, 0.4];
       this.flashLights.flash(e.pos.clone().setY(e.pos.y + 0.5), ...L);
       if (type === 'splat' && inWater(e.pos)) for (let i = 0; i < 3; i++) this.fx.burst(e.pos.clone().setY(0.08), new THREE.Vector3(0, 1, 0), 0xd8ecf0, 2.2);
       else if (type === 'splat') {
-        this.fx.pool(e.pos, e.color, 2.2);
+        if (Math.abs(e.floor ?? 0)<.1) this.fx.pool(e.pos, e.color, 2.2);
         for (let i = 0; i < 3; i++) this.fx.burst(e.pos, new THREE.Vector3(0, 1, 0), e.color, 2.2);
       }
       this.audio.play({ splat: 'grenadeBurst', smoke: 'smokePop', flash: 'flashBang', freeze: 'freezeBurst' }[type], { pos: e.pos });
@@ -404,16 +542,18 @@ export class Game {
     await client.connect();
     const ans = client.wait(['welcome', 'error']);
     if (code) client.send({ t: 'join', code: String(code), name });
-    else client.send({ t: 'create', name, mode: this.settings.mode, bots: this.settings.bots, teamSize: this.settings.teamSize, difficulty: this.settings.difficulty, map: this.settings.map, hitMode: this.settings.hitMode, powerups: this.settings.powerups });
+    else client.send({ t: 'create', name, mode: this.settings.mode, caseSize:this.settings.caseSize, bots: this.settings.bots, teamSize: this.settings.teamSize, difficulty: this.settings.difficulty, map: this.settings.map, hitMode: this.settings.hitMode, powerups: this.settings.powerups, revives: this.settings.revives });
     const m = await ans;
     if (m.t === 'error') { client.close(); throw new Error(m.msg); }
     this.leaveNet(false);
     this.net = client;
     // the host's settings changes (bots, mode, difficulty) restart the match for everyone
-    client.on('welcome', (w) => this.attachSim(new NetSim(client, w)));
+    client.on('welcome', (w) => {
+      if (this.net === client) this.loadArena(w.map,client,w);
+    });
     client.on('close', () => { if (this.net === client) { this.net = null; this.hud.banner('DISCONNECTED', 4, 'BACK TO SOLO PLAY', 'bad'); this.newMatch(); } });
     client.on('error', (e) => this.hud.banner('ONLINE', 2.5, String(e.msg).toUpperCase(), 'bad'));
-    this.attachSim(new NetSim(client, m));
+    await this.loadArena(m.map,client,m);
     return m.code;
   }
 
@@ -433,26 +573,32 @@ export class Game {
     el.innerHTML = `
       <div class="panel">
         <div class="head">
-          <div class="kicker">3D PAINTBALL · CO-OP & FREE FOR ALL</div>
+
           <h1>PAINT <em>YARD</em></h1>
-          <p>One broken ball and you are out.</p>
+
         </div>
-        <div class="keys">${this.touch ? `
+        <details class="keys"><summary>Controls</summary><div class="bindings">${this.touch ? `
           <div><b>LEFT STICK</b>move · full push sprints</div><div><b>DRAG RIGHT</b>look around</div><div><b>FIRE</b>hold · drag to aim</div><div><b>AIM</b>sights on / off</div>
-          <div><b>JUMP · CLIMB</b>lights up at ledges</div><div><b>SWIPE STICK DOWN</b>slide out of a sprint</div><div><b>NADE</b>paint grenade</div><div><b>⇄</b>next marker</div>` : `
+          <div><b>JUMP</b>swipe up at right edge · hold to fly</div><div><b>CLIMB</b>push forward at ledges</div><div><b>SWIPE STICK DOWN</b>slide out of a sprint</div><div><b>GRENADE</b>tap to throw · hold &amp; swipe to select</div><div><b>LIGHTS</b>hold &amp; swipe · down toggles all</div><div><b>LEAN</b>drag aim left or right</div>` : `
           <div><b>WASD</b>move</div><div><b>SHIFT</b>sprint</div><div><b>C / CTRL</b>crouch · slide</div><div><b>SPACE</b>jump · climb</div>
           <div><b>LMB</b>fire</div><div><b>RMB</b>sights</div><div><b>G</b>paint grenade</div><div><b>1 2 3</b>markers</div>`}
-        </div>
+          <div><b>${this.touch ? 'STREAKS' : '4 · 5 · 6'}</b>3 radar · 5 pursuit · 7 paint rain</div>
+          <div><b>${this.touch ? 'COUNTER' : '7 · COUNTER'}</b>disable enemy radar</div>
+        </div></details>
         <div class="ctl">
         <div class="row modes">
           <button data-mode="coop">TEAM VS BOTS<small>1–4 players · rounds</small></button>
-          <button data-mode="ffa">FREE FOR ALL<small>4 players (12 on large maps) · first to 20</small></button>
+          <button data-mode="ffa">FREE FOR ALL<small>4–12 players · first to 20</small></button>
+          <button data-mode="undercover">UNDERCOVER<small>4–8 · hidden roles</small></button>
         </div>
         <div class="row opts">
           <label data-show="coop">BOTS<select data-start="bots">${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}">${n}</option>`).join('')}</select></label>
           <label data-show="coop">TEAM SIZE<select data-start="teamSize"><option value="0">CLASSIC</option>${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}">${n} VS ${n}</option>`).join('')}</select></label>
+          <label data-show="undercover">PLAYERS<select data-start="caseSize">${[4,5,6,7,8].map(n=>'<option>'+n+'</option>').join('')}</select></label>
           <label>NAME<input data-start="name" maxlength="12" spellcheck="false" autocomplete="off"></label>
         </div>
+        <small data-show="undercover" class="case-rule">${this.touch?"Tap your role to open the case file":"B · Case file & shop   /   I · Inspect"} · Bots fill empty seats</small>
+        <label class="revive-option" data-show="coop"><input type="checkbox" data-start="revives"> Teammate revives</label>
         <div class="row">
           <button data-start="go">${this.touch ? 'PLAY SOLO' : 'PLAY SOLO'}</button>
           <button data-start="host" class="alt">HOST ONLINE</button>
@@ -464,7 +610,7 @@ export class Game {
         <div class="status" data-start="status"></div>
         </div>
         <div class="mapcol">
-          <div class="label">MAP</div>
+          <div class="label">Choose a field <b data-start="chosen"></b></div>
           <div class="maps">${MAP_IDS.map((id) => `<button data-map="${id}" title="${MAPS[id].name}"><img src="assets/maps/${id}.jpg" alt="" decoding="async" fetchpriority="low" draggable="false"><span>${MAPS[id].name}${MAPS[id].large ? '<small>LARGE · 8–12 PLAYERS</small>' : ''}</span></button>`).join('')}</div>
         </div>
       </div>`;
@@ -476,21 +622,28 @@ export class Game {
     teams.value = String(st.teamSize || 0);
     sel.disabled = !!st.teamSize;   // with a team size the opponents are as many as the team
     name.value = st.name || '';
+    $('revives').checked = st.revives !== false;
+    $('revives').onchange = e => { st.revives = e.target.checked; saveSettings(st); this.newMatch(); };
     const setMode = (m) => {
       st.mode = m; saveSettings(st);
+      for(const size of el.querySelectorAll('[data-map] small'))size.textContent=m==='undercover'?'LARGE · 4–8 PLAYERS':'LARGE · 8–12 PLAYERS';
       for (const b of el.querySelectorAll('[data-mode]')) b.classList.toggle('on', b.dataset.mode === m);
-      for (const x of el.querySelectorAll('[data-show]')) x.style.visibility = x.dataset.show === m ? '' : 'hidden';
+      for (const x of el.querySelectorAll('[data-show]')) x.style.display = x.dataset.show === m ? '' : 'none';
     };
+    $('caseSize').value=String(st.caseSize||6);
+    $('caseSize').onchange=e=>{st.caseSize=Number(e.target.value);saveSettings(st);this.newMatch();};
     setMode(st.mode || 'coop');
     this.startMode = setMode;
     for (const b of el.querySelectorAll('[data-mode]')) b.addEventListener('click', () => { setMode(b.dataset.mode); this.newMatch(); });
     const setMap = (id) => {
       st.map = mapId(id); saveSettings(st);
+      $('chosen').textContent = MAPS[st.map].name;
+      el.style.setProperty('--field','url("assets/maps/'+st.map+'.jpg")');
       for (const b of el.querySelectorAll('[data-map]')) b.classList.toggle('on', b.dataset.map === st.map);
     };
     setMap(st.map);
     this.startMap = setMap;
-    for (const b of el.querySelectorAll('[data-map]')) b.addEventListener('click', () => { setMap(b.dataset.map); this.newMatch(); });
+    for (const b of el.querySelectorAll('[data-map]')) b.addEventListener('click', () => { setMap(b.dataset.map); this.loadArena(st.map); });
     sel.addEventListener('change', () => { st.bots = Number(sel.value); saveSettings(st); this.newMatch(); });
     teams.addEventListener('change', () => { st.teamSize = Number(teams.value); sel.disabled = !!st.teamSize; saveSettings(st); this.newMatch(); });
     name.addEventListener('change', () => { st.name = name.value.trim().slice(0, 12); saveSettings(st); });
@@ -519,6 +672,19 @@ export class Game {
     this.hud.setHint(false);
   }
 
+  goFullscreen() {
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!req || document.fullscreenElement || document.webkitFullscreenElement) return;
+    const now = performance.now();
+    if (now - (this.fsAsked || 0) < 400) return;   // one ask per tap (touchend and pointerup both fire)
+    this.fsAsked = now;
+    try {
+      const p = req.call(el, { navigationUI: 'hide' });
+      if (p && p.then) p.then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
+    } catch { /* not allowed here */ }
+  }
+
   enter(user = false) {
     if (this.startEl) { this.startEl.remove(); this.startEl = null; }
     this.paused = false;
@@ -526,7 +692,7 @@ export class Game {
     if (user) {
       this.audio.unlock();
       if (this.touch) {
-        document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
+        this.goFullscreen();
       } else if (!this.input.noPointerLock) {
         try { const p = this.renderer.domElement.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch { /* ignore */ }
       }
@@ -541,6 +707,7 @@ export class Game {
     if (this.net) this.leaveNet();
     if (document.pointerLockElement) document.exitPointerLock();
     this.paused = true;
+    this.touchUI.reset();
     this.input.enabled = false;
     this.input.held.clear();
     if (!this.startEl) this.buildStartScreen();
@@ -556,10 +723,34 @@ export class Game {
     window.addEventListener('resize', upd);
   }
 
-  start() { this.loop.start(); }
+  start() {
+    this.loop.start();
+    if(!this.audio.muted && this.audio.music.volume)this.audio.unlock();
+    // Use the audio clock independently of the 3D frame rate.
+    this.musicTimer ??= window.setInterval(()=>this.updateMusic(),65);
+  }
+
+  updateMusic(){
+    const {music,ctx}=this.audio;
+    if(!ctx || ctx.state!=='running')return;
+    const now=ctx.currentTime;
+    const dt=Math.max(0,now-(this.musicClock??now));
+    this.musicClock=now;
+    const menu=!!this.startEl;
+    const playing=!document.hidden && this.loop.running;
+    const sim=this.sim, me=this.me;
+    music.select(menu?'menu':sim.map);
+    const active=playing&&!menu&&!this.paused&&!this.loadToken;
+    if(active && music.volume && !this.audio.muted)music.sense(sim,me);
+    const speech=this.caseView?.comms;
+    const duck=!menu && (!me?.alive || performance.now()<this.fanfareUntil ||
+      (speech?.source && !speech.speech.hidden));
+    music.update(dt,playing,duck);
+  }
 
   openOptions() {
     this.paused = true;
+    this.touchUI.reset();
     this.input.enabled = false;
     this.input.held.clear();
     if (document.pointerLockElement) document.exitPointerLock();
@@ -577,8 +768,25 @@ export class Game {
     this.renderer.setPixelRatio(this.quality.pixelRatio(window.devicePixelRatio || 1));
     this.renderer.shadowMap.enabled = s.shadows;
     this.sun.castShadow = s.shadows;
-    // underground the sun only reaches the floor through the grates: without shadows it stays off
-    this.sun.visible = s.shadows || !this.env?.sun.needsShadow;
+    // underground the sun only reaches the floor through the grates: without shadows it stays off,
+    // unless the map marks the sun as its key light (env.sun.key). Hangar and starship are lit by
+    // their sun, so switching shadows off used to darken them by 39 % (mean luminance 49.6 -> 30.2,
+    // dark pixels 6.8 -> 19.2 %) at an unchanged exposure -- a shadow budget must not remove light.
+    this.sun.visible = s.shadows || !this.env?.sun.needsShadow || !!this.env?.sun.key;
+    // Retain the original ambient level on low presets and in enclosed arenas.
+    // On sunlit maps let the key light carry more of the exposure.
+    const { sun, hemi, fill } = this.env;
+    const daylight = ['yard','frost','stadium','sweden','shrine','cove'].includes(this.sim.map);
+    this.hemi.intensity = hemi.intensity * (s.shadows ? daylight ? 0.72 : 0.89 : 1);
+    this.fill.intensity = fill.intensity * (s.shadows ? daylight ? 0.58 : 0.78 : 1);
+    this.sun.intensity = sun.intensity * (s.shadows ? daylight ? 1.09 : 1.04 : 1);
+    const shadow = this.sun.shadow;
+    const texel = (sun.box[1] - sun.box[0]) / s.shadowSize;
+    // Keep PCF softness roughly constant in metres. Large maps need less bias
+    // in depth-buffer units, otherwise boots and fence posts lose contact.
+    shadow.radius = THREE.MathUtils.clamp((daylight ? 0.06 : 0.075) / texel, 0.85, 2.15);
+    shadow.bias = -Math.min(Math.abs(sun.bias), (0.009 + 0.19 * texel) / (sun.far - sun.near));
+    shadow.normalBias = Math.min(sun.normalBias, 0.012 + texel * 0.44);
     if (this.sun.shadow.mapSize.x !== s.shadowSize) {
       this.sun.shadow.mapSize.set(s.shadowSize, s.shadowSize);
       this.sun.shadow.map?.dispose();
@@ -591,6 +799,7 @@ export class Game {
     this.paintMarks.setMax(s.paintMarks);
     this.paintLayer.setResolution((this.sim?.arena?.large && s.paintResLarge) || s.paintRes || 2048);
     this.viewModel.scope.setSize(s.scopeRes);
+    this.renderWarmupPending = true;
     // materials must recompile when shadows / light counts change
     this.scene.traverse((o) => { if (o.material) { const m = Array.isArray(o.material) ? o.material : [o.material]; m.forEach((x) => { x.needsUpdate = true; }); } });
     this.resize();
@@ -607,6 +816,7 @@ export class Game {
 
   // ---------------------------------------------------------------- fixed-step simulation
   step(dt) {
+    if (this.loadToken) return;
     const cmd = this.sim.humanCmd;
     if (this.paused) {
       // online matches keep running while the menu is open (the player just stands still)
@@ -619,14 +829,15 @@ export class Game {
     cmd.pitch = this.look.pitch;
     const s = this.frameInput || {};
     cmd.moveX = s.moveX || 0; cmd.moveY = s.moveY || 0;
-    cmd.fire = !!s.fire || (this.options.autoFire && this.touch && this.crosshairOnEnemy());
+    cmd.fire = !!s.fire || (this.sim.mode!=='undercover' && this.options.autoFire && this.touch && this.crosshairOnEnemy());
     cmd.aim = !!s.aim; cmd.crouch = !!s.crouch; cmd.sprint = !!s.sprint;
+    cmd.autoClimb = this.touch;
     cmd.fly = !!s.jumpHeld; cmd.leanL = !!s.leanL; cmd.leanR = !!s.leanR;
     cmd.lefty = this.settings.hand === 'left';
     cmd.flash = this.gear.flash; cmd.head = this.gear.head; cmd.laser = this.gear.laser;
     // edges: deliver once
     const e = this.pendingEdges;
-    for (const k of ['reload', 'jump', 'nextWeapon', 'grenade', 'slide']) if (e[k]) { cmd[k] = true; e[k] = false; }
+    for (const k of ['reload', 'jump', 'nextWeapon', 'grenade', 'slide', 'scan', 'drone', 'rain', 'intercept']) if (e[k]) { cmd[k] = true; e[k] = false; }
     if (e.weaponSlot >= 0) { cmd.weaponSlot = e.weaponSlot; e.weaponSlot = -1; }
     if (e.nadeType >= 0) { cmd.nadeType = e.nadeType; e.nadeType = -1; }
     this.sim.step(dt);
@@ -672,9 +883,15 @@ export class Game {
   updateDynLights(dt) {
     this.flashLights.update(dt);
     const vests = [];
-    for (const v of this.views) if (v?.root.visible) vests.push({ vest: v.vest, lit: (v.vest.userData.k ?? 1) >= 0.5 ? 1 : 0 });
+    for (const v of this.views) if (v?.root.visible && !v.shadowOnly) vests.push({ vest: v.vest, lit: (v.vest.userData.k ?? 1) >= 0.5 ? 1 : 0 });
     this.vestLights.update(vests, this.camera.position, isDarkMap(this.sim.map));
-    this.envProbe.update(this.camera.position);
+    const probeDetail = this.arenaView.userData.probeDetail;
+    probeDetail?.(true);
+    try {
+      this.envProbe.update(this.camera.position, this.probeInterval);
+    } finally {
+      probeDetail?.(false);
+    }
   }
 
   // The world with the near plane at 10 cm (3x the depth precision of 3 cm: no flicker where two
@@ -684,6 +901,11 @@ export class Game {
     const r = this.renderer, cam = this.camera, scene = this.scene;
     if (((this._lf = (this._lf || 0) + 1) % 30) === 1) scene.traverse((o) => { if (o.isLight && !o.userData.noViewModel) o.layers.enable(1); });   // new lights (map change)
     this.viewModel.root.traverse((o) => { if (o.layers.mask !== 2) o.layers.set(1); });
+    if (this.renderWarmupPending) {
+      this.viewModel.warmModels(r, scene);
+      warmEffects(this);
+      this.renderWarmupPending = false;
+    }
     cam.layers.set(0); cam.near = 0.1; cam.updateProjectionMatrix();
     r.render(scene, cam);
     const auto = r.autoClear, bg = scene.background, fog = scene.fog;
@@ -701,10 +923,19 @@ export class Game {
     this.perf.begin(t0);
     const s = this.input.sample();
     this.frameInput = s;
-    for (const k of ['reload', 'jump', 'nextWeapon', 'grenade', 'slide']) if (s[k]) this.pendingEdges[k] = true;
+    for (const k of ['reload', 'jump', 'nextWeapon', 'grenade', 'slide', 'scan', 'drone', 'rain', 'intercept']) if (s[k]) this.pendingEdges[k] = true;
     if (s.weaponSlot >= 0) this.pendingEdges.weaponSlot = s.weaponSlot;
+    else if (s.weaponScroll && !this.paused && !this.caseView?.open) {
+      // Accumulate notches even when several frames precede the next simulation tick.
+      this.pendingEdges.weaponSlot = cycleSlot(this.me.weaponId, s.weaponScroll, this.pendingEdges.weaponSlot);
+    }
     if (s.nadeType >= 0) this.pendingEdges.nadeType = s.nadeType;
     if (s.nadeCycle) this.pendingEdges.nadeType = (NADES.indexOf(this.me.nadeType) + 1) % NADES.length;
+    if(s.allLights && !this.paused){
+      const on=!(this.gear.head&&this.gear.flash&&this.gear.laser);
+      this.gear.head=this.gear.flash=this.gear.laser=on;
+      this.hud.banner(on?'ALL LIGHTS ON':'ALL LIGHTS OFF',.7);
+    }
     for (const [k, name] of [['flash', 'WEAPON LIGHT'], ['head', 'HEAD LAMP'], ['laser', 'LASER']]) {
       if (!s[k] || this.paused) continue;
       this.gear[k] = !this.gear[k];
@@ -728,7 +959,7 @@ export class Game {
 
     // camera = interpolated eye + POV motion (landing kick, slide roll, sprint bob)
     const pos = new THREE.Vector3().lerpVectors(me.prevPos, me.pos, alpha);
-    if (me.lastLandTime !== this.prev.land) { this.prev.land = me.lastLandTime; this.camKick = Math.max(this.camKick, me.landImpact); if (me.landImpact > 0.3) this.audio.play('land'); }
+    if (me.lastLandTime !== this.prev.land) { this.prev.land = me.lastLandTime; this.camKick = Math.max(this.camKick, me.landImpact); if (me.landImpact > 0.3) this.audio.play('land',{surface:footSurface(this.sim,me.pos)}); }
     this.camKick = Math.max(0, this.camKick - frameDt * 3);
     const kick = Math.sin(Math.min(1, this.camKick) * Math.PI) * this.camKick;
     const sprintBob = me.sprinting ? Math.sin(sim.time * 13) * 0.025 : 0;
@@ -755,9 +986,17 @@ export class Game {
       const v = this.views[i], p = sim.players[i];
       if (!v || !p) continue;
       const show = (i !== this.meId || (!p.alive && this.spec?.free)) && !p.left && !p.joining && !p.netHidden;   // first person: own body hidden (seen while spectating)
-      v.root.visible = show; v.paint.visible = show;
-      if (show) v.update(p, alpha, frameDt, sim.time);
+      const shadowOnly = i === this.meId && p.alive && !p.joining && this.sun.castShadow && this.sun.visible;
+      if (v.shadowOnly !== shadowOnly) {
+        v.shadowOnly = shadowOnly;
+        v.root.traverse(o => o.layers.set(shadowOnly ? 2 : 0));
+      }
+      v.root.visible = show || shadowOnly;
+      v.paint.visible = show;
+      if (v.root.visible) v.update(p, alpha, frameDt, sim.time);
     }
+    this.footShade.update(this.views,sim);
+    this.rewardView.update(this);
     this.fx.update(frameDt);
     this.fx.trail(sim.ballistics.balls);
     this.camera.updateMatrixWorld();
@@ -766,28 +1005,28 @@ export class Game {
     this.grenadeView.update(sim.grenades.list, alpha, frameDt, sim.time, { clouds: sim.grenades.clouds, players: sim.players, camera: this.camera, meId: me.id });
     this.updateAudio(me, frameDt);
     this.checkNearMisses(me);
-    this.touchUI.setClimbReady(!!me.mantleProbe && me.alive);
+    if(this.touch)this.touchUI.updateGear(this.gear);
 
     this.paintLayer.flush();   // new floor paint of this frame
     this.renderer.info.reset();
     const sight = this.viewModel.sight;
     const scoped = sight && sight.type === 'acog' && me.ads > 0.2 && me.alive;
-    if (scoped) this.viewModel.scope.render(this.renderer, this.scene, this.camera, this.viewModel.lensAngle());
+    if (scoped && !this.renderWarmupPending) this.viewModel.scope.render(this.renderer, this.scene, this.camera, this.viewModel.lensAngle());
     // the scope pass already rendered this frame's shadow map: reuse it for the main view
-    if (scoped) this.renderer.shadowMap.autoUpdate = false;
+    if (scoped && !this.renderWarmupPending) this.renderer.shadowMap.autoUpdate = false;
     this.updateLamps();
     this.updateDynLights(frameDt);
     this.renderTwoPass();
     this.renderer.shadowMap.autoUpdate = true;
 
     const mp = me.alive ? me.mantleProbe : null;
-    let prompt = mp ? (this.touch ? `CLIMB · ${mp.kind.toUpperCase()}` : `▲ ${mp.kind === 'climb' ? 'CLIMB' : 'VAULT'}  ·  SPACE`) : '';
+    let prompt = mp ? (this.touch ? 'MOVE FORWARD TO CLIMB' : `▲ ${mp.kind === 'climb' ? 'CLIMB' : 'VAULT'}  ·  SPACE`) : '';
     if (!me.alive) {
       if (me.respawnAt > sim.time) prompt = `RESPAWN IN ${(me.respawnAt - sim.time).toFixed(1)}`;
       else if (me.downed) prompt = me.reviveT > 0 ? 'BEING REVIVED …' : `DOWNED · A TEAMMATE CAN REVIVE YOU · ${Math.max(0, me.downUntil - sim.time).toFixed(0)} S`;
       else if (me.joining || sim.mode !== 'ffa') prompt = me.joining ? 'YOU ENTER AT THE NEXT ROUND' : 'OUT · WAITING FOR THE NEXT ROUND';
       if (this.spec?.free && !this.touch) prompt += '  ·  FREE CAM: WASD · SPACE / C · SHIFT';
-    } else if (me.power.jetpack > sim.time && !mp) prompt = this.weaponStyle === 'wand' ? 'BROOM · HOLD SPACE TO RISE' : 'JETPACK · HOLD SPACE TO RISE';
+    } else if (me.power.jetpack > sim.time && !mp) prompt = this.hud.itemTheme.jetpack + (this.touch?' · SWIPE UP & HOLD AT RIGHT EDGE':' · HOLD SPACE TO RISE');
     // grenade effects on the own view: flash (white), freeze (frost at the edges), standing in smoke (grey)
     const t = sim.time, alive = me.alive;
     const blind = alive && me.blindUntil > t ? me.blindK * Math.min(1, (me.blindUntil - t) / (me.blindDur * 0.65)) : 0;
@@ -796,10 +1035,11 @@ export class Game {
     this.hud.updateExtras(me, sim.time, { hitMode: sim.hitMode, marks: this.worldMarks(me), fpsCounter: this.settings.fpsCounter, perf: this.perf, dt: frameDt });
     this.hud.update(frameDt, {
       perf: this.perf, player: me, players: sim.players, points: sim.points, ai: this.aiDebugText(), ads: me.ads,
-      time: sim.time, roundTime: sim.time - sim.roundStartTime, prompt,
+      time: sim.time, roundTime: sim.mode==='undercover' ? (sim.caseState?.seconds ?? Math.ceil(sim.caseGame.end-sim.time)) : sim.time - sim.roundStartTime, prompt,
       wheel: alive && !this.paused ? this.input.wheelInfo() : null, fx: { blind, frost, smoke },
     });
     if (sim.net && this.net) this.hud.setNetInfo(sim.code, Math.round((this.net.rtt || 0) / 5) * 5);
+    this.caseView.update();
     this.perf.end(performance.now(), this.renderer.info);
   }
 
@@ -808,6 +1048,19 @@ export class Game {
     const p = this.prev;
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
     this.audio.setListener(this.camera.position, fwd);
+    for (const door of this.sim.occ.doors) {
+      const wasOpen = this.doorState.get(door);
+      this.doorState.set(door,door.open);
+      if (wasOpen !== undefined && wasOpen !== door.open && Math.hypot(me.pos.x-door.cx,me.pos.z-door.cz)<28) {
+        this.audio.play(door.open?'doorOpen':'doorClose',{pos:{x:door.cx,y:door.min.y+1.35,z:door.cz}});
+      }
+    }
+    const boat = this.sim.kayak;
+    if (boat?.active && boat.hitAt != null && boat.serial !== p.yodel && this.sim.time-boat.hitAt < .45) {
+      p.yodel = boat.serial;
+      const x = boat.xAt(boat.hitAt);
+      this.audio.play('yodel',{pos:{x,y:.45,z:channel(x)}});
+    }
     const reloading = me.ammo.isReloading;
     if (reloading && !p.reloading) this.audio.play('reload');
     p.reloading = reloading;
@@ -823,10 +1076,15 @@ export class Game {
     p.emptyT = (p.emptyT || 0) - dt;
     if (this.frameInput?.fire && me.alive && me.ammo.mag === 0 && !reloading && p.emptyT <= 0) { this.audio.play('empty'); p.emptyT = 0.3; }
     for (const a of this.sim.players) {
-      if (!a.alive || !a.onGround || a.netHidden) continue;
+      if (!a.alive || !a.onGround || a.netHidden || a.slide) continue;
       const d = (this.stepDist.get(a) || 0) + Math.hypot(a.pos.x - a.prevPos.x, a.pos.z - a.prevPos.z) * (dt / TICK_DT);
-      const stride = a.sprinting ? 2.6 : 2.1;
-      if (d > stride) { this.stepDist.set(a, 0); this.audio.play('step', { pos: a === me ? null : a.pos, gain: a === me ? 0.6 : a.crouch > 0.5 ? 0.3 : 1 }); } else this.stepDist.set(a, d);
+      const stride = a.sprinting ? 1.91 : a.crouch>.5 ? 1.22 : 1.55;
+      this.stepDist.set(a,d % stride);
+      if (d < stride || (a !== me && me.pos.distanceToSquared(a.pos)>28*28)) continue;
+      const gain = a === me ? .72 : (a.crouch>.5 ? .39 : 1.3) *
+        (this.sim.occ.lineOfSight(me.eye(),a.eye()) ? 1 : .38);
+      const weight = a.sprinting ? 1.18 : (a===me && a.crouch>.5 ? .52 : 1);
+      this.audio.play('step',{pos:a===me?null:a.pos,gain:gain*weight,surface:footSurface(this.sim,a.pos)});
     }
   }
 
@@ -865,7 +1123,7 @@ export class Game {
   // Screen markers: downed teammates (revive progress), and yourself while you wait for one.
   worldMarks(me) {
     const out = [];
-    if (this.sim.mode === 'ffa') return out;
+    if (this.sim.mode !== 'coop') return out;
     const w = this.container.clientWidth || window.innerWidth, h = this.container.clientHeight || window.innerHeight;
     const v = this._mv || (this._mv = new THREE.Vector3());
     for (const p of this.sim.players) {

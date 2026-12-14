@@ -22,7 +22,7 @@ export class Ballistics {
       id: this.nextId++, owner, color,
       pos: origin.clone(), prev: origin.clone(), origin: origin.clone(),
       vel: dir.clone().multiplyScalar(speed),
-      life: 0, alive: true, gun: owner?.gun || null,   // the marker it came from (damage in the 100 HP mode)
+      life: 0, alive: true, weaponId: owner?.weaponId, gun: owner?.gun || null,   // the marker it came from (damage in the 100 HP mode)
     };
     this.balls.push(b);
     return b;
@@ -60,6 +60,7 @@ export class Ballistics {
         if (tb >= 0 && tb < bestT) { bestT = tb; bestActor = a; bestZone = 'body'; }
       }
       const wall = this.occ.raycast(b.pos, p1);
+      if (this.onSceneryHit?.(b.pos,p1,Math.min(bestT,wall?.t ?? 2))) { b.alive = false; continue; }
       if (wall && wall.t < bestT) {
         b.alive = false;
         this.events.emit('splat', { ball: b, point: wall.point, normal: wall.normal, box: wall.box, color: b.color });

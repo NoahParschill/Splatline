@@ -1,6 +1,7 @@
 // Small geometry helpers shared by the map views: vertex colours, world-scaled UVs, boxes, and
 // buckets that merge everything drawn with one material into a single mesh (one draw call).
 import * as THREE from 'three';
+import { indexBatch } from './StaticMesh.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export function setColor(geo, hexOrFn) {
@@ -120,7 +121,7 @@ export class Buckets {
     const keep = ['position', 'normal', 'uv', ...(mat.vertexColors ? ['color'] : []), ...(opts.keep || [])];
     for (const g of list) for (const k of Object.keys(g.attributes)) if (!keep.includes(k)) g.deleteAttribute(k);
     if (!opts.exact) { const bias = keyBias(key); for (const g of list) unshare(g, bias); }
-    const m = new THREE.Mesh(mergeGeometries(list), mat);
+    const m = new THREE.Mesh(indexBatch(mergeGeometries(list)), mat);
     m.name = key;
     m.castShadow = !!opts.cast; m.receiveShadow = opts.receive !== false;
     if (opts.renderOrder !== undefined) m.renderOrder = opts.renderOrder;

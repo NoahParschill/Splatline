@@ -17,6 +17,7 @@ export const ACTIONS = [
   ['fire', 'Fire'], ['aim', 'Aim (sights)'], ['leanL', 'Lean left'], ['leanR', 'Lean right'], ['reload', 'Reload'], ['grenade', 'Grenade (hold: wheel)'],
   ['nextWeapon', 'Next weapon'], ['slot0', 'Weapon 1'], ['slot1', 'Weapon 2'], ['slot2', 'Weapon 3'],
   ['flash', 'Weapon light'], ['head', 'Head lamp'], ['laser', 'Laser'],
+  ['scan','Radar'], ['drone','Paint drone'], ['rain','Paint rain'], ['intercept','UAV counter'],
   ['hand', 'Other hand (one-handed weapons)'], ['scores', 'Scoreboard'],
 ];
 export const DEFAULT_KEYS = {
@@ -25,6 +26,7 @@ export const DEFAULT_KEYS = {
   fire: ['Mouse0'], aim: ['Mouse2'], leanL: ['KeyQ'], leanR: ['KeyE'], reload: ['KeyR'], grenade: ['KeyG'],
   nextWeapon: ['KeyX'], slot0: ['Digit1'], slot1: ['Digit2'], slot2: ['Digit3'],
   flash: ['KeyF'], head: ['KeyH'], laser: ['KeyL'],
+  scan:['Digit4'], drone:['Digit5'], rain:['Digit6'], intercept:['Digit7'],
   hand: ['KeyJ'], scores: ['Tab'],
 };
 
@@ -78,6 +80,7 @@ export class Input {
     this._avg = 0;           // recent average mouse move per event (px)
     this._lastT = 0;
     this.lookSpikes = 0;     // mouse jumps dropped
+    this.weaponScroll = 0;
     this.wheel = null;       // grenade key held: { t0, x, y } (mouse travel in px)
     this._nadePick = -1;
     this.keyMap = DEFAULT_MAP;
@@ -171,17 +174,20 @@ export class Input {
       jump: this.edges.has('jump'),
       jumpHeld: this.isHeld('jump'),          // jetpack thrust, spectator camera up
       hand: this.edges.has('hand'),
-      flash: this.edges.has('flash'), head: this.edges.has('head'), laser: this.edges.has('laser'),
+      allLights: this.edges.has('allLights'), flash: this.edges.has('flash'), head: this.edges.has('head'), laser: this.edges.has('laser'),
       leanL: this.isHeld('leanL'), leanR: this.isHeld('leanR'),
       scores: this.isHeld('scores'),
       slide: this.edges.has('slide'),
+      scan:this.edges.has('scan'), drone:this.edges.has('drone'), rain:this.edges.has('rain'), intercept:this.edges.has('intercept'),
       grenade: this.edges.has('grenade'),
       nadeType: this._nadePick,
       nadeCycle: this.edges.has('nadeCycle'),
       nextWeapon: this.edges.has('nextWeapon'),
       weaponSlot: slot,
+      weaponScroll: this.weaponScroll,
     };
     this._nadePick = -1;
+    this.weaponScroll = 0;
     this.edges.clear();
     this.lookDX = 0; this.lookDY = 0;
     return s;
@@ -217,9 +223,9 @@ export class Input {
       if (document.pointerLockElement === canvas || this.noPointerLock) this.mouseMove(e.movementX, e.movementY, e.timeStamp);
     });
     on(document, 'pointerlockchange', () => this.resetMouse());
-    on(target, 'wheel', (e) => { if (this.enabled && Math.abs(e.deltaY) > 0) this.tap('nextWeapon'); }, { passive: true });
+    on(target, 'wheel', (e) => { if (this.enabled && !e.ctrlKey && e.deltaY) this.weaponScroll += Math.sign(e.deltaY); }, { passive: true });
     on(canvas, 'contextmenu', (e) => e.preventDefault());
-    on(target, 'blur', () => { this.held.clear(); this.wheel = null; });
+    on(target, 'blur', () => { this.held.clear(); this.wheel = null; this.weaponScroll = 0; });
   }
 
   detach() { for (const f of this._listeners) f(); this._listeners = []; }

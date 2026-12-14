@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { Occluders } from './Occluders.js';
 import { boxAt, worldUV, canvasTexture, lcg } from './ViewKit.js';
 import { bakedMaterial } from './BakedLight.js';
+import { cloudSky } from './OutdoorSky.js';
 import { Kit, darken, lighten, at, cyl, colored, panel, face, turn, boxAO, buildBuckets, skyDome } from './MapKit.js';
 
 const HX = 30, HZ = 20, WALL_H = 2.4;
@@ -205,13 +206,19 @@ function books(K) {
   for (const [a, b] of B) K.solid(a, b, 'low');
   if (!K.view) return;
   B.forEach(([a, b, col], i) => {
-    const t = 0.07;
-    K.box([a[0] - 0.05, a[1], a[2] - 0.05], [b[0] + 0.05, a[1] + t, b[2] + 0.05], 'leather', col, { solid: false, uv: 1 });
-    K.box([a[0] - 0.05, b[1] - t, a[2] - 0.05], [b[0] + 0.05, b[1], b[2] + 0.05], 'leather', col, { solid: false, uv: 1 });
-    K.box([a[0] - 0.05, a[1], a[2] - 0.05], [a[0] + 0.12, b[1], b[2] + 0.05], 'leather', col, { solid: false, uv: 1 });   // spine (west)
-    const pages = boxAt([a[0] + 0.1, a[1] + t, a[2] + 0.02], [b[0] - 0.02, b[1] - t, b[2] - 0.02]);
-    K.geo('pages', colored(worldUV(pages, 0.6, 0.6), 0xf0e6cc));
-    for (const z of [a[2] + 0.5, b[2] - 0.5]) K.box([a[0] - 0.07, a[1] + 0.12, z - 0.08], [a[0] + 0.02, b[1] - 0.12, z + 0.08], 'gold', GOLD, { solid: false });
+    const w = b[0] - a[0], d = b[2] - a[2];
+    const bound = K.model('detail_book', a[0] + w / 2, a[1], a[2] + d / 2, {
+      cover: ['leather', col, 1], foil: ['gold', GOLD], pages: ['pages', 0xf0e6cc, 0.6],
+    }, 0, [w, b[1] - a[1], d]);
+    if (!bound) {
+      const t = 0.07;
+      K.box([a[0] - 0.05, a[1], a[2] - 0.05], [b[0] + 0.05, a[1] + t, b[2] + 0.05], 'leather', col, { solid: false, uv: 1 });
+      K.box([a[0] - 0.05, b[1] - t, a[2] - 0.05], [b[0] + 0.05, b[1], b[2] + 0.05], 'leather', col, { solid: false, uv: 1 });
+      K.box([a[0] - 0.05, a[1], a[2] - 0.05], [a[0] + 0.12, b[1], b[2] + 0.05], 'leather', col, { solid: false, uv: 1 });   // spine (west)
+      const pages = boxAt([a[0] + 0.1, a[1] + t, a[2] + 0.02], [b[0] - 0.02, b[1] - t, b[2] - 0.02]);
+      K.geo('pages', colored(worldUV(pages, 0.6, 0.6), 0xf0e6cc));
+      for (const z of [a[2] + 0.5, b[2] - 0.5]) K.box([a[0] - 0.07, a[1] + 0.12, z - 0.08], [a[0] + 0.02, b[1] - 0.12, z + 0.08], 'gold', GOLD, { solid: false });
+    }
     K.geo('runes', colored(turn(panel(0.5, (b[1] - a[1]) * 0.6, [0.25 + (i % 3) * 0.25, 0, 0.5 + (i % 3) * 0.25, 1]), -1, 0).translate(a[0] - 0.08, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2), 0xffd890));
   });
   // a giant quill in an ink pot on the top book
@@ -335,6 +342,10 @@ function stands(K) {
     for (const [px, pz] of [[-w / 2, -w / 2], [w / 2, -w / 2], [-w / 2, w / 2], [w / 2, w / 2]]) K.geo('wood', colored(T(boxAt([px - 0.1, top, pz - 0.1], [px + 0.1, H - 1.6, pz + 0.1])), 0x5a3a22));
     const roof = new THREE.ConeGeometry(w * 0.85, 3.4, 4, 1, true).rotateY(Math.PI / 4).translate(0, H - 0.2, 0);
     K.geo('stripes', colored(T(roof), td));
+    for (const y of [2.4, top - 0.4, H - 1.94]) {
+      const span = y > top ? 5.57 : 4.78;
+      K.geo('gold', colored(T(new THREE.BoxGeometry(span, 0.13, span).translate(0, y, 0)), GOLD));
+    }
     K.geo('wood', colored(T(new THREE.CylinderGeometry(0.05, 0.05, 2.4, 6).translate(0, H + 2.4, 0)), 0x3a2a1a));
     K.flags.push({ pos: new THREE.Vector3(x * K.s, H + 3.2, z * K.s), color: tc, phase: rnd() * 6 });
     K.geo('banner', colored(T(panel(1.8, 2.6, crestUV(K.team ? CREST.bravo : CREST.alpha)).translate(0, top - 2.2, w / 2 + 0.06)), 0xffffff));
@@ -342,6 +353,20 @@ function stands(K) {
   // stepped stands between the towers
   for (let i = 0; i < N; i++) {
     const t0 = i * Math.PI / N + 0.1, t1 = (i + 1) * Math.PI / N - 0.1, S = 8;
+    // Swags follow the grandstand curve. All pennants share the existing fabric bucket.
+    const rope = [];
+    for (let j = 0; j <= 16; j++) {
+      const a = i * Math.PI / N + j * Math.PI / (16 * N), [x, z] = E(a, 1.07);
+      rope.push(new THREE.Vector3(x, 12.2 - 2.45 * Math.sin(j * Math.PI / 16), z));
+    }
+    K.geo('gold', colored(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rope), 20, 0.048, 4), GOLD));
+    for (let j = 2; j < 14; j++) {
+      const a = rope[j], b = rope[j + 1], tip = a.clone().lerp(b, 0.5);
+      tip.y -= j % 3 === 0 ? 1.35 : 1.05;
+      const flag = new THREE.BufferGeometry().setFromPoints([a, b, tip]);
+      flag.computeVertexNormals();
+      K.geo('stripes', colored(flag, [0xffd06a, tc, 0xfff0ce][j % 3]));
+    }
     for (let j = 0; j < S; j++) {
       const a = t0 + (t1 - t0) * j / S, b = t0 + (t1 - t0) * (j + 1) / S;
       for (let r = 0; r < 6; r++) {
@@ -411,7 +436,7 @@ function stadiumMaterials() {
   const std = (o) => bakedMaterial(new THREE.MeshStandardMaterial(o));
   const add = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false };
   const m = {
-    grass: std({ map: T.grass, vertexColors: true, roughness: 0.95 }),
+    grass: std({ map: T.grass, bumpMap: T.grass, bumpScale: 0.5, vertexColors: true, roughness: 0.95 }),
     chalk: std({ vertexColors: true, roughness: 0.9 }),
     grassy: std({ map: T.grass, vertexColors: true, roughness: 0.95 }),
     stone: std({ map: T.stone, vertexColors: true, roughness: 0.9 }),
@@ -527,9 +552,9 @@ export function buildStadiumView(arena) {
     }
   };
   const env = {
-    background: 0xe8b27a, fog: { color: 0xe6b88e, near: 60, far: 230 }, exposure: 1.0,
-    hemi: { sky: 0xa8c0e8, ground: 0x8a7a52, intensity: 0.95 },
-    sun: { color: 0xffc88a, intensity: 3.4, dir: SUN_DIR, dist: 90, box: [-40, 40, 34, -34], near: 30, far: 180, bias: -0.0006, normalBias: 0.04, needsShadow: true },
+    background: 0xe8b27a, fog: { color: 0xe6b88e, near: 22, far: 145 }, exposure: 1.08,
+    hemi: { sky: 0xb4cdfc, ground: 0xb19a68, intensity: 1.23 },
+    sun: { color: 0xffc88a, intensity: 3.4, dir: SUN_DIR, dist: 90, box: [-40, 40, 34, -34], near: 30, far: 180, bias: -0.0006, normalBias: 0.04, needsShadow: true, key: true },
     fill: { color: 0x9ab4ff, intensity: 0.35, pos: [30, 25, -20] },
     lamps: [],
     decalAmbient: 1,
@@ -559,7 +584,7 @@ function textures() {
   const blob = (g, x, y, r, col) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, col); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); };
   T.grass = canvasTexture(512, 512, (g, w, h) => {
     const rnd = lcg(4);
-    g.fillStyle = '#b8c8a0'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#d1e6b6'; g.fillRect(0, 0, w, h);
     for (let i = 0; i < 9000; i++) { const v = 150 + rnd() * 90; g.strokeStyle = `rgba(${v * 0.85 | 0},${v | 0},${v * 0.7 | 0},0.5)`; g.lineWidth = 1; const x = rnd() * w, y = rnd() * h; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (rnd() - 0.5) * 3, y - 3 - rnd() * 5); g.stroke(); }
     for (let i = 0; i < 40; i++) blob(g, rnd() * w, rnd() * h, 20 + rnd() * 50, `rgba(${rnd() > 0.5 ? '255,255,220' : '60,70,30'},0.1)`);
   });
@@ -696,17 +721,7 @@ function textures() {
     const gr = g.createLinearGradient(0, 0, 0, h);
     gr.addColorStop(0, '#2e4f8c'); gr.addColorStop(0.28, '#6a86b8'); gr.addColorStop(0.42, '#e0a878'); gr.addColorStop(0.5, '#ffcf8a'); gr.addColorStop(0.53, '#f8d8a8'); gr.addColorStop(1, '#c8a88a');
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
-    const u = ((Math.atan2(SUN_DIR.z, -SUN_DIR.x) / (2 * Math.PI)) + 1) % 1, v = Math.acos(SUN_DIR.y) / Math.PI;
-    blob(g, u * w, v * h, 300, 'rgba(255,210,140,0.55)');
-    blob(g, u * w, v * h, 70, 'rgba(255,245,210,0.95)');
-    g.fillStyle = '#fff8e0'; g.beginPath(); g.arc(u * w, v * h, 11, 0, 7); g.fill();
-    const rnd = lcg(21);
-    for (let i = 0; i < 60; i++) {   // golden-lit cloud banks
-      const x = rnd() * w, y = h * (0.12 + rnd() * 0.3), r = 20 + rnd() * 50;
-      const lit = Math.max(0, 1 - Math.abs(((x / w - u + 1.5) % 1) - 0.5) * 2.4);
-      blob(g, x, y, r, `rgba(${255},${190 + lit * 50 | 0},${150 + lit * 60 | 0},${0.25 + rnd() * 0.25})`);
-      blob(g, x + r * 0.4, y + r * 0.25, r * 0.7, `rgba(120,110,150,${0.12 + rnd() * 0.1})`);
-    }
+    cloudSky(g, w, h, SUN_DIR, { seed: 21, shade: [145, 114, 150], light: [255, 227, 181], stretch: 2.5 });
   }, { repeat: false });
   T.pano = canvasTexture(4096, 512, (g, w, h) => {
     g.clearRect(0, 0, w, h);
@@ -717,11 +732,11 @@ function textures() {
       for (let x = 0; x <= w; x += 4) { let y = base; for (const [fr, ph, a] of f) y -= a * (0.5 + 0.5 * Math.sin(Math.PI * 2 * fr * x / w + ph)); g.lineTo(x, y + (rnd() - 0.5) * rough); }
       g.lineTo(w, h); g.fill();
     };
-    ridge(hz - 0.22 * h, 0.2 * h, 6, '#7a7aa0', 2);
-    ridge(hz - 0.1 * h, 0.14 * h, 7, '#5a6a7a', 2);
+    ridge(hz - 0.075 * h, 0.061 * h, 6, '#a18d9f', 3);
+    ridge(hz - 0.045 * h, 0.041 * h, 7, '#717889', 3);
     // a lake catching the sunset, forest on the near hills
     g.fillStyle = '#e8b888'; g.fillRect(0, hz - 0.03 * h, w, 0.05 * h);
-    ridge(hz + 0.01 * h, 0.05 * h, 9, '#3a4a32', 6);
+    ridge(hz + 0.01 * h, 0.019 * h, 9, '#465744', 9);
     // a far-off castle on a hill
     const cx = w * 0.62, cy = hz - 0.06 * h;
     g.fillStyle = '#4a4a5a';

@@ -69,10 +69,26 @@ function bed(K) {
   K.geo('paint', colored(at(new THREE.SphereGeometry(1.4, 20, 10).scale(0.3, 1, 1), -10.25, 13.2, 14.75), tc));
   K.box([10, 3.0, 9.5], [10.4, 7.0, 20], 'paint', WHITE, { solid: false });
   K.geo('paint', colored(at(cyl(0.32, 10.6, 14).rotateX(Math.PI / 2), 10.2, 7.0, 14.75), tc));
-  // curtain panels (blue with a white hem / pink stripes)
-  const curtainCol = (c, x, y) => c.set(y < 1.45 ? WHITE : K.team === 0 ? tc : (Math.floor((x + 20) / 0.62) % 2 ? tc : lighten(tc, 0.6)));
+  // Pleated curtains with a stitched hem and star appliqués on the inside.
+  const curtainCol = (c, x, y) => {
+    const stripe = Math.cos((x + 20) * Math.PI / 0.62);
+    c.set(y < 1.45 ? WHITE : tc).lerp(new THREE.Color(WHITE), (1 + stripe) * 0.22);
+    c.multiplyScalar(0.9 + 0.1 * Math.sin(x * 2.4));
+  };
   K.geo('fabric', drape(-8.8, -2.6, 9.27, 1.1, 4.2, 0.12, curtainCol));
   K.geo('fabric', drape(2.6, 8.8, 9.27, 1.1, 4.2, 0.12, curtainCol));
+  for (const sign of [-1, 1]) for (let i = 0; i < 5; i++) {
+    const x = sign * (3.17 + i * 1.27), z = 9.4 + 0.09 * Math.sin(x * 2.4);
+    K.geo('fabric', colored(starShape(0.26, 0.135).rotateZ(x).translate(x, 2.13, z), i % 2 ? WHITE : 0xffdb74));
+  }
+  // A string of tiny warm bulbs along the inside of the rail, above eye level.
+  const lights = [];
+  for (let i = 0; i <= 36; i++) {
+    const x = (i - 18) * 0.51, y = 3.08 - 0.32 * Math.sin(i * Math.PI / 12) ** 2;
+    lights.push(new THREE.Vector3(x, y, 10.02));
+    if (i % 2 === 1) K.geo('glow', colored(at(new THREE.SphereGeometry(0.075, 8, 6), x, y - 0.07, 10.02), i % 4 === 1 ? 0xffd883 : 0xfff6d8));
+  }
+  K.geo('wood', colored(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lights), 48, 0.013, 4), 0x794c2f));
   // night light on the wall under the bed
   K.box([-0.7, 1.6, 19.94], [0.7, 3.0, 20], 'paint', WHITE, { solid: false });
   K.geo('glow', colored(at(starShape(0.55, 0.25).rotateY(Math.PI), 0, 2.3, 19.92), lighten(tc, 0.2)));
@@ -339,6 +355,9 @@ function paintSet(K) {
   const pans = [0xd62828, 0xf77f00, 0xfcbf49, 0x2a9d8f, 0x1d4ed8, 0x7b2cbf, 0x6a994e, 0x8d5524, 0x111111, 0xf8f9fa, 0xe63995, 0x48cae4];
   pans.forEach((col, i) => {
     const x = 26.85 + (i % 6) * 0.47, z = 16.95 + Math.floor(i / 6) * 0.5;
+    if (K.model('detail_pan', x + 0.19, 0.24, z, {
+      rim: ['plastic', 0x858691], pigment: ['plastic', col],
+    })) return;
     K.box([x, 0.24, z - 0.18], [x + 0.38, 0.27, z + 0.18], 'plastic', col, { solid: false });
   });
   // brush on the floor, its tip dipped in blue, and what dripped from it
@@ -375,7 +394,7 @@ function room(K) {
 // ------------------------------------------------------------------ geometry helpers
 function drape(x0, x1, z, y0, y1, fold, colFn) {
   const w = x1 - x0, h = y1 - y0;
-  const g = new THREE.BoxGeometry(w, h, 0.12, Math.max(8, Math.round(w * 4)), 3, 1);
+  const g = new THREE.BoxGeometry(w, h, 0.12, Math.max(8, Math.round(w * 6)), Math.ceil(h * 3), 1);
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i) + (x0 + x1) / 2, y = p.getY(i) + (y0 + y1) / 2;
@@ -479,7 +498,7 @@ function roomMaterials() {
   const T = textures();
   const std = (o) => bakedMaterial(new THREE.MeshStandardMaterial(o));
   const m = {
-    floor: std({ map: T.parquet, vertexColors: true, roughness: 0.42 }),
+    floor: std({ map: T.parquet, bumpMap: T.parquet, bumpScale: 0.22, vertexColors: true, roughness: 0.45 }),
     rug: std({ map: T.rug, vertexColors: true, roughness: 0.97 }),
     track: std({ map: T.track, vertexColors: true, roughness: 0.6 }),
     wall: std({ map: T.wallpaper, vertexColors: true, roughness: 0.9 }),
@@ -514,7 +533,7 @@ export function buildPlayroomView(arena) {
   const floor = new THREE.PlaneGeometry(HX * 2, HZ * 2, HX * 2, HZ * 2).rotateX(-Math.PI / 2);
   worldUV(floor, 12);
   B.push('floor', colored(floor, 0xffffff));
-  const rug = new THREE.RingGeometry(0.02, 1, 72, 12).rotateX(-Math.PI / 2);
+  const rug = new THREE.RingGeometry(0, 1, 144, 16).rotateX(-Math.PI / 2);
   {
     const p = rug.attributes.position;
     for (let i = 0; i < p.count; i++) {
@@ -594,9 +613,9 @@ export function buildPlayroomView(arena) {
     motes.rotation.y = Math.sin(t * 0.02) * 0.01;
   };
   const env = {
-    background: 0xdfe9f2, fog: { color: 0xefe6d8, near: 70, far: 240 }, exposure: 1.0,
-    hemi: { sky: 0xfff6ea, ground: 0xc39a72, intensity: 0.6 },
-    sun: { color: 0xffe9c4, intensity: 13, dir: SUN_DIR, dist: 85, box: [-23, 23, 43, -20], near: 40, far: 135, bias: -0.0005, normalBias: 0.05, needsShadow: true },
+    background: 0xdfe9f2, fog: { color: 0xefe6d8, near: 70, far: 240 }, exposure: 0.94, reflections: 0.24,
+    hemi: { sky: 0xfff6ea, ground: 0xe7baa0, intensity: 0.83 },
+    sun: { color: 0xffe9c4, intensity: 6.8, dir: SUN_DIR, dist: 85, box: [-23, 23, 43, -20], near: 40, far: 135, bias: -0.0005, normalBias: 0.05, needsShadow: true },
     fill: { color: 0xcfe0ff, intensity: 0.3, pos: [40, 25, 0] },
     lamps: [],
     decalAmbient: 1,
@@ -817,6 +836,17 @@ function textures() {
     const cx = w / 2, cy = h / 2, R = w / 2;
     const rings = [[1.0, '#efe3cb'], [0.955, '#e98c78'], [0.86, '#f5e9cf'], [0.8, '#7fc8bb'], [0.66, '#f5e9cf'], [0.6, '#f2c25e'], [0.47, '#f5e9cf'], [0.41, '#8db9e8'], [0.28, '#f5e9cf'], [0.2, '#e98c78'], [0.1, '#f5e9cf']];
     for (const [r, c] of rings) { g.fillStyle = c; g.beginPath(); g.arc(cx, cy, r * R, 0, 7); g.fill(); }
+    // Cream and indigo star embroidery follows the outer coral band.
+    for (let i = 0; i < 48; i++) {
+      g.save(); g.translate(cx, cy); g.rotate(i * Math.PI / 24); g.translate(R * 0.907, 0);
+      g.fillStyle = i % 2 ? '#ffebbf' : '#985761';
+      g.beginPath();
+      for (let j = 0; j < 10; j++) {
+        const a = j * Math.PI / 5, r = (j % 2 ? 0.45 : 1) * (i % 2 ? 18 : 10);
+        g.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      g.fill(); g.restore();
+    }
     const rnd = lcg(2);
     for (let i = 0; i < 26000; i++) { const a = rnd() * 7, r = Math.sqrt(rnd()) * R; g.fillStyle = rnd() > 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.06)'; g.fillRect(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 2, 2); }
     g.strokeStyle = 'rgba(120,80,50,0.35)'; g.lineWidth = 6; g.setLineDash([14, 10]);

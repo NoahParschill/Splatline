@@ -6,9 +6,12 @@
 // Point-symmetric like the other maps: pieces are written in north-half coordinates (MapKit.Kit).
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { modelParts } from './ModelLib.js';
 import { Occluders } from './Occluders.js';
 import { boxAt, setColor, worldUV, canvasTexture, lcg } from './ViewKit.js';
 import { bakedMaterial } from './BakedLight.js';
+import { cloudSky } from './OutdoorSky.js';
 import { Kit, darken, at, cyl, colored, panel, face, tri, turn, boxAO, buildBuckets, skyDome, weather } from './MapKit.js';
 
 const HX = 30, HZ = 20, WALL_H = 3.2;
@@ -36,10 +39,30 @@ function lamp(K, x, y, z, power = 1.6, range = 6, color = 0xffc274) {
 }
 function lantern(K, x, y, z, lit = true) {
   if (!K.view) return;
+  if (K.model('detail_frostlamp', x, y, z, {
+    frame: ['metal', IRON], bars: ['metal', IRON], roof: ['metal', IRON],
+    glass: ['glow', lit ? 0xffc879 : 0x8c9aa6],
+  })) {
+    if (lit) lamp(K, x, y, z, 1.2, 5.5);
+    return;
+  }
   K.geo('metal', colored(boxAt([x - 0.15, y - 0.24, z - 0.15], [x + 0.15, y + 0.2, z + 0.15]), IRON));
   K.geo('metal', colored(at(new THREE.ConeGeometry(0.22, 0.18, 4).rotateY(Math.PI / 4), x, y + 0.29, z), IRON));
   K.geo('glow', colored(boxAt([x - 0.12, y - 0.2, z - 0.12], [x + 0.12, y + 0.16, z + 0.12]), lit ? 0xffc879 : 0x8c9aa6));
   if (lit) lamp(K, x, y, z, 1.2, 5.5);
+}
+// Drips freeze in small groups along the eaves. Use the pond's ice bucket for the highlights.
+function icicles(K, p, q) {
+  const rnd = lcg(Math.floor(137 * p[0] + 81 * p[2]));
+  const length = Math.hypot(p[0] - q[0], p[2] - q[2]);
+  for (let d = 0.27; d < length - 0.3; d += 0.15 + rnd() * 0.13) {
+    if (rnd() < 0.17) { d += 0.56; continue; }
+    const x = p[0] + (q[0] - p[0]) * d / length, z = p[2] + (q[2] - p[2]) * d / length;
+    const h = 0.14 + 0.42 * rnd() ** 2;
+    const g = new THREE.CylinderGeometry(0.045 + 0.07 * h, 0.005, h, 5, 1, true);
+    g.translate(x, p[1] - 0.135 - h / 2, z);
+    K.geo('ice', colored(worldUV(g, 1), WHITE));
+  }
 }
 // gable roof over x0..x1 / z0..z1, ridge along `axis` at height r, eaves at height e; snow on top
 function gable(K, x0, x1, z0, z1, e, r, axis, t = 0.32) {
@@ -53,6 +76,7 @@ function gable(K, x0, x1, z0, z1, e, r, axis, t = 0.32) {
     // the snow's edge and a fascia board under it, all round the slope
     for (const [p, q] of [[a, b], [b, c], [c, d], [d, a]]) {
       if (p[1] === r && q[1] === r) continue;                       // the ridge
+      if (p[1] === e && q[1] === e) icicles(K, p, q);
       const mid = [(p[0] + q[0]) / 2 - xm, 0, (p[2] + q[2]) / 2 - zm];
       const out = axis === 'z' ? (p[0] === q[0] ? [Math.sign(mid[0]), 0, 0] : [0, 0, Math.sign(mid[2])]) : (p[2] === q[2] ? [0, 0, Math.sign(mid[2])] : [Math.sign(mid[0]), 0, 0]);
       K.geo('snow', colored(worldUV(face(up(p, 0.02), up(q, 0.02), up(q, t), up(p, t), out), 4), SNOW));
@@ -64,6 +88,7 @@ function pyramid(K, R, e, p, t = 0.26) {
   const C = [[-R, e, -R], [R, e, -R], [R, e, R], [-R, e, R]], top = [0, p, 0], up = (q, k) => [q[0], q[1] + k, q[2]];
   for (let i = 0; i < 4; i++) {
     const a = C[i], b = C[(i + 1) % 4], n = [(a[0] + b[0]) / 2, R, (a[2] + b[2]) / 2];
+    icicles(K, a, b);
     K.geo('wood', colored(worldUV(tri(a, b, top, [-n[0], -n[1], -n[2]]), 1.6), DARK));
     K.geo('snow', colored(worldUV(tri(up(a, t), up(b, t), up(top, t), n), 4), SNOW));
     K.geo('snow', colored(worldUV(face(up(a, 0.02), up(b, 0.02), up(b, t), up(a, t), [n[0], 0, n[2]]), 4), SNOW));
@@ -585,7 +610,7 @@ function frostMaterials() {
     sky: new THREE.MeshBasicMaterial({ map: T.sky, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false }),
     pano: new THREE.MeshBasicMaterial({ map: T.pano, side: THREE.BackSide, transparent: true, depthWrite: false, fog: false, toneMapped: false }),
     flakes: new THREE.PointsMaterial({ color: 0xffffff, map: T.dot, size: 0.08, transparent: true, opacity: 0.9, depthWrite: false }),
-    chairFrame: new THREE.MeshStandardMaterial({ color: 0x3b4048, roughness: 0.4, metalness: 0.6 }),
+    chairFrame: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.49, metalness: 0.22 }),
     chairSeat: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 }),
   };
   MATS.set(frostMaterials, m);
@@ -620,9 +645,9 @@ export function buildFrostpassView(arena) {
   group.add(snow.root);
   const update = (dt, t) => { snow.update(t); lift.update(t); };
   const env = {
-    background: 0xcfe2f6, fog: { color: 0xdbe8f5, near: 45, far: 210 }, exposure: 0.95,
+    background: 0xcfe2f6, fog: { color: 0xdbe8f5, near: 18, far: 162 }, exposure: 0.91,
     hemi: { sky: 0xb9d3ff, ground: 0xeef2f8, intensity: 1.15 },
-    sun: { color: 0xfff3e0, intensity: 3.1, dir: SUN_DIR, dist: 80, box: [-30, 30, 30, -19], near: 35, far: 140, bias: -0.0005, normalBias: 0.04, needsShadow: true },
+    sun: { color: 0xfff3e0, intensity: 3.1, dir: SUN_DIR, dist: 80, box: [-30, 30, 30, -19], near: 35, far: 140, bias: -0.0005, normalBias: 0.04, needsShadow: true, key: true },
     fill: { color: 0xc4d6ff, intensity: 0.25, pos: [-40, 20, -10] },
     lamps: [],
     decalAmbient: 1,
@@ -646,7 +671,7 @@ function pathDist(x, z) {
 function ground(B) {
   const g = new THREE.PlaneGeometry(HX * 2, HZ * 2, HX * 4, HZ * 4).rotateX(-Math.PI / 2);
   worldUV(g, 4);
-  const trod = new THREE.Color(0xd5dde8), snow = new THREE.Color(SNOW);
+  const trod = new THREE.Color(0xc3d3e2), snow = new THREE.Color(SNOW);
   setColor(g, (c, x, y, z) => {
     const k = 1 - ss(0.4, 1.5, pathDist(x, z) + 0.35 * Math.sin(x * 2.1) * Math.sin(z * 1.7));
     c.copy(snow).lerp(trod, k * 0.9).multiplyScalar(0.985 + 0.015 * Math.sin(x * 0.9 + z * 0.4));
@@ -721,6 +746,22 @@ function cableY(x) {
   }
   return cableTop(x);
 }
+function chairGeometry() {
+  const model = modelParts('frost_lift');
+  if (model) {
+    // All fixed colours share one mesh. Only the painted shell varies per chair.
+    const palette = { rubber: 0x233145, steel: 0x98a6b5, snow: 0xf6fcff, amber: 0xffae24 };
+    const pieces = model.filter(([role]) => role !== 'shell')
+      .map(([role, geo]) => setColor(geo.clone(), palette[role]));
+    const shell = model.find(([role]) => role === 'shell')[1].clone();
+    shell.userData = {};
+    return { frame: mergeGeometries(pieces), seat: shell };
+  }
+  const parts = (list) => mergeBoxes(list.map(([a, b]) => boxAt(a, b)));
+  const frame = parts([[[-0.04, -2.3, 0.18], [0.04, 0, 0.26]], [[-0.7, -2.45, -0.04], [-0.64, -1.9, 0.26]], [[0.64, -2.45, -0.04], [0.7, -1.9, 0.26]], [[-0.7, -1.98, -0.5], [0.7, -1.92, -0.44]], [[-0.55, -2.86, -0.6], [0.55, -2.8, -0.5]], [[-0.04, -2.3, 0.18], [0.04, -2.26, 0.26]]]);
+  const seat = parts([[[-0.64, -2.45, -0.26], [0.64, -2.36, 0.24]], [[-0.64, -2.36, 0.16], [0.64, -1.86, 0.24]]]);
+  return { frame: setColor(frame, 0x3b4048), seat };
+}
 function chairlift(B, M) {
   const LZ = 1.3, STEEL = 0x8a929b;
   for (const px of PYLONS) {
@@ -729,8 +770,18 @@ function chairlift(B, M) {
     B.push('metal', colored(boxAt([px - 0.18, top - 0.1, -2.0], [px + 0.18, top + 0.22, 2.0]), STEEL));
     B.push('paint', colored(boxAt([px - 0.02, top - 2.2, -0.3], [px + 0.02, top - 1.7, 0.3]), YEL));
     for (const z of [-LZ, LZ]) {
-      B.push('metal', colored(boxAt([px - 1.2, top - 0.5, z - 0.07], [px + 1.2, top - 0.32, z + 0.07]), 0x4b5158));
-      for (const dx of [-0.8, -0.27, 0.27, 0.8]) B.push('metal', colored(at(cyl(0.16, 0.08, 12).rotateX(Math.PI / 2), px + dx, top - 0.55, z), 0x2a2d31));
+      B.push('metal', colored(boxAt([px - 1.2, top - 0.31, z - 0.07], [px + 1.2, top - 0.095, z + 0.07]), 0x4b5158));
+      // Wheel rims meet the top of the cable. The hubs face the valley.
+      const side = Math.sign(z);
+      for (const dx of [-0.8, -0.27, 0.27, 0.8]) {
+        const y = cableY(px + dx) + 0.183;
+        B.push('metal', colored(at(cyl(0.15, 0.125, 12).rotateX(Math.PI / 2), px + dx, y, z), 0x252c39));
+        B.push('metal', colored(at(cyl(0.096, 0.153, 10).rotateX(Math.PI / 2), px + dx, y, z), STEEL));
+        B.push('paint', colored(at(cyl(0.048, 0.04, 8).rotateX(Math.PI / 2), px + dx, y, z + side * 0.087), YEL));
+      }
+      const brace = boxAt([-0.055, -0.82, -0.062], [0.055, 0.82, 0.062]);
+      B.push('metal', colored(at(brace.rotateX(side * 0.86), px, top - 0.63, side * 0.77), STEEL));
+      B.push('paint', colored(at(boxAt([-0.18,-0.13,-0.13], [0.18,0.13,0.13]), px, top + 0.04, side * 1.94), YEL));
     }
     if (Math.abs(px) > HX) B.push('stone', colored(boxAt([px - 0.7, base - 1, -0.7], [px + 0.7, base + 0.45, 0.7]), 0xc9c4ba));
   }
@@ -739,10 +790,7 @@ function chairlift(B, M) {
     for (let x = -72; x <= 72; x += 2) pts.push(new THREE.Vector3(x, cableY(x), z));
     B.push('metal', colored(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 160, 0.035, 5), 0x2a2d31));
   }
-  // chairs: frames and seats as two instanced meshes
-  const parts = (list) => mergeBoxes(list.map(([a, b]) => boxAt(a, b)));
-  const frame = parts([[[-0.04, -2.3, 0.18], [0.04, 0, 0.26]], [[-0.7, -2.45, -0.04], [-0.64, -1.9, 0.26]], [[0.64, -2.45, -0.04], [0.7, -1.9, 0.26]], [[-0.7, -1.98, -0.5], [0.7, -1.92, -0.44]], [[-0.55, -2.86, -0.6], [0.55, -2.8, -0.5]], [[-0.04, -2.3, 0.18], [0.04, -2.26, 0.26]]]);
-  const seat = parts([[[-0.64, -2.45, -0.26], [0.64, -2.36, 0.24]], [[-0.64, -2.36, 0.16], [0.64, -1.86, 0.24]]]);
+  const { frame, seat } = chairGeometry();
   const N = 12, LEN = PYLONS[PYLONS.length - 1] - PYLONS[0], spacing = LEN / N, speed = 2.2;
   const frames = new THREE.InstancedMesh(frame, M.chairFrame, N * 2), seats = new THREE.InstancedMesh(seat, M.chairSeat, N * 2);
   const cols = [TEAM[0], TEAM[1], YEL];
@@ -756,7 +804,7 @@ function chairlift(B, M) {
       const up = i < N, k = i % N, s = (k * spacing + t * speed) % LEN;
       const x = up ? PYLONS[PYLONS.length - 1] - s : PYLONS[0] + s;
       pos.set(x, cableY(x), up ? -LZ : LZ);
-      e.set(0.04 * Math.sin(t * 1.3 + i * 1.7), up ? Math.PI / 2 : -Math.PI / 2, 0);
+      e.set(0.028 * Math.sin(t * 1.3 + i * 1.7), up ? Math.PI / 2 : -Math.PI / 2, 0.013 * Math.sin(t * 0.87 + i));
       q.setFromEuler(e);
       mat.compose(pos, q, one);
       frames.setMatrixAt(i, mat);
@@ -898,12 +946,7 @@ function textures() {
     const gr = g.createLinearGradient(0, 0, 0, h);
     gr.addColorStop(0, '#2a63c0'); gr.addColorStop(0.3, '#4f8cd8'); gr.addColorStop(0.47, '#b7d4f2'); gr.addColorStop(0.52, '#e4eef9'); gr.addColorStop(1, '#eef4fb');
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
-    const u = ((Math.atan2(SUN_DIR.z, -SUN_DIR.x) / (2 * Math.PI)) + 1) % 1, v = Math.acos(SUN_DIR.y) / Math.PI;
-    blob(g, u * w, v * h, 260, 'rgba(255,250,235,0.55)');
-    blob(g, u * w, v * h, 60, 'rgba(255,255,250,0.95)');
-    g.fillStyle = '#fffef8'; g.beginPath(); g.arc(u * w, v * h, 9, 0, 7); g.fill();
-    const rnd = lcg(3);
-    for (let i = 0; i < 26; i++) { const x = rnd() * w, y = 60 + rnd() * 150; g.strokeStyle = `rgba(255,255,255,${0.12 + rnd() * 0.2})`; g.lineWidth = 3 + rnd() * 8; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 80, y - 10, x + 160 + rnd() * 120, y + 4); g.stroke(); }
+    cloudSky(g, w, h, SUN_DIR, { seed: 3, shade: [179, 201, 230], light: [255, 255, 255], stretch: 3.8, cover: 0.55 });
   }, { repeat: false });
   T.pano = canvasTexture(4096, 512, (g, w, h) => {
     g.clearRect(0, 0, w, h);
@@ -921,13 +964,16 @@ function textures() {
       for (let x = 0; x < w; x++) top[x] = L.base - L.f(x) - (L.big ? peak(x) : 0) + (L.trees ? Math.abs(Math.sin(x * 0.9)) * 6 + rnd() * 3 : 0);
       for (let x = 0; x < w; x++) {
         const t = top[x], slope = (top[(x + 3) % w] - top[(x - 3 + w) % w]);
-        const lit = L.trees ? 1 : slope > 0 ? 1.08 : 0.82;
+        const lit = L.trees ? 1 : 0.94 + Math.tanh(slope * 0.28) * 0.16;
         const sl = L.base - (L.base - t) * (1 - L.line);           // snow line
         const [r, gg, b] = L.rock.map((c) => Math.min(255, c * lit));
         g.fillStyle = `rgb(${r | 0},${gg | 0},${b | 0})`; g.fillRect(x, t, 1, h - t);
-        if (t < sl) {
-          const [sr, sg, sb] = L.snow.map((c) => Math.min(255, c * (slope > 0 ? 1 : 0.9)));
-          g.fillStyle = `rgb(${sr | 0},${sg | 0},${sb | 0})`; g.fillRect(x, t, 1, sl - t + Math.sin(x * 0.13) * 4 + Math.sin(x * 0.041) * 6);
+        if (!L.trees && t < sl) {
+          const [sr, sg, sb] = L.snow.map((c) => Math.min(255, c * (0.50 + lit * 0.5)));
+          // Deep snow in gullies, more exposed granite on steep faces.
+          const depth = (sl - t) * (1.25 - 0.58 * Math.tanh(Math.abs(slope) * 0.13));
+          const jag = Math.sin(x * 0.13) * 7 + Math.sin(x * 0.041) * 9 + Math.cos(x * 0.54) * 3;
+          g.fillStyle = `rgb(${sr | 0},${sg | 0},${sb | 0})`; g.fillRect(x, t, 1, Math.max(0, depth + jag));
         }
       }
       if (!L.trees) { g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(220,232,246,0.22)'; g.fillRect(0, 0, w, h); g.globalCompositeOperation = 'source-over'; }

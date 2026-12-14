@@ -11,6 +11,7 @@ import { Rooms } from './src/net/Rooms.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const lan = process.argv.includes('--lan');
+const publicGame = process.argv.includes('--public-game');
 const host = lan ? '0.0.0.0' : '127.0.0.1';
 const port = Number(process.env.PORT || 8767);
 
@@ -26,7 +27,14 @@ const serve = serveStatic(root, {
   },
 });
 
+// A public tunnel only needs the game client, models and previews. Keep development
+// files, local reports and logs out of the static file server in this mode.
+const gamePath = /^\/(?:index\.html|style\.css|icon\.svg|manifest\.webmanifest|src\/(?:[\w-]+\/)*[\w-]+\.js|assets\/(?:models\/[\w-]+\.glb|maps\/(?:[\w-]+\.jpg|loading\/[\w-]+\.webp)|undercover\/(?:case\.css|voices\.wav|(?:mask|lens|badge|vial|watch|sand|echo|beacon|census|seal|ward|lift|frame|glove|fog|hush|theft|bell|nova|phoenix|prism|confetti|swap|eclipse)\.png))|node_modules\/three\/(?:build|examples\/jsm)\/(?:[\w-]+\/)*[\w.-]+\.js)?$/;
 const server = http.createServer((req, res) => {
+  if (publicGame && !gamePath.test(req.url.split('?')[0])) {
+    res.writeHead(404).end('Not found');
+    return;
+  }
   serve(req, res, () => { res.statusCode = 404; res.end('Not found'); });
 });
 

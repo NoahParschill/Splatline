@@ -5,7 +5,7 @@ import { Sim } from './core/Sim.js';
 import { TICK_DT } from './core/Loop.js';
 
 const params = new URLSearchParams(location.search);
-const seed = Number(params.get('seed') || 1234);
+const seed = Number(params.get('seed') || (params.has('headless') ? 1234 : Date.now() >>> 0));
 
 if (params.get('headless') === '1') {
   const ticks = Number(params.get('ticks') || 3600);
@@ -32,7 +32,7 @@ if (params.get('headless') === '1') {
 } else {
   // Blender-built models (weapons, props); missing ones fall back to the procedural builders
   const { loadModelLib } = await import('./world/ModelLib.js');
-  await loadModelLib(['assets/models/weapons.glb', 'assets/models/hangar.glb', 'assets/models/props.glb', 'assets/models/cove.glb', 'assets/models/starship.glb', 'assets/models/shrine.glb', 'assets/models/frost.glb', 'assets/models/market.glb', 'assets/models/stadium.glb', 'assets/models/forest.glb', 'assets/models/museum.glb', 'assets/models/playroom.glb', 'assets/models/drain.glb', 'assets/models/yard.glb', 'assets/models/player.glb']);
+  await loadModelLib(['assets/models/weapons.glb', 'assets/models/hangar.glb', 'assets/models/props.glb', 'assets/models/cove.glb', 'assets/models/starship.glb', 'assets/models/shrine.glb', 'assets/models/frost.glb', 'assets/models/market.glb', 'assets/models/stadium.glb', 'assets/models/forest.glb', 'assets/models/museum.glb', 'assets/models/playroom.glb', 'assets/models/drain.glb', 'assets/models/yard.glb', 'assets/models/player.glb','assets/models/sweden.glb', 'assets/models/details.glb','assets/models/manor_extras.glb','assets/models/manor_switches.glb']);
   const { Game } = await import('./Game.js');
   const game = new Game(document.getElementById('app'), {
     seed, quality: params.get('quality') || undefined, autostart: params.get('autostart') === '1',

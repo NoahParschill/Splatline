@@ -71,6 +71,7 @@ export class GrenadeView {
     // freeze: frost rings on the ground and ice shells around frozen players
     this.frostGeo = new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2);
     this.frostTex = frostTexture();
+    this.pool = { flash: [], frost: [], smoke: [] };
     this.rings = [];
     this.shells = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.42, 1.05, 4, 12).translate(0, 0.95, 0),
       new THREE.MeshStandardMaterial({ color: 0xbfeaff, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.38, emissive: 0x4aa8d8, emissiveIntensity: 0.35, depthWrite: false }), 16);
@@ -81,18 +82,44 @@ export class GrenadeView {
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._e = new THREE.Euler(); this._s = new THREE.Vector3(1, 1, 1); this._p = new THREE.Vector3(); this._c = new THREE.Color();
   }
 
-  burst(pos, color, type = 'splat') {
+  make(kind) {
+    if (kind === 'flash') return new THREE.Mesh(this.flashGeo, new THREE.MeshBasicMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+    if (kind === 'frost') return new THREE.Mesh(this.frostGeo, new THREE.MeshBasicMaterial({
+      map: this.frostTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+    const mat = new THREE.MeshLambertMaterial({ map: this.puffTex, color: 0xc4c8cc, transparent: true, depthWrite: false, opacity: 0 });
+    const mesh = new THREE.InstancedMesh(this.puffGeo, mat, PUFFS);
+    mesh.setColorAt(0, this._c);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 3;
+    return mesh;
+  }
+
+  prepare() {
+    return Object.entries(this.pool).map(([kind, pool]) => pool[0] ??= this.make(kind));
+  }
+
+  recycle(kind, mesh) {
+    mesh.removeFromParent();
+    if (this.pool[kind].length < 4) this.pool[kind].push(mesh);
+    else { mesh.material.dispose(); mesh.dispose?.(); }
+  }
+
+  burst(pos, color, type = 'splat', floor = 0) {
     const big = type === 'flash';
     const col = type === 'splat' ? color : type === 'flash' ? 0xffffff : NADE[type].color;
-    const mat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: big ? 1 : 0.7, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
-    const m = new THREE.Mesh(this.flashGeo, mat);
+    const m = this.pool.flash.pop() ?? this.make('flash');
+    const mat = m.material;
+    mat.color.set(col);
+    mat.opacity = big ? 1 : 0.7;
     m.position.copy(pos);
     m.scale.setScalar(0.3);
     this.scene.add(m);
     this.flashes.push({ mesh: m, t: 0, life: big ? 0.5 : 0.35, size: big ? 7 : type === 'smoke' ? 1.6 : 4.2, peak: mat.opacity });
     if (type === 'freeze') {
-      const r = new THREE.Mesh(this.frostGeo, new THREE.MeshBasicMaterial({ map: this.frostTex, color: 0xffffff, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
-      r.position.set(pos.x, 0.02, pos.z);
+      const r = this.pool.frost.pop() ?? this.make('frost');
+      r.material.opacity = 1;
+      r.position.set(pos.x, floor + 0.02, pos.z);
       r.scale.setScalar(0.1);
       r.renderOrder = 1;
       this.scene.add(r);
@@ -118,10 +145,7 @@ export class GrenadeView {
       live.add(c.id);
       let v = this.clouds.get(c.id);
       if (!v) {
-        const mat = new THREE.MeshLambertMaterial({ map: this.puffTex, color: 0xc4c8cc, transparent: true, depthWrite: false, opacity: 0 });
-        const mesh = new THREE.InstancedMesh(this.puffGeo, mat, PUFFS);
-        mesh.frustumCulled = false;
-        mesh.renderOrder = 3;
+        const mesh = this.pool.smoke.pop() ?? this.make('smoke');
         let s = c.id * 977 + 13;
         const rnd = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
         const puffs = [];
@@ -130,6 +154,7 @@ export class GrenadeView {
           puffs.push({ x: Math.cos(a) * r, z: Math.sin(a) * r, y: 0.15 + h * 0.95, size: 0.9 + rnd() * 0.7, spin: (rnd() - 0.5) * 0.4, ph: rnd() * 6.28 });
           mesh.setColorAt(i, this._c.setScalar(0.82 + rnd() * 0.18));
         }
+        mesh.instanceColor.needsUpdate = true;
         this.scene.add(mesh);
         v = { mesh, puffs };
         this.clouds.set(c.id, v);
@@ -149,7 +174,7 @@ export class GrenadeView {
     }
     for (const [id, v] of this.clouds) {
       if (live.has(id)) continue;
-      this.scene.remove(v.mesh); v.mesh.material.dispose(); v.mesh.dispose();
+      this.recycle('smoke', v.mesh);
       this.clouds.delete(id);
     }
     this._s.set(1, 1, 1);
@@ -177,7 +202,7 @@ export class GrenadeView {
       const k = f.t / f.life;
       f.mesh.scale.setScalar(0.3 + f.size * Math.sqrt(Math.min(1, k)));
       f.mesh.material.opacity = Math.max(0, f.peak * (1 - k));
-      if (k >= 1) { this.scene.remove(f.mesh); f.mesh.material.dispose(); }
+      if (k >= 1) this.recycle('flash', f.mesh);
     }
     this.flashes = this.flashes.filter((f) => f.t < f.life);
     for (const r of this.rings) {
@@ -185,7 +210,7 @@ export class GrenadeView {
       const T = NADE.freeze.time;
       r.mesh.scale.setScalar(NADE.freeze.radius * Math.min(1, 0.25 + r.t * 4));
       r.mesh.material.opacity = r.t < T - 0.8 ? 1 : Math.max(0, (T - r.t) / 0.8);
-      if (r.t >= T) { this.scene.remove(r.mesh); r.mesh.material.dispose(); }
+      if (r.t >= T) this.recycle('frost', r.mesh);
     }
     this.rings = this.rings.filter((r) => r.t < NADE.freeze.time);
     if (camera) this.updateClouds(clouds, camera, time);
@@ -202,9 +227,9 @@ export class GrenadeView {
   }
 
   clear() {
-    for (const f of this.flashes) this.scene.remove(f.mesh);
-    for (const r of this.rings) this.scene.remove(r.mesh);
-    for (const v of this.clouds.values()) { this.scene.remove(v.mesh); v.mesh.material.dispose(); v.mesh.dispose(); }
+    for (const f of this.flashes) this.recycle('flash', f.mesh);
+    for (const r of this.rings) this.recycle('frost', r.mesh);
+    for (const v of this.clouds.values()) this.recycle('smoke', v.mesh);
     this.clouds.clear();
     this.flashes.length = 0; this.rings.length = 0; this.mesh.count = 0; this.shells.count = 0;
   }

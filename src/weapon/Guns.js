@@ -57,6 +57,12 @@ GUNS.pulseSpread = { ...GUNS.pump, id: 'pulseSpread', name: 'Pulse \u00b7 Spread
 GUNS.pulseAuto = { ...GUNS.auto, id: 'pulseAuto', name: 'Pulse \u00b7 Auto', magSize: 36, sight: 'holo' };
 
 export const GUN_ORDER = ['spring', 'pump', 'auto'];
+
+export function cycleSlot(weaponId, steps, pending = -1) {
+  const slot = pending >= 0 ? pending : GUN_ORDER.indexOf(weaponId);
+  const n = GUN_ORDER.length;
+  return ((slot + steps) % n + n) % n;
+}
 // Weapon kits of the maps: which gun sits in which slot (slot ids stay spring / pump / auto).
 export const KITS = {
   blaster: { pump: 'blade' },

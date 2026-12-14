@@ -121,6 +121,9 @@ const allPumps = () => PUMPS.flatMap(([x, z, r, h]) => [[x, z, r, h], [-x, -z, r
 export function createDrain() {
   const L = layout();
   const occ = new Occluders();
+  const streams = both(STREAMS, mirrorRect);
+  occ.wetFloor = (x,z) => streams.some(([a,b,c,d])=>x>a&&x<c&&z>b&&z<d)
+    || POOLS.some(([px,pz,r])=>(x-px)**2+(z-pz)**2<r*r||(x+px)**2+(z+pz)**2<r*r);
   occ.bounds = { minX: X0, maxX: -X0, minZ: Z0, maxZ: -Z0 };
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   // rock (and the hall columns), floor to rock top
@@ -227,10 +230,18 @@ function drainMaterials(mats) {
     g.fillRect(0, h / 2 - 3, w, 6);
   }, { repeat: false });
   const waterN = waterNormals();
-  const glowRamp = canvasTexture(4, 64, (g, w, h) => {
-    const gr = g.createLinearGradient(0, 0, 0, h);
-    gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.55, '#5a5a5a'); gr.addColorStop(1, '#000000');
-    g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  // Dust catches sunlight in the gaps between bars. The bands blur together toward the floor.
+  const glowRamp = canvasTexture(128, 128, (g, w, h) => {
+    const img = g.createImageData(w, h);
+    for (let x = 0; x < w; x++) for (let y = 0; y < h; y++) {
+      const u = x / (w - 1), v = 1 - y / (h - 1);
+      const edge = Math.min(1, 7 * Math.min(u, 1 - u));
+      const bars = 0.68 - 0.32 * v * Math.cos(u * Math.PI * 14);
+      const i = (y * w + x) * 4;
+      img.data[i + 1] = 255 * edge * bars * v * v;
+      img.data[i + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
   }, { repeat: false, srgb: false });
   const env = waterEnv();
   const base = (o) => bakedMaterial(new THREE.MeshStandardMaterial(o));
@@ -242,10 +253,13 @@ function drainMaterials(mats) {
     grate: new THREE.MeshStandardMaterial({ map: grate, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.6, color: 0x9a9fa6 }),
     daylight: new THREE.MeshBasicMaterial({ color: 0xe6f2ff, toneMapped: false, fog: false }),
     glow: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
-    beam: new THREE.MeshBasicMaterial({ color: 0xbfd8ff, alphaMap: glowRamp, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }),
+    beam: new THREE.MeshBasicMaterial({ color: 0xbfd8ff, alphaMap: glowRamp, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }),
     water: new THREE.MeshStandardMaterial({ color: 0x1d2a26, roughness: 0.06, metalness: 0.1, transparent: true, opacity: 0.78, normalMap: waterN, normalScale: new THREE.Vector2(0.55, 0.55), envMap: env, envMapIntensity: 0.9, depthWrite: false }),
     fall: new THREE.MeshStandardMaterial({ color: 0xa9c2c0, roughness: 0.1, transparent: true, opacity: 0.55, alphaMap: fallTexture(), depthWrite: false, side: THREE.DoubleSide, emissive: 0x23302e }),
   };
+  // A low reflective base keeps the lettering legible on the unlit sides of columns.
+  m.signs.emissiveMap = m.signs.map;
+  m.signs.emissive.setHex(0x515659);
   // the yard's prop materials, with baked light
   for (const k of ['rubber', 'plastic', 'wood', 'crate', 'drum', 'burlap', 'hay']) m[k] = bakedMaterial(mats[k].clone());
   m.propMetal = bakedMaterial(mats.metal.clone());
@@ -376,7 +390,7 @@ export function buildDrainView(arena, mats) {
   }
   for (const [gx, gz] of GRATES) for (const [x0, z0] of [[gx, gz], [-gx - 2, -gz - 2]]) {
     const i = x0 - X0, j = z0 - Z0, h = L.ceil(i, j);
-    lamps.push({ pos: new THREE.Vector3(x0 + 1, h - 0.25, z0 + 1), color: 0xcfe2ff, power: 6, range: 9, wrap: 0.5 });
+    lamps.push({ pos: new THREE.Vector3(x0 + 1, h - 0.25, z0 + 1), color: 0xbadaff, power: 10, range: 10, wrap: 0.5, k: 0.34 });
   }
 
   // distance from a floor point to the nearest rock (for occlusion)
@@ -591,8 +605,16 @@ export function buildDrainView(arena, mats) {
       const w = kind === 'hall' ? 0.5 : 0.3;
       const hsg = n[0] ? boxAt([p.x - 0.14 * n[0] - 0.14, p.y - 0.18, p.z - w], [p.x - 0.14 * n[0] + 0.14, p.y + 0.18, p.z + w]) : boxAt([p.x - w, p.y - 0.18, p.z - 0.14 * n[1] - 0.14], [p.x + w, p.y + 0.18, p.z - 0.14 * n[1] + 0.14]);
       setColor(hsg, 0x33363a); pb.push('propMetal', hsg);
-      const lens = n[0] ? boxAt([p.x - 0.02, p.y - 0.12, p.z - w * 0.8], [p.x + 0.04 * n[0] + 0.02, p.y + 0.12, p.z + w * 0.8]) : boxAt([p.x - w * 0.8, p.y - 0.12, p.z - 0.02], [p.x + w * 0.8, p.y + 0.12, p.z + 0.04 * n[1] + 0.02]);
+      // Move the entire lens along the normal. Moving only the maximum corner flattened
+      // half of the fixtures against the housing on the opposite wall.
+      const lens = new THREE.BoxGeometry(n[0] ? 0.05 : w * 1.6, 0.24, n[0] ? w * 1.6 : 0.05)
+        .translate(p.x + n[0] * 0.022, p.y, p.z + n[1] * 0.022);
       setColor(lens, new THREE.Color(color).multiplyScalar(1.5)); glow.push('glow', lens);
+      for (const offset of [-0.5, 0.5]) {
+        const rib = new THREE.BoxGeometry(n[0] ? 0.08 : 0.025, 0.32, n[0] ? 0.025 : 0.08);
+        rib.translate(p.x + n[0] * 0.025 + n[1] * w * offset, p.y, p.z + n[1] * 0.025 + n[0] * w * offset);
+        pb.push('propMetal', setColor(rib, 0x393e42));
+      }
     }
   }
   for (const k of ['rubber', 'plastic', 'wood', 'crate', 'drum', 'burlap', 'hay', 'propMetal']) {
@@ -615,10 +637,11 @@ export function buildDrainView(arena, mats) {
     const bp = beam.attributes.position, buv = beam.attributes.uv;
     for (let k = 0; k < bp.count; k++) {
       const y = bp.getY(k) + h / 2;
-      bp.setX(k, bp.getX(k) + x0 + 1 - sx * (h - y));
-      bp.setZ(k, bp.getZ(k) + z0 + 1 - sz * (h - y));
+      const spread = 1 + 0.4 * (1 - y / h);
+      bp.setX(k, bp.getX(k) * spread + x0 + 1 - sx * (h - y));
+      bp.setZ(k, bp.getZ(k) * spread + z0 + 1 - sz * (h - y));
       bp.setY(k, y);
-      buv.setXY(k, 0.5, y / h);
+      buv.setXY(k, buv.getX(k), y / h);
     }
     beam.deleteAttribute('normal');
     beams.push(beam);
@@ -677,7 +700,7 @@ export function buildDrainView(arena, mats) {
       const x = px * s, z = pz * s;
       for (const [nx, nz] of DIRS) {
         decal(signs, SIGN.hazard, 2.0, 0.45, x + nx * 1.0, 0.36, z + nz * 1.0, nx, nz);
-        decal(signs, SIGN.c1 + idx, 1.1, 0.28, x + nx * 1.0, 2.4, z + nz * 1.0, nx, nz);
+        decal(signs, SIGN.c1 + idx, 1.92, 0.48, x + nx * 1.0, 2.4, z + nz * 1.0, nx, nz);
       }
     }
   });
@@ -689,8 +712,8 @@ export function buildDrainView(arena, mats) {
     if (M.fall.alphaMap) M.fall.alphaMap.offset.y += dt * 1.4;
   };
   const env = {
-    background: 0x05080a, fog: { color: 0x0b1112, near: 14, far: 70 }, exposure: 1.05,
-    hemi: { sky: 0x93a8b4, ground: 0x4f4a40, intensity: 1.05 },
+    background: 0x05080a, fog: { color: 0x1e333b, near: 6, far: 52 }, exposure: 1.18,
+    hemi: { sky: 0x96bac3, ground: 0x696052, intensity: 1.16 },
     sun: { color: 0xeaf2ff, intensity: 4.2, dir: SUN_DIR, dist: 40, box: [-34, 34, 24, -24], near: 5, far: 70, bias: -0.0006, normalBias: 0.03, needsShadow: true },
     fill: { color: 0x6f8fd8, intensity: 0.0, pos: [0, 10, 0] },
     lamps: [{ pos: new THREE.Vector3(-4.5, 5.6, 0), color: 0xffd9a8, intensity: 20, dist: 14 }, { pos: new THREE.Vector3(4.5, 5.6, 0), color: 0xffd9a8, intensity: 20, dist: 14 }],

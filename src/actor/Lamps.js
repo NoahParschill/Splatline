@@ -296,6 +296,9 @@ export class LampRig {
     this.laserMat = new THREE.LineBasicMaterial({ color: 0xff2020, transparent: true, opacity: 0.85, toneMapped: false });
     this.dotMat = hasDom() ? new THREE.SpriteMaterial({ map: glowTexture(), color: 0xff3030, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }) : null;
     this._a = new THREE.Vector3(); this._b = new THREE.Vector3(); this._d = new THREE.Vector3(); this._e = new THREE.Vector3();
+    const { line, dot } = this.laser(0);
+    this.preload = [this.beam(0, 'flash'), this.beam(1, 'head'), this.flare(0), line, dot];
+    for (const o of this.preload) o.visible = false;
   }
 
   beam(i, kind) {

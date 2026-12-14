@@ -155,8 +155,17 @@ function mushroom(K, x, z, hs, rc, seed, col = MAGENTA, solid = true) {
   worldUV(cap, 3);
   const c0 = new THREE.Color(col), c1 = new THREE.Color(0x1a1040);
   K.geo('cap', colored(cap, (c, px, py) => { const k = Math.max(0, Math.min(1, (py - hs) / (rc * 0.45))); c.copy(c1).lerp(c0, 0.45 + 0.55 * k); }));
-  const gill = new THREE.CircleGeometry(rc * 0.98, 14).rotateX(Math.PI / 2).translate(x, hs - 0.02, z);
-  K.geo('glow', colored(gill, darken(col, 0.55)));
+  // Pleated bioluminescent gills. Use the existing glow mesh for the entire underside.
+  const gill = new THREE.RingGeometry(rs * 0.76, rc * 0.98, 56, 3).rotateX(Math.PI / 2);
+  const p = gill.attributes.position, core = c0.clone().lerp(new THREE.Color(0xc4fff9), 0.5);
+  for (let i = 0; i < p.count; i++) {
+    const r = Math.floor(i / 57) / 3;
+    p.setY(i, -0.02 - (1 - r) * 0.28 - ((i % 57) % 2) * Math.sin(r * Math.PI) * 0.11);
+  }
+  K.geo('glow', colored(gill.translate(x, hs, z), (c, px, py, pz, ny, i) => {
+    const r = Math.floor(i / 57) / 3;
+    c.copy(core).lerp(c0, r).multiplyScalar((i % 57) % 2 ? 0.27 : 0.78);
+  }));
   const rnd = lcg(seed);
   for (let i = 0; i < 5; i++) {
     const a = rnd() * 6.3, d = rc * (0.25 + rnd() * 0.5), yy = hs + rc * 0.45 * Math.sqrt(Math.max(0, 1 - (d / rc) ** 2)) - 0.03;
@@ -324,6 +333,10 @@ function hab(K, cx, cz, len, wid, alongX = true, col = 0xe8e4dc, stripe = 0xe07a
 function crates(K, x0, z0, x1, z1, h, col = 0x3a8a8a, seed = 1) {
   K.solid([x0, 0, z0], [x1, h, z1]);
   if (!K.view) return;
+  if (K.model('detail_fieldcase', (x0 + x1) / 2, 0, (z0 + z1) / 2, {
+    panel: ['crate', col, 1.2], frame: ['metal', 0x364856], metal: ['metal', 0xc2bbb0],
+    signal: ['glow', seed % 2 ? 0xff9a3a : 0x7aff9a],
+  }, 0, [x1 - x0, h, z1 - z0])) return;
   const g = boxAt([x0, 0, z0], [x1, h, z1], 1);
   worldUV(g, 1.2);
   K.geo('crate', setColor(g, (c, px, py, pz, ny) => c.setHex(ny > 0.5 ? lighten(col, 0.15) : col).multiplyScalar(0.9 + 0.12 * Math.sin(px * 5 + pz * 4 + seed))));
@@ -959,8 +972,8 @@ export function buildAlienView(arena) {
     }
   };
   const env = {
-    background: 0x120c28, fog: { color: 0x1a1a40, near: 16, far: 150 }, far: 260, exposure: 1.5,
-    hemi: { sky: 0x5a4aa0, ground: 0x143a40, intensity: 1.05 },
+    background: 0x120c28, fog: { color: 0x483771, near: 10, far: 118 }, far: 260, exposure: 1.5,
+    hemi: { sky: 0x806dc0, ground: 0x246366, intensity: 1.16 },
     sun: { color: 0xa8b8ff, intensity: 1.5, dir: MOON_DIR, dist: 80, box: [-66, 66, 54, -54], near: 10, far: 190, bias: -0.0006, normalBias: 0.05, needsShadow: true },
     fill: { color: 0xe07aff, intensity: 0.35, pos: [50, 30, -30] },
     lamps: [
@@ -1144,14 +1157,32 @@ function textures() {
     // the ringed planet
     {
       const [x, y] = at(95, 24), R = 120;
-      const ring = (front) => { g.save(); g.translate(x, y); g.rotate(-0.35); g.scale(1, 0.26); g.strokeStyle = 'rgba(255,200,150,0.55)'; for (const [r, lw] of [[2.0, 22], [1.62, 12]]) { g.lineWidth = lw; g.beginPath(); g.arc(0, 0, R * r, front ? 0 : Math.PI, front ? Math.PI : Math.PI * 2); g.stroke(); } g.restore(); };
+      const ring = (front) => {
+        g.save(); g.translate(x, y); g.rotate(-0.35); g.scale(1, 0.26);
+        for (const [r, lw, alpha] of [[1.45, 28, 0.16], [1.6, 8, 0.64], [1.82, 30, 0.29], [1.96, 3, 0.85], [2.05, 7, 0.36]]) {
+          g.strokeStyle = `rgba(255,220,172,${alpha})`; g.lineWidth = lw;
+          g.beginPath(); g.arc(0, 0, R * r, front ? 0 : Math.PI, front ? Math.PI : Math.PI * 2); g.stroke();
+        }
+        g.restore();
+      };
       blob(g, x, y, R * 3.2, 'rgba(255,150,100,0.16)');
       ring(false);
       const pg = g.createRadialGradient(x - R * 0.4, y - R * 0.4, R * 0.1, x, y, R);
       pg.addColorStop(0, '#ffd8a8'); pg.addColorStop(0.6, '#d8764a'); pg.addColorStop(1, '#4a2050');
-      g.fillStyle = pg; g.beginPath(); g.arc(x, y, R, 0, 7); g.fill();
-      for (let i = 0; i < 7; i++) { g.fillStyle = `rgba(${i % 2 ? '120,40,70' : '255,190,130'},0.18)`; g.fillRect(x - R, y - R + i * R * 0.29, R * 2, R * 0.12); }
-      g.globalCompositeOperation = 'destination-in'; g.globalCompositeOperation = 'source-over';
+      g.save(); g.beginPath(); g.arc(x, y, R, 0, 2 * Math.PI); g.clip();
+      g.fillStyle = pg; g.fill();
+      // Storm bands follow the orbital tilt and curve towards the limb.
+      g.translate(x, y); g.rotate(-0.35);
+      for (let i = -26; i <= 24; i++) {
+        const yy = i * 5, bend = 30 * Math.cos(i * 0.06);
+        g.strokeStyle = i % 3 ? 'rgba(255,211,167,0.16)' : 'rgba(128,44,66,0.23)';
+        g.lineWidth = 2 + 3 * (1 + Math.sin(i * 7.3));
+        g.beginPath(); g.moveTo(-R, yy); g.quadraticCurveTo(0, yy + bend, R, yy); g.stroke();
+      }
+      const shade = g.createLinearGradient(-R, -R, R, R);
+      shade.addColorStop(0.38, 'rgba(37,13,66,0)'); shade.addColorStop(0.75, 'rgba(37,13,66,0.83)');
+      g.fillStyle = shade; g.fillRect(-R, -R, R * 2, R * 2);
+      g.restore();
       ring(true);
     }
     // two moons
@@ -1165,7 +1196,18 @@ function textures() {
     }
     // glowing horizon haze and the ridge: spires and giant mushrooms
     blob(g, w * 0.25, h * 0.5, 500, 'rgba(100,255,220,0.16)'); blob(g, w * 0.75, h * 0.5, 500, 'rgba(200,120,255,0.16)');
-    g.fillStyle = '#080a16';
+    // Distant violet mesas break up the horizon behind the mushroom silhouettes.
+    for (let layer = 0; layer < 2; layer++) {
+      g.fillStyle = layer ? '#243259' : '#405190';
+      g.beginPath(); g.moveTo(0, h * 0.5);
+      for (let x = 0; x <= w; x += 4) {
+        const a = x * Math.PI * 2 / w;
+        const ridge = Math.sin(a * 9 + layer) + 0.5 * Math.sin(a * 26) + 0.24 * Math.sin(a * 59 + 3);
+        g.lineTo(x, h * 0.45 + layer * 17 - 22 * ridge - 4 * Math.sin(a * 147));
+      }
+      g.lineTo(w, h * 0.5); g.closePath(); g.fill();
+    }
+    g.fillStyle = '#10142c';
     g.beginPath(); g.moveTo(0, h * 0.5);
     for (let x = 0; x <= w; x += 10) {
       const base = h * 0.475 + Math.sin(x * 0.011) * 7 + Math.sin(x * 0.037 + 2) * 4;

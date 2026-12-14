@@ -6,13 +6,13 @@
 //           see through it; for players the view fills with smoke inside it).
 //  flash  - blinds enemies that have line of sight to it; facing it makes it longer and whiter.
 //  freeze - enemies close by (line of sight) are frozen: slow, no sprint, slide or full jump.
-// A team's grenades never affect its own players.
+// Throws affect opponents and the thrower, but spare teammates.
 import * as THREE from 'three';
 import { GRAVITY } from './Guns.js';
 
 export const NADES = ['splat', 'smoke', 'flash', 'freeze'];
 export const NADE = {
-  splat: { fuse: 1.65, color: null },
+  splat: { fuse: 1.65, color: null, coreRadius: 3.3, outerRadius: 5.2, outerChance: .85 },
   smoke: { fuse: 1.25, radius: 4.3, time: 11, grow: 1.8, fade: 2.5, color: 0x9aa2aa },
   flash: { fuse: 1.15, range: 17, time: 3.4, color: 0xe8e8e8 },
   freeze: { fuse: 1.45, radius: 4.8, time: 3.2, color: 0x7fdcff },
@@ -60,6 +60,7 @@ export class Grenades {
   spawn(owner, origin, vel, type = 'splat') {
     if (!NADE[type]) type = 'splat';
     const g = { id: this.nextId++, owner, type, color: owner.color, pos: origin.clone(), prev: origin.clone(), vel: vel.clone(), fuse: NADE[type].fuse, bounces: 0, resting: false, alive: true };
+    g.thrown = true;
     this.list.push(g);
     this.events.emit('grenadeThrow', { grenade: g, owner });
     return g;
@@ -86,11 +87,13 @@ export class Grenades {
           if (Math.abs(vn) > 1.5) this.events.emit('grenadeBounce', { grenade: g, point: g.pos.clone() });
           if (n.y > 0.7 && g.vel.lengthSq() < 0.6) { g.resting = true; g.vel.set(0, 0, 0); }
         } else g.pos.copy(p1);
-        if (g.bounces > 0 && g.pos.y < 0.2) {
+        const height = g.pos.y < .2 && g.bounces > 0
+          ? g.pos.y - this.occ.supportHeight(g.pos.x,g.pos.z,.02,g.pos.y) : Infinity;
+        if (height < 0.2) {
           // rolling on the ground: strong drag so the canister stops within a few metres
           const k = Math.max(0, 1 - 4.5 * dt);
           g.vel.x *= k; g.vel.z *= k;
-          if (Math.hypot(g.vel.x, g.vel.z) < 0.25 && Math.abs(g.vel.y) < 0.8 && g.pos.y < 0.12) { g.resting = true; g.vel.set(0, 0, 0); }
+          if (Math.hypot(g.vel.x, g.vel.z) < 0.25 && Math.abs(g.vel.y) < 0.8 && height < 0.12) { g.resting = true; g.vel.set(0, 0, 0); }
         }
       }
       if (g.fuse <= 0) { g.alive = false; this.burst(g, actors, onBurst); }
@@ -124,17 +127,19 @@ export class Grenades {
 
   burst(g, actors, onBurst) {
     const P = g.pos.clone();
-    if (P.y < 0.15) P.y = 0.15;
-    const enemies = actors.filter((a) => a.alive && a.team !== g.owner.team);
-    const base = { grenade: g, type: g.type, pos: P, color: g.color, owner: g.owner, affected: [], splats: [] };
+    // Use the local floor, including Manor cellars and upper galleries.
+    const floor = this.occ.supportHeight(P.x,P.z,.01,P.y);
+    P.y = Math.max(P.y,floor+.15);
+    const targets = actors.filter(a => a.alive && (a.team !== g.owner.team || (g.thrown && a === g.owner)));
+    const base = { grenade: g, type: g.type, pos: P, floor, color: g.color, owner: g.owner, affected: [], splats: [] };
     if (g.type === 'smoke') {
-      const cloud = { id: g.id, pos: new THREE.Vector3(P.x, Math.max(0, P.y - 0.3), P.z), t: 0, color: g.color };
+      const cloud = { id: g.id, pos: new THREE.Vector3(P.x, Math.max(floor, P.y - 0.3), P.z), t: 0, color: g.color };
       this.clouds.push(cloud);
       return this.emitBurst({ ...base, cloud }, onBurst);
     }
     if (g.type === 'flash') {
       const blinded = [];
-      for (const a of enemies) {
+      for (const a of targets) {
         const eye = a.eye(new THREE.Vector3());
         const d = eye.distanceTo(P);
         if (d > NADE.flash.range || !this.occ.lineOfSight(P, eye) || this.smokeBlocks(P, eye)) continue;
@@ -148,15 +153,16 @@ export class Grenades {
     }
     if (g.type === 'freeze') {
       const frozen = [];
-      for (const a of enemies) {
+      for (const a of targets) {
         const seen = this.seenFrom(P, a);
         if (seen && seen.distanceTo(P) <= NADE.freeze.radius) frozen.push({ actor: a, dur: NADE.freeze.time });
       }
       return this.emitBurst({ ...base, frozen }, onBurst);
     }
+    // Traps and streaks share the paint effect but keep their original balance.
+    const { coreRadius, outerRadius, outerChance } = g.thrown ? NADE.splat : GRENADE;
     const affected = [];
-    for (const a of actors) {
-      if (!a.alive || a.team === g.owner.team) continue; // no friendly fire
+    for (const a of targets) {
       const h = a.bodyHeight;
       let seen = null;
       for (const y of [h * 0.62, h - 0.14, h * 0.3]) {
@@ -164,9 +170,9 @@ export class Grenades {
         if (this.occ.lineOfSight(P, p)) { seen = p; break; }
       }
       if (!seen) continue;
-      const d = seen.distanceTo(P);
-      if (d > GRENADE.outerRadius) continue;
-      const k = d <= GRENADE.coreRadius ? 1 : GRENADE.outerChance * (1 - (d - GRENADE.coreRadius) / (GRENADE.outerRadius - GRENADE.coreRadius));
+      const d = seen.distanceTo(P) / (g.scale || 1);
+      if (d > outerRadius) continue;
+      const k = d <= coreRadius ? 1 : outerChance * (outerRadius - d) / (outerRadius - coreRadius);
       if (k >= 1 || this.rng.chance(k)) affected.push({ actor: a, point: seen, dist: d });
     }
     // paint the surroundings: rays on a jittered sphere
@@ -177,7 +183,7 @@ export class Grenades {
       const r = Math.sqrt(Math.max(0, 1 - y * y));
       const a = i * 2.39996 + off;                     // golden angle
       const dir = new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r).normalize();
-      const end = P.clone().addScaledVector(dir, GRENADE.outerRadius * (0.7 + this.rng.next() * 0.3));
+      const end = P.clone().addScaledVector(dir, outerRadius * (0.7 + this.rng.next() * 0.3));
       const hit = this.occ.raycast(P, end);
       if (hit) splats.push({ point: hit.point.clone(), normal: hit.normal.clone(), box: hit.box });
     }

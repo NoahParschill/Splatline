@@ -2,6 +2,7 @@
 // one Sim. Connections are anything with send(string) — real WebSockets in server.js, plain
 // objects in tests. Rooms are found by a 4-digit code; nobody needs an open port because the
 // clients reach this server through the same address that serves the game (e.g. a tunnel).
+import { slotsFor } from '../core/Undercover.js';
 import { Sim, ffaSlots, emptyCmd } from '../core/Sim.js';
 import { TICK_DT } from '../core/Loop.js';
 import { MAX_HUMANS, MAX_BOTS } from '../world/Materials.js';
@@ -9,7 +10,7 @@ import { mapId, isLargeMap } from '../world/Arena.js';
 import { NET, P, applyCmd, packEvent, randomCode, rosterOf, snapshotOf } from './Protocol.js';
 import { AntiCheat, maybeVisible, sanitizeCmd } from './AntiCheat.js';
 
-const EVENT_TYPES = ['shot', 'elimination', 'bounce', 'shieldBlock', 'roundStart', 'roundEnd', 'matchEnd', 'respawn', 'grenadeThrow', 'swing', 'deflect', 'damage', 'armorBreak', 'pickup', 'revive', 'bleedOut', 'secretOpen', 'trapWarn', 'trapFire'];
+const EVENT_TYPES = ['paintDrop', 'shot', 'elimination', 'bounce', 'shieldBlock', 'roundStart', 'roundEnd', 'matchEnd', 'respawn', 'grenadeThrow', 'swing', 'deflect', 'damage', 'armorBreak', 'pickup', 'revive', 'bleedOut', 'secretOpen', 'trapWarn', 'trapFire'];
 const cleanName = (n, fallback) => (String(n || '').replace(/[<>&"'`]/g, '').trim().slice(0, 12) || fallback);
 // Lag compensation: the [[playerId, shownTime], ...] a client sends with firing commands.
 const viewOf = (v) => {
@@ -34,24 +35,26 @@ class Room {
     this.random = random;
     this.conns = new Map();     // conn -> player id
     this.host = null;
-    this.mode = opts.mode === 'ffa' ? 'ffa' : 'coop';
+    this.mode = ['ffa','undercover'].includes(opts.mode) ? opts.mode : 'coop';
+    this.caseSize=slotsFor(opts.caseSize);
     this.bots = clampInt(opts.bots, 1, MAX_BOTS, 2);
     this.teamSize = clampInt(opts.teamSize, 0, 6, 0);
     this.difficulty = ['easy', 'normal', 'hard'].includes(opts.difficulty) ? opts.difficulty : 'normal';
     this.map = mapId(opts.map);
     this.hitMode = opts.hitMode === 'hp' ? 'hp' : 'one';
     this.powerups = opts.powerups !== false;
+    this.revives = opts.revives !== false;
     this.acc = 0;
     this.snapAcc = 0;
     this.lastActive = 0;
   }
 
   // humans the room takes: all slots in free for all (12 on large maps), else the team size (or 4)
-  get capacity() { return this.mode === 'ffa' ? ffaSlots(isLargeMap(this.map)) : this.teamSize ? Math.min(MAX_HUMANS, this.teamSize) : MAX_HUMANS; }
+  get capacity() { if(this.mode==='undercover')return this.caseSize; return this.mode === 'ffa' ? ffaSlots(isLargeMap(this.map)) : this.teamSize ? Math.min(MAX_HUMANS, this.teamSize) : MAX_HUMANS; }
 
   // (Re)starts the match with the given human names (in id order).
   build(names) {
-    this.sim = new Sim({ seed: Math.floor(this.random() * 2 ** 31), mode: this.mode, bots: this.bots, teamSize: this.teamSize, difficulty: this.difficulty, map: this.map, hitMode: this.hitMode, powerups: this.powerups, humans: names.map((name) => ({ name })) });
+    this.sim = new Sim({ seed: Math.floor(this.random() * 2 ** 31), mode: this.mode, caseSize:this.caseSize, bots: this.bots, teamSize: this.teamSize, difficulty: this.difficulty, map: this.map, hitMode: this.hitMode, powerups: this.powerups, revives: this.revives, humans: names.map((name) => ({ name })) });
     this.events = [];
     this.rosterDirty = true;
     for (const type of EVENT_TYPES) this.sim.events.on(type, (e) => { const p = packEvent(type, e); if (p) this.events.push(p); });
@@ -75,7 +78,7 @@ class Room {
 
   welcome(conn) {
     const you = this.conns.get(conn);
-    conn.send(JSON.stringify({ t: 'welcome', code: this.code, you, host: conn === this.host, mode: this.mode, bots: this.bots, teamSize: this.teamSize, difficulty: this.difficulty, map: this.map, hitMode: this.hitMode, powerups: this.powerups, roster: rosterOf(this.sim), snap: snapshotOf(this.sim, Object.fromEntries(this.sim.acks)) }));
+    conn.send(JSON.stringify({ t: 'welcome', code: this.code, you, host: conn === this.host, mode: this.mode, caseSize:this.caseSize, bots: this.bots, teamSize: this.teamSize, difficulty: this.difficulty, map: this.map, hitMode: this.hitMode, powerups: this.powerups, revives: this.revives, roster: rosterOf(this.sim), snap: { ...snapshotOf(this.sim, Object.fromEntries(this.sim.acks)), caseState:this.sim.caseGame?.view(this.sim.players[you]), rewards:this.sim.streaks.state(this.sim.players[you],this.sim) } }));
   }
 
   // Wallhack protection: each player gets only the enemies it could possibly see (see AntiCheat).
@@ -109,7 +112,7 @@ class Room {
         }
         if (hid.length) out = { ...snap, p: rows, hid };
       }
-      try { c.send(JSON.stringify(out)); } catch { /* closed */ }
+      try { c.send(JSON.stringify({ ...out, caseState:sim.caseGame?.view(me), rewards:sim.streaks.state(me,sim) })); } catch { /* closed */ }
     }
   }
 
@@ -152,6 +155,10 @@ export class Rooms {
       if (!ac.allow(conn, m.t === 'cmd' ? 'cmd' : 'msg')) { if (ac.kicked(conn)) this.kick(conn, ac.kicked(conn)); return; }
     }
     const room = this.byConn.get(conn);
+    if(m.t==='case'){
+      if(room?.sim.caseGame)room.sim.caseGame.action(room.sim.players[room.conns.get(conn)],m.action);
+      return;
+    }
     if (m.t === 'cmd') {
       if (!room || !Array.isArray(m.c) || m.c.length < 6 || m.c.length > 7) return;
       const id = room.conns.get(conn);
@@ -209,12 +216,15 @@ export class Rooms {
       const now = this.clock;
       if (now - room.lastCfg < 3) return this.error(conn, 'wait a moment before changing the game again');
       room.lastCfg = now;
-      if (m.mode) room.mode = m.mode === 'ffa' ? 'ffa' : 'coop';
+      if((m.mode||room.mode)==='undercover' && slotsFor(m.caseSize??room.caseSize)<room.conns.size)return this.error(conn,'Too many players for this case');
+      if(m.caseSize!==undefined)room.caseSize=slotsFor(m.caseSize);
+      if (m.mode) room.mode = ['ffa','undercover'].includes(m.mode) ? m.mode : 'coop';
       if (m.bots !== undefined) room.bots = clampInt(m.bots, 1, MAX_BOTS, room.bots);
       if (m.teamSize !== undefined) room.teamSize = clampInt(m.teamSize, 0, 6, room.teamSize);
       if (m.difficulty && ['easy', 'normal', 'hard'].includes(m.difficulty)) room.difficulty = m.difficulty;
       if (m.map) room.map = mapId(m.map);
       if (m.hitMode) room.hitMode = m.hitMode === 'hp' ? 'hp' : 'one';
+      if (typeof m.revives === 'boolean') room.revives = m.revives;
       if (m.powerups !== undefined) room.powerups = !!m.powerups;
       // restart with everybody still connected (ids are re-assigned in join order)
       const conns = [...room.conns.keys()].slice(0, room.capacity);

@@ -2,52 +2,24 @@
 // floating, turning model of the power-up (a broom instead of the jetpack on the wizard map).
 // A ring that is waiting for its next power-up shows how long it still takes as a filling arc.
 import * as THREE from 'three';
+import { itemModel, animateItem } from './ItemModels.js';
 import { POWER } from '../core/Pickups.js';
 import { POWER_UI } from '../ui/HUD.js';
 
 const mat = (color, emissive = 0.35, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0.25, emissive: color, emissiveIntensity: emissive, ...extra });
 
-function icon(kind) {
-  const g = new THREE.Group();
-  const add = (geo, m, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.castShadow = true; g.add(o); return o; };
-  const c = new THREE.Color(POWER_UI[kind].color);
-  if (kind === 'jetpack') {
-    const body = mat(0x9aa3ad, 0.05, { metalness: 0.7, roughness: 0.3 }), trim = mat(c, 0.4);
-    for (const x of [-0.11, 0.11]) {
-      add(new THREE.CylinderGeometry(0.085, 0.085, 0.42, 14), body, x, 0, 0);
-      add(new THREE.SphereGeometry(0.085, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), body, x, 0.21, 0);
-      add(new THREE.CylinderGeometry(0.06, 0.09, 0.08, 12), trim, x, -0.25, 0);
-      add(new THREE.ConeGeometry(0.06, 0.2, 10), mat(0xffb347, 1.6, { transparent: true, opacity: 0.85 }), x, -0.39, 0, Math.PI);
-    }
-    add(new THREE.BoxGeometry(0.12, 0.3, 0.08), trim, 0, 0.02, -0.03);
-  } else if (kind === 'broom') {
-    const wood = mat(0x8a5a2b, 0.05, { metalness: 0 }), straw = mat(0xd9b45a, 0.1, { metalness: 0 });
-    add(new THREE.CylinderGeometry(0.025, 0.03, 1.1, 8), wood, 0, 0, 0, 0, 0, Math.PI / 2 - 0.25);
-    add(new THREE.ConeGeometry(0.13, 0.42, 14, 1, true), straw, -0.62, -0.16, 0, 0, 0, Math.PI / 2 - 0.25);
-    add(new THREE.TorusGeometry(0.035, 0.012, 6, 12), mat(c, 0.6), -0.43, -0.11, 0, 0, Math.PI / 2, 0);
-  } else if (kind === 'shield') {
-    add(new THREE.SphereGeometry(0.3, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2), mat(c, 0.7, { transparent: true, opacity: 0.55, side: THREE.DoubleSide }), 0, -0.12, 0);
-    add(new THREE.TorusGeometry(0.3, 0.03, 8, 32), mat(c, 0.9), 0, -0.12, 0, Math.PI / 2);
-  } else if (kind === 'rapid') {
-    const brass = mat(0xd8a640, 0.2, { metalness: 0.8, roughness: 0.25 }), tip = mat(c, 0.8);
-    for (const x of [-0.13, 0, 0.13]) {
-      add(new THREE.CylinderGeometry(0.045, 0.045, 0.26, 12), brass, x, -0.04, 0);
-      add(new THREE.SphereGeometry(0.045, 12, 8), tip, x, 0.09, 0);
-    }
-  } else if (kind === 'armor') {
-    const plate = mat(c, 0.3, { metalness: 0.6 });
-    const s = new THREE.Shape();
-    s.moveTo(-0.22, 0.2); s.lineTo(0.22, 0.2); s.lineTo(0.2, -0.08); s.quadraticCurveTo(0.12, -0.24, 0, -0.3); s.quadraticCurveTo(-0.12, -0.24, -0.2, -0.08); s.closePath();
-    const geo = new THREE.ExtrudeGeometry(s, { depth: 0.06, bevelEnabled: true, bevelSize: 0.02, bevelThickness: 0.02, bevelSegments: 2 });
-    geo.translate(0, 0, -0.03);
-    add(geo, plate);
-    add(new THREE.BoxGeometry(0.06, 0.3, 0.02), mat(0xffffff, 0.6), 0, -0.02, 0.06);
-  } else {   // supply crate
-    add(new THREE.BoxGeometry(0.4, 0.3, 0.3), mat(0x6b7a3a, 0.08, { metalness: 0.1 }));
-    const band = mat(c, 0.6);
-    add(new THREE.BoxGeometry(0.42, 0.05, 0.32), band, 0, 0.05, 0);
-    add(new THREE.BoxGeometry(0.08, 0.32, 0.32), band, 0, 0, 0);
-  }
+function icon(kind,map) {
+  if(kind!=='broom')return itemModel(map,kind);
+  const g=new THREE.Group();
+  const add=(geo,m,x,y,z,rx,ry,rz)=>{
+    const mesh=new THREE.Mesh(geo,m);
+    mesh.position.set(x,y,z);mesh.rotation.set(rx,ry,rz);
+    g.add(mesh);
+  };
+  const angle=Math.PI/2-.25;
+  add(new THREE.CylinderGeometry(.025,.03,1.1,8),mat(0x935125),0,0,0,0,0,-angle);
+  add(new THREE.ConeGeometry(.13,.42,14),mat(0xd9b45a),-.62,-.16,0,0,0,-angle);
+  add(new THREE.TorusGeometry(.045,.013,6,12),mat(0xffcd57),-.46,-.12,0,0,Math.PI/2,0);
   return g;
 }
 
@@ -78,18 +50,32 @@ export class PickupView {
   }
 
   iconFor(kind) {
-    if (!this.icons[kind]) this.icons[kind] = icon(kind);
+    if (!this.icons[kind]) this.icons[kind] = icon(kind,this.map);
     return this.icons[kind].clone();
+  }
+
+  resetModels() {
+    for(const model of Object.values(this.icons)){
+      model.traverse(o=>{if(o.isMesh){o.geometry.dispose();o.material.dispose();}});
+    }
+    this.icons={};
+  }
+
+  setMap(map) {
+    if(this.map===map)return;
+    this.clear();
+    this.resetModels();
+    this.map=map;
   }
 
   setStyle(style) {
     if (style === this.style) return;
     this.style = style;
-    for (const s of this.spots) { if (s.icon) this.root.remove(s.icon); s.icon = null; s.kind = null; }
+    for (const s of this.spots) { if (s.icon) s.group.remove(s.icon); s.icon = null; s.kind = null; }
   }
 
   clear() {
-    for (const s of this.spots) { this.root.remove(s.group); s.ring.material.dispose(); s.arc.geometry.dispose(); }
+    for (const s of this.spots) { this.root.remove(s.group); s.ring.material.dispose(); s.ring.geometry.dispose(); s.arc.geometry.dispose(); s.arc.material.dispose(); }
     this.spots = [];
   }
 
@@ -131,6 +117,7 @@ export class PickupView {
       if (ready) {
         s.icon.position.y = 1.0 + Math.sin(time * 2.2 + i) * 0.09;
         s.icon.rotation.y = time * 1.6 + i;
+        animateItem(s.icon,time);
       }
       s.ring.material.opacity = ready ? 0.75 + Math.sin(time * 4 + i) * 0.2 : 0.22;
       // waiting: an arc fills up until the next one appears
@@ -150,5 +137,5 @@ export class PickupView {
     });
   }
 
-  dispose() { this.clear(); this.scene.remove(this.root); }
+  dispose() { this.clear(); this.resetModels(); this.ringTex?.dispose(); this.scene.remove(this.root); }
 }

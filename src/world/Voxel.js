@@ -6,10 +6,14 @@
 // secret group, because those pieces move), so the whole village is a handful of draw calls.
 // Textures are one 128 x 128 atlas of hand-painted 16 x 16 tiles, sampled with NearestFilter.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { modelParts } from './ModelLib.js';
+import { setColor } from './ViewKit.js';
 import { ACTOR } from '../actor/Actor.js';
 import { Occluders } from './Occluders.js';
 import { Secrets } from './Secrets.js';
 import { SecretsView } from './SecretsView.js';
+import { bakedMaterial } from './BakedLight.js';
 import { buildWorld, SECRETS } from './VoxelWorld.js';
 import { INFO, B, HX, HZ, PAD, NY, Y0, isOpaque } from './VoxelBlocks.js';
 import { TILE, TILE_NAMES, TILES, ATLAS_COLS, ATLAS_ROWS, tilePixels, waterPixels, skyPixels } from './VoxelTex.js';
@@ -135,10 +139,10 @@ function voxelMaterials() {
   const atlas = makeAtlasTexture();
   const std = (o) => new THREE.MeshStandardMaterial({ map: atlas, roughness: 0.94, metalness: 0, ...o });
   const M = {
-    solid: std({}),
-    cutout: std({ alphaTest: 0.5, side: THREE.DoubleSide }),
+    solid: bakedMaterial(std({}), 2.4),
+    cutout: bakedMaterial(std({ alphaTest: 0.5, side: THREE.DoubleSide }), 2.4),
     glass: std({ transparent: true, opacity: 0.34, depthWrite: false, side: THREE.DoubleSide }),
-    emit: new THREE.MeshBasicMaterial({ map: atlas, toneMapped: false }),
+    emit: new THREE.MeshBasicMaterial({ map: atlas, alphaTest: 0.5, side: THREE.DoubleSide, toneMapped: false }),
     water: new THREE.MeshStandardMaterial({ map: makeWaterTexture(), transparent: true, opacity: 0.78, depthWrite: false, roughness: 0.25, metalness: 0.1, side: THREE.DoubleSide }),
     sky: null,
   };
@@ -159,7 +163,10 @@ function pushFace(a, x, y, z, face, tile) {
   const e = 0.35 / ATLAS_PX;   // half a texel: no bleeding into the next tile
   const u0 = tx / ATLAS_COLS + e, u1 = (tx + 1) / ATLAS_COLS - e;
   const v1 = 1 - ty / ATLAS_ROWS - e, v0 = 1 - (ty + 1) / ATLAS_ROWS + e;
-  const uvs = [[u0, v0], [u0, v1], [u1, v1], [u1, v0]];
+  // Two sides wind horizontally first. Keep grass edges, shutters and faces upright on all four.
+  const uvs = tile === WATER_TILE ? [[0, 0], [0, 1], [1, 1], [1, 0]]
+    : face === 'nx' || face === 'pz' ? [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]
+    : [[u1, v0], [u1, v1], [u0, v1], [u0, v0]];
   const idx = a.pos.length / 3;
   for (let i = 0; i < 4; i++) {
     const v = f.v[i];
@@ -175,7 +182,7 @@ function pushQuad(a, p0, p1, p2, p3, tile) {
   const u0 = tx / ATLAS_COLS + e, u1 = (tx + 1) / ATLAS_COLS - e;
   const v1 = 1 - ty / ATLAS_ROWS - e, v0 = 1 - (ty + 1) / ATLAS_ROWS + e;
   const idx = a.pos.length / 3;
-  const vs = [p0, p1, p2, p3], uvs = [[u0, v0], [u0, v1], [u1, v1], [u1, v0]];
+  const vs = [p0, p1, p2, p3], uvs = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
   for (let i = 0; i < 4; i++) { a.pos.push(...vs[i]); a.nrm.push(0, 1, 0); a.uv.push(...uvs[i]); }
   a.idx.push(idx, idx + 1, idx + 2, idx, idx + 2, idx + 3);
 }
@@ -232,7 +239,7 @@ function buildBlockMesh(world, M) {
       const post = [[sx, sz], [ex, sz], [ex, ez], [sx, ez]];
       for (let i = 0; i < 4; i++) {
         const [ax, az] = post[i], [bx, bz] = post[(i + 1) % 4];
-        pushQuad(bins.solid, [ax, y, az], [bx, y, bz], [bx, y + 0.62, bz], [ax, y + 0.62, az], stick);
+        pushQuad(bins.solid, [bx, y, bz], [ax, y, az], [ax, y + 0.62, az], [bx, y + 0.62, bz], stick);
       }
       pushQuad(target || bins[bin], [sx, y + 0.5, sz], [ex, y + 0.5, sz], [ex, y + 0.92, sz], [sx, y + 0.92, sz], flame);
       pushQuad(target || bins[bin], [sx, y + 0.5, ez], [ex, y + 0.5, ez], [ex, y + 0.92, ez], [sx, y + 0.92, ez], flame);
@@ -244,7 +251,7 @@ function buildBlockMesh(world, M) {
     if (shape === 'water') {
       if (g.get(x, y + 1, z) !== 0) continue;
       push('water', 'py', WATER_TILE);
-      for (const [face, dx, dy, dz] of DIRS) if (!isOpaque(g.get(x + dx, y + dy, z + dz))) push('water', face, WATER_TILE);
+      for (const [face, dx, dy, dz] of DIRS) if (!dy && visible(g, t, x, y, z, dx, dy, dz)) push('water', face, WATER_TILE);
       continue;
     }
     for (const [face, dx, dy, dz] of DIRS) if (visible(g, t, x, y, z, dx, dy, dz)) push(bin, face, info.faces[FACE[face].f]);
@@ -309,6 +316,52 @@ function backdrop(bins) {
   }
 }
 
+// Spread firelight through open cells, so even distant windows and torches light nearby
+// blocks without more point lights. The largest value wins where light pools overlap.
+function blockLight(grid) {
+  const light = new Uint8Array(grid.t.length), levels = Array.from({ length: 10 }, () => []);
+  const source = { [B.TORCH]: 8, [B.GLOWSTONE]: 9, [B.LIT]: 6, [B.FIRE]: 9, [B.JACK]: 5 };
+  for (let y = Y0; y < Y0 + NY; y++) for (let z = -HZ - PAD; z < HZ + PAD; z++) for (let x = -HX - PAD; x < HX + PAD; x++) {
+    const i = grid.idx(x, y, z), k = source[grid.t[i]];
+    if (k) { light[i] = k; levels[k].push(x, y, z); }
+  }
+  for (let k = levels.length - 1; k > 1; k--) {
+    const cells = levels[k];
+    for (let i = 0; i < cells.length; i += 3) for (const [, dx, dy, dz] of DIRS) {
+      const x = cells[i] + dx, y = cells[i + 1] + dy, z = cells[i + 2] + dz;
+      if (!grid.inside(x, y, z)) continue;
+      const j = grid.idx(x, y, z);
+      if (light[j] >= k - 1 || isOpaque(grid.t[j])) continue;
+      light[j] = k - 1;
+      levels[k - 1].push(x, y, z);
+    }
+  }
+  // Sample the four cells touching each corner on the bright side of a face. Solid
+  // neighbours shade concave corners. Outside the grid the backdrop gets open sky.
+  return (geo) => {
+    const { position: p, normal: n } = geo.attributes;
+    const data = new THREE.Uint8BufferAttribute(new Uint8Array(p.count * 4), 4, true);
+    for (let i = 0; i < p.count; i++) {
+      const x = Math.floor(p.getX(i) + n.getX(i) * 0.5);
+      const y = Math.floor(p.getY(i) + n.getY(i) * 0.5);
+      const z = Math.floor(p.getZ(i) + n.getZ(i) * 0.5);
+      let sum = 0, closed = 0;
+      for (let k = 0; k < 4; k++) {
+        const a = x - (n.getX(i) ? 0 : k & 1);
+        const b = y - (n.getY(i) ? 0 : n.getX(i) ? k & 1 : k >> 1);
+        const c = z - (n.getZ(i) ? 0 : k >> 1);
+        if (!grid.inside(a, b, c)) continue;
+        const j = grid.idx(a, b, c);
+        if (isOpaque(grid.t[j]) && !light[j]) closed++;
+        sum += light[j];
+      }
+      const warm = Math.min(1, (sum / (9 * Math.max(1, 4 - closed))) ** 3);
+      data.setXYZW(i, warm, warm * 0.39, warm * 0.095, 1 - closed * 0.15);
+    }
+    geo.setAttribute('aLight', data);
+  };
+}
+
 // ------------------------------------------------------------------ view
 export function buildVoxelView(arena) {
   const world = arena.world || buildWorld();
@@ -318,9 +371,11 @@ export function buildVoxelView(arena) {
 
   const { bins, secrets } = buildBlockMesh(world, M);
   backdrop(bins);
+  const bake = blockLight(world.grid);
   const add = (a, mat, name, cast = true) => {
     const geo = geometry(a);
     if (!geo) return null;
+    if (mat.userData.baked) bake(geo);
     const m = new THREE.Mesh(geo, mat);
     m.name = name; m.castShadow = cast; m.receiveShadow = true;
     group.add(m);
@@ -345,6 +400,15 @@ export function buildVoxelView(arena) {
   // glows for every switch: a small pulsing cube at the switch box, and the physical look of the
   // lever / lantern / keg / pumpkin / latch where the block grid does not already provide it
   const glowGeo = new THREE.BoxGeometry(1, 1, 1);
+  // One mesh per lever, including the brass pins. Keep the pulsing target independent.
+  const lever = modelParts('detail_lever');
+  const colors = { grip: 0xab6734, mount: 0x504843, pins: 0xc89856 };
+  const handleGeo = lever
+    ? mergeGeometries(lever.map(([role, g]) => setColor(g.clone(), colors[role])))
+    : new THREE.BoxGeometry(0.14, 0.62, 0.14);
+  const handleMat = new THREE.MeshStandardMaterial(lever
+    ? { vertexColors: true, roughness: 0.85 }
+    : { color: 0x6a4a2a, roughness: 1 });
   for (const s of SECRETS.switches) {
     const [a, b] = s.box;
     const mat = new THREE.MeshBasicMaterial({ color: switchColor(s.look), transparent: true, opacity: 0.55, toneMapped: false });
@@ -355,8 +419,10 @@ export function buildVoxelView(arena) {
     group.add(mesh);
     sv.glow(s.id, mesh);
     if (s.look === 'lever') {
-      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.62, 0.14), new THREE.MeshStandardMaterial({ color: 0x6a4a2a, roughness: 1 }));
-      handle.position.copy(mesh.position).add(new THREE.Vector3(0, 0.1, 0));
+      const handle = new THREE.Mesh(handleGeo, handleMat);
+      handle.position.copy(mesh.position);
+      if (lever) handle.rotation.y = mesh.position.z < 0 ? Math.PI : 0;
+      else handle.position.y += 0.1;
       handle.castShadow = true;
       group.add(handle);
     }
@@ -393,10 +459,10 @@ export function buildVoxelView(arena) {
     // bright moonlit night: dark enough for lamps and torches to matter, light enough that blocks,
     // paths and players read at 30 m (the earlier values left most of the village black)
     background: 0x111a2c,
-    fog: { color: 0x26324e, near: 26, far: 150 },
+    fog: { color: 0x394467, near: 16, far: 128 },
     far: 260,
     exposure: 1.5,
-    hemi: { sky: 0x6274a8, ground: 0x2a2116, intensity: 1.05 },
+    hemi: { sky: 0x7991c7, ground: 0x645268, intensity: 1.16 },
     sun: { color: 0xb4c8ff, intensity: 2.2, dir: MOON_DIR, dist: 70, box: [-62, 62, 52, -52], near: 4, far: 180, bias: -0.0007, normalBias: 0.06, needsShadow: true },
     fill: { color: 0x4a5f98, intensity: 0.4, pos: [20, 10, 10] },
     lamps,

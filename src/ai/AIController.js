@@ -23,12 +23,15 @@ export class AIController {
     this.enemy = this.enemies[0];
     this.rng = rng;
     this.stuckT = 0;
+    this.preciseUntil = 0;
     this.throwPlan = null;
     this.lastThrow = -99;
     this.evading = null;
     this.bb = new Blackboard();
     this.perception = new Perception(self, this.bb, sim.occ, rng, opts.perception);
     this.perception.smoke = sim.grenades;   // smoke clouds block the bot's sight
+    this.volleyRng = rng.fork(419);
+    this.volley = null;
     this.aim = new AimSkill(rng, opts.skill ?? 0.72);
     this.utility = new UtilityAI();
     this.tree = buildBotTree(this.utility);
@@ -64,8 +67,10 @@ export class AIController {
     this.throwPlan = null;
     this.evading = null;
     this.stuckT = 0;
+    this.preciseUntil = 0;
     this.lastThrow = -99;
     this.errand = null; this.errandPath = null; this.secretShot = null;
+    this.volley = null;
     this.duckUntil = 0; this.sprayUntil = 0; this.flyUntil = 0;
   }
 
@@ -162,7 +167,9 @@ export class AIController {
     let best = null, bd = Infinity;
     for (const e of this.enemies) {
       if (!e.alive || !this.perception.canSee(e)) continue;
-      const d = e.pos.distanceToSquared(this.self.pos);
+      const game = this.sim.caseGame;
+      const suspect = game && game.talk.score(this.self,e)>=45;
+      const d = e.pos.distanceToSquared(this.self.pos) - (suspect ? 1e5 : 0);
       if (d < bd) { bd = d; best = e; }
     }
     if (best) this.enemy = best;
@@ -230,6 +237,19 @@ export class AIController {
   checkGrenades() {
     this.evading = null;
     const eye = this.self.eye();
+    for (const trap of this.sim.secrets?.traps || []) {
+      if (!(trap.warnUntil > 0) || trap.kind === 'cloud' || !this.sim.secrets.inArea(trap,this.self)) continue;
+      if (trap.kind !== 'pit' && trap.by?.team === this.self.team) continue;
+      this.evading = trap;
+      return;
+    }
+    for (const e of this.sim.streaks?.effects || []) {
+      if (e.team === this.self.team || (e.kind !== 'rain' && e.kind !== 'drone')) continue;
+      if (this.self.pos.distanceToSquared(e.pos) < 30 && this.occ.lineOfSight(eye, e.pos)) {
+        this.evading = e;
+        return;
+      }
+    }
     for (const g of this.sim.grenades.list) {
       if (!g.alive || g.owner.team === this.self.team || g.type === 'smoke' || g.type === 'flash') continue;
       const d = Math.hypot(g.pos.x - this.self.pos.x, g.pos.z - this.self.pos.z);
@@ -396,10 +416,10 @@ export class AIController {
     if (!threat) return;
     const d = threat.distanceTo(this.self.pos);
     const cur = this.self.weaponId;
-    let want = d > 30 ? 'spring' : d > 13 ? 'pump' : 'auto';
+    let want = d > 34 ? 'spring' : d > 24 ? 'pump' : 'auto';
     // hysteresis
     if (cur === 'spring' && d > 26) want = 'spring';
-    if (cur === 'auto' && d < 16) want = 'auto';
+    if (cur === 'auto' && d < 27) want = 'auto';
     // tactical: if empty and target visible, switch rather than reload
     if (this.self.ammo.mag === 0) { const alt = this.betterLoadedWeapon(); if (alt) want = alt; }
     if (this.self.weapons[want].mag === 0 && this.self.weapons[cur].mag > 0) want = cur;
@@ -426,6 +446,7 @@ export class AIController {
     this.perception.update(this.enemy, dt, time);
     this.checkGrenades();
     if (bb.targetVisible && !this.wasVisible) {
+      this.volley = null;
       this.aim.acquire(bb.lastKnownPos.distanceTo(self.pos), wrapAngle(yawTo(self.pos, bb.lastKnownPos) - self.yaw));
       this.errand = null;
       bb.log('spotted', { d: Number(bb.lastKnownPos.distanceTo(self.pos).toFixed(1)) });
@@ -481,13 +502,14 @@ export class AIController {
     if (this.evading) {
       const g = this.evading;
       let ax = self.pos.x - g.pos.x, az = self.pos.z - g.pos.z;
-      const l = Math.hypot(ax, az) || 1;
+      if (Math.abs(ax)+Math.abs(az)<0.001) ax=1;
+      const l = Math.hypot(ax, az);
       ax /= l; az /= l;
       // pick the free escape direction closest to "away"
       for (const rot of [0, 0.6, -0.6, 1.2, -1.2]) {
         const c = Math.cos(rot), s = Math.sin(rot);
         const tx = self.pos.x + (ax * c - az * s) * 4, tz = self.pos.z + (ax * s + az * c) * 4;
-        if (!this.occ.blocked(tx, tz, 0.5)) {
+        if (!this.occ.blocked(tx, tz, 0.5) && this.occ.lineOfSight(self.eye(), new THREE.Vector3(tx,self.pos.y+1,tz))) {
           const st = steerTo(self, new THREE.Vector3(tx, 0, tz), 0.2);
           cmd.moveX = st.moveX; cmd.moveY = st.moveY;
           break;
@@ -529,7 +551,8 @@ export class AIController {
     // follow path
     if (bb.path && bb.pathIndex < bb.path.length) {
       const wp = bb.path[bb.pathIndex];
-      const s = steerTo(self, wp, bb.pathIndex === bb.path.length - 1 ? 0.3 : 0.6);
+      const precise = this.preciseUntil > bb.time;
+      const s = steerTo(self, wp, precise ? 0.1 : bb.pathIndex === bb.path.length - 1 ? 0.3 : 0.6);
       if (s.arrived) {
         bb.pathIndex++;
         if (bb.pathIndex >= bb.path.length && bb.cover && Math.hypot(bb.cover.x - self.pos.x, bb.cover.z - self.pos.z) < 1) {
@@ -542,6 +565,14 @@ export class AIController {
       const sp = Math.hypot(self.vel.x, self.vel.z);
       if (Math.hypot(cmd.moveX, cmd.moveY) > 0.5 && sp < 0.6) this.stuckT += dt; else this.stuckT = 0;
       if (this.stuckT > 0.25 && self.mantleProbe) { cmd.jump = true; this.stuckT = 0; bb.log('mantle', { kind: self.mantleProbe.kind }); }
+      // A rounded turn can cut the last half metre around a hedge. Recover via
+      // the first free grid centre, then follow the corners more closely.
+      else if (this.stuckT > 0.42 && !self.mantle && self.onGround) {
+        this.stuckT = 0;
+        this.preciseUntil = bb.time + 3;
+        const route = this.nav.findPath(self.pos,bb.moveTarget || wp);
+        if (route) { bb.path = route.points; bb.pathIndex = 0; }
+      }
       return;
     }
 
@@ -602,6 +633,26 @@ export class AIController {
     return { pos, vel };
   }
 
+  // A committed volley follows a slightly misjudged line, then corrects
+  // across the target. Each bot has an independent, replayable rhythm.
+  volleyAim(desired, time, distance) {
+    const auto = this.self.weaponId === 'auto', random = this.volleyRng;
+    let v = this.volley;
+    if (!v || v.target !== this.enemy.id || v.weapon !== this.self.weaponId || time >= v.next) {
+      const close = auto && distance < 10;
+      const duration = close ? random.range(.68,1.26) : random.range(.38,.76);
+      const side = random.chance(.5) ? 1 : -1;
+      const width = random.range(.32,1.01) * (1.36 - .65*this.aim.skill);
+      v = this.volley = { target:this.enemy.id, weapon:this.self.weaponId, start:time,
+        end:time+duration, next:time+duration+(auto ? random.range(.06,.16) : 0),
+        offset:side*width, vertical:random.gauss()*.21, phase:random.next()*6.28 };
+    }
+    const progress = Math.min(1,(time-v.start)/(v.end-v.start));
+    const sweep = auto ? 1-1.6*progress : .78;
+    desired.yaw += clamp((v.offset*sweep + .13*Math.sin(time*14+v.phase))/Math.max(3,distance),-.23,.23);
+    desired.pitch += (v.vertical + .085*Math.sin(time*11+v.phase))/Math.max(3,distance);
+  }
+
   executeAim(dt, time) {
     const self = this.self, bb = this.bb, cmd = this.cmd;
     const eye = self.eye();
@@ -619,6 +670,7 @@ export class AIController {
       const aimPt = bb.lastSeenEye.clone().sub(bb.lastKnownPos).add(view.pos);
       aimPt.y = Math.min(aimPt.y, view.pos.y + 1.25);
       desired = leadAim(eye, aimPt, view.vel.multiplyScalar(this.aim.leadScale), self.gun.muzzleVel);
+      if (desired && !self.gun.melee && bb.targetConfirmed) this.volleyAim(desired,time,eye.distanceTo(aimPt));
     } else if (this.errand && !(this.errand.kind === 'revive' && this.threatPos && Math.hypot(this.errand.pos.x - self.pos.x, this.errand.pos.z - self.pos.z) < 1.1)) {
       const wp = this.errandPath && this.errandIdx < this.errandPath.length ? this.errandPath[this.errandIdx] : this.errand.pos;
       desired = { yaw: yawTo(self.pos, wp), pitch: -0.08 };
@@ -665,13 +717,16 @@ export class AIController {
     // react with a human delay instead of firing on the exact frame
     if (this.enemy.shielded(time)) this.shieldReadyAt = this.enemy.shieldUntil + this.perception.cfg.reactionTime * (0.4 + this.rng.next());
     const shieldOk = !this.enemy.shielded(time) && time >= (this.shieldReadyAt ?? 0);
-    if (bb.intent === 'engage' && bb.targetConfirmed && bb.targetVisible && self.ammo.canFire() && shieldOk) {
+    const pressing = self.weaponId === 'auto' && dist < 21 && !self.sprinting && !this.secretShot;
+    if ((bb.intent === 'engage' || pressing) && bb.targetConfirmed && bb.targetVisible && self.ammo.canFire() && shieldOk) {
       // fires once the barrel is roughly on target (humans pull the trigger before perfect alignment)
       // (less skilled shooters pull it earlier and miss more, skilled ones wait for a cleaner picture)
-      const tol = clamp(0.42 / Math.max(dist, 1), 0.006, 0.1) * (self.weaponId === 'auto' ? 1.8 : 1) * (1.75 - 1.25 * this.aim.skill);
+      const automatic = self.weaponId === 'auto';
+      const tol = clamp((automatic ? 1.95 : 1.24) / Math.max(dist,1),.018,automatic ? .34 : .18)
+        * (1.34 - .5*this.aim.skill);
       const sniperReady = self.weaponId !== 'spring' || self.ads > 0.85;
       if (melee) { if (dist <= self.gun.range + 0.2 && this.aimError < 0.5) cmd.fire = true; }
-      else if (this.aimError < tol && sniperReady) cmd.fire = true;
+      else if (this.aimError < tol && sniperReady && (!automatic || time < this.volley?.end)) cmd.fire = true;
     }
     // the last few shots at the spot where the target just disappeared
     if (!bb.targetVisible && time < this.sprayUntil && self.ammo.canFire() && shieldOk && this.aimError < 0.08) cmd.fire = true;

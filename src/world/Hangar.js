@@ -36,8 +36,12 @@ const chamfer = (w, h, d, c) => {   // a box with bevelled edges (hull plates)
 function crate(K, x0, z0, x1, z1, h, col, label = -1, kind) {
   K.solid([x0, 0, z0], [x1, h, z1], kind);
   if (!K.view) return;
-  K.box([x0, 0, z0], [x1, h, z1], 'crate', col, { solid: false, uv: 1.25 });
-  for (const y of [0.06, h - 0.06]) K.box([x0 - 0.02, y - 0.05, z0 - 0.02], [x1 + 0.02, y + 0.05, z1 + 0.02], 'metal', 0x3a3e44, { solid: false });
+  if (!K.model('detail_freight', (x0 + x1) / 2, 0, (z0 + z1) / 2, {
+    panel: ['crate', col, 1.25], frame: ['metal', 0x3a3e44], metal: ['metal', 0xa2abb2],
+  }, 0, [x1 - x0, h, z1 - z0])) {
+    K.box([x0, 0, z0], [x1, h, z1], 'crate', col, { solid: false, uv: 1.25 });
+    for (const y of [0.06, h - 0.06]) K.box([x0 - 0.02, y - 0.05, z0 - 0.02], [x1 + 0.02, y + 0.05, z1 + 0.02], 'metal', 0x3a3e44, { solid: false });
+  }
   if (label >= 0) K.geo('label', colored(turn(panel(Math.min(1.1, x1 - x0 - 0.2), 0.42, labelUV(label)), 0, -1).translate((x0 + x1) / 2, h * 0.55, z0 - 0.01), 0xffffff));
 }
 function pallet(K, x0, z0, x1, z1) {   // visual: the wooden pallet under a stack (inside the stack's hitbox footprint)
@@ -115,7 +119,7 @@ function fighter(K, cx, cz) {
   // compact stack per side (the gap between them is too tight to walk through).
   for (const s of [-1, 1]) {
     for (const [x0, x1, y0, y1] of [[0.85, 2.4, 1.50, 1.90], [2.4, 3.8, 1.05, 1.55], [3.8, 5.05, 0.58, 1.12]]) {
-      K.solid([cx + s * x0, y0, cz - 1.1], [cx + s * x1, y1, cz + 0.9], 'roof');
+      K.solid([cx + Math.min(s * x0, s * x1), y0, cz - 1.1], [cx + Math.max(s * x0, s * x1), y1, cz + 0.9], 'roof');
     }
     K.solid([cx + Math.min(s * 0.85, s * 3.8), 1.79, cz - 1.1], [cx + Math.max(s * 0.85, s * 3.8), 3.36, cz + 0.9], 'tall');
     K.solid([cx + Math.min(s * 3.8, s * 5.05), 2.9, cz - 1.1], [cx + Math.max(s * 3.8, s * 5.05), 3.96, cz + 0.9], 'roof');
@@ -128,7 +132,8 @@ function fighter(K, cx, cz) {
   for (let i = 0; i < FPOD_Z.length - 1; i++) {
     const za = FPOD_Z[i], zb = FPOD_Z[i + 1], A = fpod(za), B = fpod(zb);
     const w = Math.min(A[0], B[0]), y0 = Math.max(A[1], B[1]), y1 = Math.min(A[2], B[2]), cb = Math.max(A[3], B[3]), ct = Math.max(A[4], B[4]);
-    K.solid([cx - w, y0 + cb, cz + za], [cx + w, y1 - ct, cz + zb], 'tall');
+    // At the nose the bevels overlap, leaving no full-width middle section.
+    if (y0 + cb < y1 - ct) K.solid([cx - w, y0 + cb, cz + za], [cx + w, y1 - ct, cz + zb], 'tall');
     K.solid([cx - w + cb, y0, cz + za], [cx + w - cb, y0 + cb, cz + zb], 'tall');
     K.solid([cx - w + ct, y1 - ct, cz + za], [cx + w - ct, y1, cz + zb], 'tall');
   }
@@ -292,10 +297,11 @@ function walls(K) {
   // north wall: ribbed panels, the big blast door, the control room above the spawn
   K.geo('wall', colored(worldUV(face([-30, 0, 20], [30, 0, 20], [30, ROOF, 20], [-30, ROOF, 20], [0, 0, -1]), 4), 0x8a9098));
   for (let x = -27; x <= 27; x += 6) K.box([x - 0.25, 0, 19.6], [x + 0.25, ROOF, 20], 'metal', 0x4a4e56, { solid: false });
-  K.geo('door', colored(face([-7, 0.02, 19.9], [7, 0.02, 19.9], [7, 9.5, 19.9], [-7, 9.5, 19.9], [0, 0, -1]), 0xffffff));
+  // Keep the artwork upright on both ends of the bay.
+  K.geo('door', colored(turn(panel(14, 9.48), 0, -1).translate(0, 4.76, 19.9), 0xffffff));
   K.box([-7.4, 9.5, 19.5], [7.4, 10.1, 20], 'metal', 0x2a2c30, { solid: false });
   K.box([-11, 6.4, 19.2], [11, 6.7, 20], 'metal', 0x3a3e44, { solid: false });
-  K.geo('win', colored(face([-10, 10.6, 19.95], [10, 10.6, 19.95], [10, 13.2, 19.95], [-10, 13.2, 19.95], [0, 0, -1]), 0xffffff));
+  K.geo('win', colored(turn(panel(20, 2.6), 0, -1).translate(0, 11.9, 19.95), 0xffffff));
   K.box([-10.4, 10.3, 19.3], [10.4, 10.6, 20], 'metal', 0x2a2c30, { solid: false });
   for (let x = -10; x <= 10; x += 2.5) K.box([x - 0.08, 10.6, 19.85], [x + 0.08, 13.2, 19.95], 'metal', 0x2a2c30, { solid: false });
   lamp(K, 0, 11.5, 18.5, AMBER, 2.4, 12);
@@ -317,7 +323,8 @@ function walls(K) {
     K.box([x - 0.5, 0, 19.0], [x + 0.5, ROOF, 20.6], 'metal', 0x4a4e56, { solid: false });
     K.box([x - 0.6, 12, -0.01], [x + 0.6, ROOF, 20.6], 'wall', 0x7a8088, { solid: false, uv: 4 });
     K.box([x - 0.62, 11.6, 0], [x + 0.62, 12.0, 19.0], 'hazard', 0xffffff, { solid: false, uv: 1 });
-    K.geo('field', colored(face([x, 0, 0], [x, 0, 19.0], [x, 11.6, 19.0], [x, 11.6, 0], [-s, 0, 0]), 0x5ab8ff));
+    K.geo('field', colored(turn(panel(19, 11.6), -s, 0).translate(x, 5.8, 9.5), 0x5ab8ff));
+    for (const y of [0.12, 11.48]) K.geo('glow', colored(boxAt([x - 0.06, y - 0.045, 0], [x + 0.06, y + 0.045, 19]), ENGINE));
     K.beacons.push(P(K, x - s * 0.7, 11.2, 18.4));
     K.geo('glow', colored(at(new THREE.SphereGeometry(0.2, 10, 6), x - s * 0.7, 11.2, 18.4), 0xff3020));
     lamp(K, x - s * 2, 4, 9, 0x5ab8ff, 2.2, 10);
@@ -340,6 +347,21 @@ function walls(K) {
 
 function floor(K) {
   if (!K.view) return;
+  // Taxi lanes and inset approach lights. The painted stripes share the deck's UVs and splats.
+  const stripe = (x, z, w, d, color) => {
+    const g = new THREE.PlaneGeometry(w, d, Math.ceil(w), Math.ceil(d)).rotateX(-Math.PI / 2).translate(x, 0.009, z);
+    K.geo('floor', colored(worldUV(g, 4), color));
+  };
+  for (const s of [-1, 1]) {
+    stripe(s * 2.24, 11.4, 0.19, 13.6, 0xffc553);
+    stripe(s * 2.48, 11.4, 0.06, 13.6, 0xffedc4);
+    stripe(s * 5.25, 4.5, 6.2, 0.16, 0xffc553);
+    for (let i = 0; i < 6; i++) {
+      const z = 5.4 + i * 2.25;
+      stripe(s * 1.91, z, 0.24, 0.86, 0x282e37);
+      K.geo('glow', colored(new THREE.PlaneGeometry(0.1, 0.68).rotateX(-Math.PI / 2).translate(s * 1.91, 0.021, z), i % 3 ? TEAM[K.team] : STRIP));
+    }
+  }
   // landing circle near the spawn, guide lights along the lanes
   const ring = new THREE.RingGeometry(3.4, 3.7, 48).rotateX(-Math.PI / 2).translate(-15, 0.012, 8.5);
   K.geo('glow', colored(ring, darken(TEAM[K.team], 0.35)));
@@ -513,9 +535,9 @@ export function buildHangarView(arena) {
     planet.rotation.y = t * 0.004;
   };
   const env = {
-    background: 0x04060a, fog: { color: 0x10182a, near: 50, far: 190 }, exposure: 1.55,
-    hemi: { sky: 0xc8d4e8, ground: 0x4a4a52, intensity: 1.35 },
-    sun: { color: 0xeef4ff, intensity: 2.1, dir: KEY_DIR, dist: 60, box: [-36, 36, 26, -26], near: 10, far: 120, bias: -0.0005, normalBias: 0.04, needsShadow: true },
+    background: 0x04060a, fog: { color: 0x465777, near: 17, far: 122 }, exposure: 1.55,
+    hemi: { sky: 0xbdd7f9, ground: 0x736577, intensity: 1.38 },
+    sun: { color: 0xeef4ff, intensity: 2.1, dir: KEY_DIR, dist: 60, box: [-36, 36, 26, -26], near: 10, far: 120, bias: -0.0005, normalBias: 0.04, needsShadow: true, key: true },
     fill: { color: 0x8aa8ff, intensity: 0.55, pos: [-30, 8, 0] },
     lamps: [
       { pos: new THREE.Vector3(0, 2.6, 2.4), color: STRIP, intensity: 12, dist: 9 },
@@ -550,7 +572,16 @@ function textures() {
       const v = 160 + rnd() * 30; g.fillStyle = `rgb(${v},${v},${v + 2})`; g.fillRect(c * 256 + 3, r * 256 + 3, 250, 250);
       g.strokeStyle = 'rgba(40,44,50,0.7)'; g.lineWidth = 3; g.strokeRect(c * 256 + 2, r * 256 + 2, 252, 252);
       for (const [x, y] of [[14, 14], [242, 14], [14, 242], [242, 242]]) { g.fillStyle = '#6a6e74'; g.beginPath(); g.arc(c * 256 + x, r * 256 + y, 4, 0, 7); g.fill(); }
-      for (let k = 0; k < 4; k++) { g.fillStyle = 'rgba(60,64,70,0.5)'; g.fillRect(c * 256 + 40 + k * 46, r * 256 + 110, 30, 36); }
+      const px = c * 256, py = r * 256;
+      g.fillStyle = 'rgba(255,255,255,0.48)'; g.fillRect(px + 5, py + 5, 246, 2); g.fillRect(px + 5, py + 5, 2, 246);
+      g.fillStyle = 'rgba(44,52,62,0.4)'; g.fillRect(px + 6, py + 248, 244, 3);
+      // Recessed lifting sockets at the edges, leaving the middle of the plate clear.
+      for (const x of [px + 22, px + 214]) {
+        g.fillStyle = '#d4d7da'; g.fillRect(x, py + 105, 20, 48);
+        g.fillStyle = '#656d78'; g.fillRect(x, py + 104, 20, 47);
+        g.fillStyle = '#313743'; g.fillRect(x + 4, py + 108, 12, 34);
+        g.fillStyle = '#a1a7aa'; g.fillRect(x + 4, py + 123, 12, 7);
+      }
     }
     for (let i = 0; i < 40; i++) blob(g, rnd() * w, rnd() * h, 20 + rnd() * 50, 'rgba(40,40,40,0.12)');
     for (let i = 0; i < 9; i++) blob(g, rnd() * w, rnd() * h, 14 + rnd() * 30, 'rgba(20,16,10,0.35)');   // oil stains
@@ -574,6 +605,10 @@ function textures() {
     g.fillStyle = '#2a2c30'; g.fillRect(w / 2 - 4, 0, 8, h);
     for (let x = -h; x < w; x += 48) { g.fillStyle = '#e8c030'; g.beginPath(); g.moveTo(x, h); g.lineTo(x + 24, h); g.lineTo(x + 24 + 40, h - 40); g.lineTo(x + 40, h - 40); g.fill(); }
     g.fillStyle = '#1a1a1a'; g.fillRect(0, h - 40, w, 2);
+    g.fillStyle = '#d8dfe3'; g.textAlign = 'center'; g.font = '900 194px Arial';
+    g.fillText('0', 180, 364); g.fillText('7', 332, 364);
+    g.fillStyle = '#344153'; g.fillRect(0, 384, w, 46);
+    g.fillStyle = '#ffcb68'; g.font = 'bold 21px Arial'; g.fillText('KEEP CLEAR', 180, 414); g.fillText('KEEP CLEAR', 332, 414);
   }, { repeat: false });
   // clean painted panels for the Blender ships: large plates, fine seams with a lit edge, rivets
   T.plate = canvasTexture(512, 512, (g, w, h) => {
@@ -643,13 +678,20 @@ function textures() {
     { const [x, y] = cell(LABEL.bravo); g.fillStyle = '#d83a2a'; g.fillRect(x + 8, y + 16, 240, 96); stencil(LABEL.bravo, ['BRAVO'], '#ffffff', 56); }
     stencil(LABEL.parts, ['SPARE PARTS', 'DO NOT STACK'], '#1a1a1a', 26);
   }, { repeat: false });
-  T.win = canvasTexture(512, 256, (g, w, h) => {
+  T.win = canvasTexture(1024, 128, (g, w, h) => {
     const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#ffe0a8'); gr.addColorStop(1, '#c87a2a');
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
     const rnd = lcg(9);
     g.fillStyle = 'rgba(30,20,10,0.75)';
-    for (let i = 0; i < 6; i++) { const x = 30 + rnd() * (w - 60); g.beginPath(); g.arc(x, h * 0.55, 14, 0, 7); g.fill(); g.fillRect(x - 18, h * 0.55 + 12, 36, h); }
-    g.fillStyle = 'rgba(80,220,255,0.5)'; for (let i = 0; i < 12; i++) g.fillRect(rnd() * w, h * 0.8, 20, 6);
+    for (let i = 0; i < 6; i++) { const x = 30 + rnd() * (w - 60); g.beginPath(); g.arc(x, h * 0.48, 8, 0, 7); g.fill(); g.fillRect(x - 14, h * 0.48 + 7, 28, h); }
+    g.fillStyle = '#322a2b'; g.fillRect(0, 98, w, 30);
+    for (let i = 0; i < 8; i++) {
+      const x = i * 128;
+      g.fillStyle = '#fff6db'; g.fillRect(x + 14, 7, 100, 5);
+      g.fillStyle = '#192435'; g.fillRect(x + 27, 76, 43, 26);
+      g.fillStyle = '#68ddeb'; g.fillRect(x + 30, 79, 37, 3);
+      for (let k = 0; k < 3; k++) g.fillRect(x + 30, 85 + k * 4, 9 + rnd() * 25, 2);
+    }
   }, { repeat: false });
   T.field = canvasTexture(256, 256, (g, w, h) => {
     const rnd = lcg(11);

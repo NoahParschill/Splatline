@@ -22,6 +22,37 @@ function frozenSim() {
 }
 const still = (v) => new THREE.Vector3(...v);
 
+test('thrown splat covers three metres reliably without strengthening traps', () => {
+  const sim = frozenSim();
+  const [me, bot] = sim.players;
+  place(bot, 26, 4);
+  const g = sim.grenades.spawn(me, still([26, 1, 1]), still([0, 0, 0]), 'splat');
+  sim.grenades.rng.chance = () => false;
+  const hits = grenade => {
+    let count;
+    sim.grenades.burst(grenade, [bot], ev => { count = ev.affected.length; });
+    return count;
+  };
+  assert.equal(hits(g), 1);
+  assert.equal(hits({ ...g, thrown: false }), 0);
+  place(bot, 26, 6.5);
+  sim.grenades.rng.chance = () => true;
+  assert.equal(hits(g), 0);
+});
+
+test('own splat eliminates the thrower without credit and spares teammates', () => {
+  const sim = frozenSim();
+  const [me, ally] = sim.players;
+  ally.team = me.team;
+  place(me, 26, 14); place(ally, 26, 12);
+  const g = sim.grenades.spawn(me, still([26, 1, 13]), still([0, 0, 0]), 'splat');
+  sim.grenades.burst(g, sim.players, ev => sim.onBurst(ev));
+  assert.ok(!me.alive && ally.alive);
+  assert.equal(sim.points.score[me.id], 0);
+  assert.equal(sim.points.kills[me.id], 0);
+  assert.equal(me.stats.eliminations, 0);
+});
+
 test('two grenades of every kind; the command selects the kind that is thrown', () => {
   const sim = frozenSim();
   const [me] = sim.players;
@@ -68,7 +99,7 @@ test('smoke grenade: the cloud hides players from bots for a while, then clears'
   assert.ok(per.canSee(me), 'visible again after the smoke');
 });
 
-test('flash grenade blinds enemies that see it (longer when they look at it), never the own team', () => {
+test('flash grenade blinds enemies that see it (longer when they look at it), including the thrower', () => {
   const sim = new Sim({ seed: 5, bots: 3 });
   for (const c of sim.ai) c.frozen = true;
   for (const p of sim.players) p.shieldUntil = -1;
@@ -81,7 +112,7 @@ test('flash grenade blinds enemies that see it (longer when they look at it), ne
   assert.ok(looker.blindUntil > sim.time && looker.blindK > 0.9, `looker k ${looker.blindK}`);
   assert.ok(away.blindUntil > sim.time && away.blindK < 0.5, `away k ${away.blindK}`);
   assert.ok(looker.blindUntil > away.blindUntil, 'looking at it blinds longer');
-  assert.ok(!(me.blindUntil > sim.time), 'own grenade does not blind the thrower');
+  assert.ok(me.blindUntil > sim.time, 'own grenade blinds the thrower');
   const per = sim.ai.find((c) => c.self === looker).perception;
   looker.yaw = yawTo(looker.pos, me.pos);
   assert.equal(per.canSee(me), false, 'a blinded bot sees nothing');
@@ -109,11 +140,12 @@ test('freeze grenade slows enemies in its radius (no sprint, weaker jump) for a 
   assert.ok(me.alive, 'freezing does not eliminate');
   run(sim, Math.round(NADE.freeze.time / TICK_DT));
   assert.ok(!me.frozen, 'thawed');
-  // the thrower's own team is not frozen
+  // The thrower can freeze themselves.
+  sim.humanCmd.moveY = 0;
   place(me, 26, 14);
   sim.grenades.spawn(me, still([26, 0.2, 13]), still([0, 0, 0]), 'freeze');
   run(sim, Math.round((NADE.freeze.fuse + 0.05) / TICK_DT));
-  assert.ok(!me.frozen);
+  assert.ok(me.frozen);
 });
 
 test('grenade wheel: tap G throws; hold G and push the mouse to pick a kind without throwing', () => {

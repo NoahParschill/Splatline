@@ -1,6 +1,8 @@
 // Render-side character: skinned mesh + held marker + animation controller, interpolated from the sim.
 // Paint that hits the character sticks to the animated rig (one instanced mesh per character) and
 // is cleared on respawn. A translucent bubble shows the 5 s spawn protection.
+import { itemModel, animateItem } from '../world/ItemModels.js';
+import { themeFor } from '../world/ItemThemes.js';
 import * as THREE from 'three';
 import { buildCharacter } from './SkeletonBuilder.js';
 import { AnimationController } from './AnimationController.js';
@@ -26,24 +28,21 @@ function flame() {
   return f;
 }
 
-// Twin-tank jetpack, sitting on the back of the chest bone (+z), nozzles down.
-function buildJetpack() {
-  const g = new THREE.Group();
-  g.name = 'jetpack';
-  const metal = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: 0.75, roughness: 0.3 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x2a2e35, metalness: 0.4, roughness: 0.5 });
-  const flames = [];
-  for (const x of [-0.08, 0.08]) {
-    const t = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.32, 14), metal); t.position.set(x, 0.06, 0.2); t.castShadow = true;
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.06, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), metal); cap.position.set(x, 0.22, 0.2);
-    const noz = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.055, 0.06, 12), dark); noz.position.set(x, -0.13, 0.2);
-    const f = flame(); f.position.set(x, -0.16, 0.2); f.visible = false;
-    g.add(t, cap, noz, f);
-    flames.push(f);
+function buildJetpack(map) {
+  const g=itemModel(map,'jetpack'),theme=themeFor(map);
+  g.position.set(0,.045,.211);
+  g.scale.setScalar(.81);
+  g.userData.flames=[];
+  if(['rig','pump','pods','eva'].includes(theme.flight)){
+    for(const s of [-1,1]){
+      const f=flame(),eva=theme.flight==='eva'||theme.flight==='pods';
+      f.material.color.set(theme.accent);
+      f.position.set((eva?.207:.174)*s,eva?-.26:-.245,eva?.043:.078);
+      f.visible=false;
+      g.add(f);
+      g.userData.flames.push(f);
+    }
   }
-  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.3, 0.04), dark); plate.position.set(0, 0.06, 0.15);
-  g.add(plate);
-  g.userData.flames = flames;
   return g;
 }
 
@@ -68,7 +67,7 @@ function buildBroom() {
 }
 
 export class CharacterView {
-  constructor(actor, mats, style = 'gun', { ffa = false } = {}) {
+  constructor(actor, mats, style = 'gun', { ffa = false, map = "yard" } = {}) {
     this.character = buildCharacter({ team: actor.team, color: actor.color });
     this.root = new THREE.Group();
     this.root.name = `characterView_${actor.id}`;
@@ -111,7 +110,7 @@ export class CharacterView {
     this.handL = this.character.bones['hand.L'];
     this.handR = hand;
     // jetpack on the back (chest bone, +z is the back) or, on the wizard map, a broom to sit on
-    this.jet = style === 'wand' ? buildBroom() : buildJetpack();
+    this.jet = style === 'wand' ? buildBroom() : buildJetpack(map);
     this.jet.visible = false;
     if (style === 'wand') this.root.add(this.jet); else this.character.bones.chest.add(this.jet);
     // LED vest (team colour, or own colour in free for all) and the head lamp
@@ -212,6 +211,7 @@ export class CharacterView {
     const jet = actor.alive && actor.powered?.('jetpack', time);
     this.jet.visible = !!jet;
     if (jet) {
+      animateItem(this.jet,time);
       const air = !actor.onGround || actor.vel.y > 0.2;
       const thrust = air && actor.vel.y > -ACTOR_FALL_GLIDE;
       const fl = this.jet.userData.flames;

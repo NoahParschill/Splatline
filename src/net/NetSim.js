@@ -1,3 +1,4 @@
+import { Kayak } from '../world/Kayak.js';
 // Client side of a multiplayer match. Looks like a Sim to the Game (players, events, points,
 // ballistics, grenades, humanCmd, step), but the server is the authority:
 //  - the local player is predicted with the same Actor code and gently corrected towards the
@@ -44,6 +45,7 @@ export class NetClient {
         let m;
         try { m = JSON.parse(e.data); } catch { return; }
         if (m.t === 'pong') { const r = performance.now() - m.at; this.rtt = this.rtt ? this.rtt * 0.8 + r * 0.2 : r; return; }
+        if (m.t === 'welcome') this.inbox.length=0; // discard snapshots of the previous field
         if (m.t === 'snap') this.inbox.push(m);
         this.emit(m.t, m);
       };
@@ -69,6 +71,7 @@ export class NetClient {
 
 const ammoOf = (me) => ({ weapon: me.weaponId, mag: me.ammo.mag, reserve: me.ammo.reserve, reloading: me.ammo.isReloading });
 
+import { paintDrop } from '../core/Streaks.js';
 export class NetSim {
   constructor(client, welcome) {
     this.client = client;
@@ -77,15 +80,18 @@ export class NetSim {
     this.meId = welcome.you;
     this.isHost = !!welcome.host;
     this.mode = welcome.mode;
+    this.caseSize=welcome.caseSize;
     this.botsSetting = welcome.bots;
     this.teamSizeSetting = welcome.teamSize || 0;
     this.difficulty = welcome.difficulty;
     this.hitMode = welcome.hitMode === 'hp' ? 'hp' : 'one';
     this.powerupsSetting = welcome.powerups !== false;
+    this.revives = welcome.revives !== false;
     // power-up spots as the server shows them (see applySnap)
     this.pickups = { list: [], enabled: true, ready: (p, time) => this.pickups.enabled && !!p.type && time >= p.readyAt };
     this.arena = createArena(welcome.map);
     this.map = this.arena.map;
+    this.kayak = this.map === 'sweden' ? new Kayak() : null;
     this.occ = this.arena.occluders;
     this.secrets = this.arena.secrets ?? null;   // shows the server's state (see applySnap)
     this.events = new Events();
@@ -143,6 +149,7 @@ export class NetSim {
     // 1. local prediction. The command is quantised exactly like the server receives it, so the
     //    same Actor code gives the same result on both sides. While out, only the view is sent.
     const h = this.humanCmd;
+    if (this.caseState?.locked || this.caseState?.winner != null) h.fire = h.grenade = false;
     const c = me && me.alive ? packCmd(h) : packCmd({ yaw: h.yaw, pitch: h.pitch });
     if (me && me.alive) {
       const shot = me.tick(this.cmdOf(c), dt, this.occ, this.time);
@@ -170,7 +177,7 @@ export class NetSim {
         this.pending.sub(step);
       }
     }
-    h.jump = false; h.reload = false; h.nextWeapon = false; h.weaponSlot = -1; h.grenade = false; h.nadeType = -1; h.slide = false;
+    h.scan = h.drone = h.rain = h.intercept = false; h.jump = false; h.reload = false; h.nextWeapon = false; h.weaponSlot = -1; h.grenade = false; h.nadeType = -1; h.slide = false;
 
     // 2. remote players
     this.interpolate(dt);
@@ -193,6 +200,11 @@ export class NetSim {
 
   applySnap(s) {
     this.stats.snaps++;
+    this.caseState=s.caseState;
+    this.rewards = s.rewards;
+    this.drops = (s.drops || []).map(([id,kind,owner,color,x,y,z,start,end,height])=>({
+      id,kind,owner,color,pos:new THREE.Vector3(x,y,z),start:this.time+start,end:this.time+end,height
+    }));
     if (s.roster) this.applyRoster(s.roster);
     // events first: they happened before this state
     for (const e of s.ev || []) this.applyEvent(e);
@@ -201,6 +213,7 @@ export class NetSim {
     pts.round = s.round;
     pts.feed = s.sc.feed.map(([t, shooter, target, zone]) => ({ t, shooter, target, zone }));
     this.roundStartTime = this.time - s.roundT;
+    this.kayak?.unpack(s.kayak,this.time);
     if (s.sec && this.secrets) this.secrets.unpack(s.sec, this.time);
     if (s.pk) {
       const L = this.pickups.list;
@@ -305,6 +318,7 @@ export class NetSim {
         this.events.emit('trapFire', { trap, by, victims: e.v.map(A).filter(Boolean) });
         return;
       }
+      case 'paintDrop': if (A(e.o)) paintDrop(this,A(e.o),vec(e.p),e.kind); return;
       case 'grenadeThrow': { const a = A(e.o); if (a) this.grenades.spawn(a, vec(e.p), vec(e.v), NADES[e.ty] || 'splat'); return; }
       default:
     }
@@ -327,7 +341,14 @@ export class NetSim {
     const me = this.me;
     const alive = !!(row[P.flags] & 1);
     const spos = new THREE.Vector3(row[P.x], row[P.y], row[P.z]);
-    if (alive && (!me.alive || this.forceSpawn)) {
+    const warp=this.caseState?.warp||0;
+    const swapped=warp>0 && this.lastCaseWarp!==warp;
+    this.lastCaseWarp=warp;
+    if(swapped && alive && me.alive && !this.forceSpawn){
+      me.pos.copy(spos);me.prevPos.copy(spos);me.vel.set(row[P.vx],row[P.vy],row[P.vz]);
+      me.mantle=null;me.slide=null;me.jumpBuf=0;
+      this.history.length=0;this.pending.set(0,0,0);
+    } else if (alive && (!me.alive || this.forceSpawn)) {
       // (re)spawn where the server has us after `ack`, then replay what we sent since (movement
       // only) so we stand exactly where the server will have us once those commands arrive
       me.spawn({ pos: spos, yaw: row[P.yaw], index: -1 }, this.time);
@@ -373,6 +394,9 @@ export class NetSim {
     me.shieldUntil = this.time + row[P.shield];
     unpackNades(row[P.grenades], me);   // the selected kind stays this client's own choice
     if (row[P.frozen] > 0) me.slowUntil = Math.max(me.slowUntil, this.time + row[P.frozen]);
+    else if(this.caseState?.used?.includes('phoenix'))me.slowUntil=-1;
+    if(this.caseState?.used?.includes('phoenix') && !this.phoenixUsed)me.blindUntil=-1;
+    this.phoenixUsed=this.caseState?.used?.includes('phoenix');
     me.joining = !!(row[P.flags] & 8);
     this.applyExtras(me, row);
     me.respawnAt = row[P.respawnIn] >= 0 ? this.time + row[P.respawnIn] : 0;

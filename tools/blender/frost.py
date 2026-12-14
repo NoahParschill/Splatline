@@ -297,5 +297,80 @@ def bench():
 
 bench()
 
+
+def bent_rail(part, path, radius, sides):
+    # Transport one cross-section along each bend so the tubing never twists
+    # or pinches as the rail turns from horizontal to vertical.
+    points = list(map(Vector, path))
+    tangents = [(b-a).normalized() for a, b in zip(points, points[1:])]
+    axis = tangents[0].orthogonal().normalized()
+    previous = tangents[0]
+    rings = []
+    for i, point in enumerate(points):
+        tangent = (tangents[max(i-1, 0)] + tangents[min(i, len(tangents)-1)]).normalized()
+        axis = previous.rotation_difference(tangent) @ axis
+        other = tangent.cross(axis)
+        rings.append([point + radius * (axis * math.cos(j*math.tau/sides)
+                                      + other * math.sin(j*math.tau/sides)) for j in range(sides)])
+        previous = tangent
+    mk.rings_loft(part, rings)
+
+
+def lift_chair():
+    # Local -Z faces the direction of travel. Origin is the cable grip.
+    rt = new_root('frost_lift')
+    steel, rubber, shell, snow, amber = [
+        Part('lift_' + role, role, rt)
+        for role in ('steel', 'rubber', 'shell', 'snow', 'amber')
+    ]
+    # The hanger steps out around the rollers, then sweeps back to the seat.
+    bent_rail(steel, [(0, 0, 0), (-.18, -.03, 0), (-.24, -.18, .04),
+                      (-.24, -.44, .14), (-.16, -.58, .25), (0, -.73, .32),
+                      (0, -1.12, .32)], .059, 8)
+    cyl(rubber, (0, 0, -.235), (0, 0, .235), .076, seg=8)
+    for z in (-.14, .14):
+        cyl(steel, (0, 0, z-.036), (0, 0, z+.036), .096, seg=8)
+    box(steel, (0, -1.055, .32), (.38, .14, .14))
+    box(amber, (0, -1.05, .24), (.27, .066, .03))
+    for s in (-1, 1):
+        bent_rail(steel, [(0, -1.08, .32), (.54*s, -1.15, .32), (.82*s, -1.36, .32),
+                          (.877*s, -1.57, .32), (.877*s, -2.29, .28),
+                          (.877*s, -2.445, .13), (.877*s, -2.445, -.345)], .044, 7)
+        x = .4*s
+        # Thick bolstered seats and pitched backrests, with a matching head pad.
+        box(rubber, (x, -2.32, -.097), (.77, .16, .65))
+        box(rubber, (x, -1.97, .188), (.767, .64, .15), (.136, 0, 0))
+        box(shell, (x, -1.587, .23), (.73, .195, .199), (.136, 0, 0))
+        box(snow, (x, -1.59, .122), (.43, .037, .025))
+        for dx in (-.275, .275):
+            box(shell, (x+dx, -1.965, .096), (.069, .514, .05), (.136, 0, 0))
+        box(shell, (x, -2.303, -.421), (.69, .1, .06))
+        box(rubber, (.825*s, -2.07, -.057), (.102, .084, .5))
+        cyl(steel, (.825*s, -2.42, -.24), (.825*s, -2.07, -.24), .028, seg=6)
+        # Hinged front bar with an individual T-shaped footrest per passenger.
+        cyl(rubber, (.811*s, -1.75, .21), (.947*s, -1.75, .21), .115, seg=10)
+        cyl(amber, (.947*s, -1.75, .21), (.97*s, -1.75, .21), .073, seg=8)
+        bent_rail(steel, [(.91*s, -1.75, .21), (.91*s, -1.9, -.42),
+                          (.82*s, -1.94, -.54), (0, -1.94, -.54)], .035, 7)
+        cyl(rubber, (.09*s, -1.94, -.54), (.73*s, -1.94, -.54), .056, seg=8)
+        bent_rail(steel, [(x, -1.94, -.54), (x, -2.68, -.61), (x, -2.87, -.75)], .026, 6)
+        box(rubber, (x, -2.87, -.75), (.583, .058, .162))
+        box(amber, (x, -2.872, -.833), (.49, .031, .012))
+    # Painted underside and a white double-peak crest, legible from the piste.
+    box(shell, (0, -2.434, -.06), (1.7, .116, .76))
+    box(shell, (0, -2.005, .315), (1.67, .79, .124), (.117, 0, 0))
+    for x in (-.57, .57):
+        box(steel, (x, -2.504, -.06), (.079, .044, .732))
+        box(snow, (x, -2.02, .387), (.39, .061, .041))
+    for x, y, w in [(-.096, -2.055, .21), (.11, -2.035, .159)]:
+        prism(snow, [(x-w,y-.114), (x,y+w), (x+w,y-.114),
+                     (x+w*.61,y-.114), (x,y+w*.42), (x-w*.61,y-.114)], .35,.412,'z')
+    done(rubber, bevel=.036)
+    done(shell, bevel=.032)
+    done(snow, steel, amber)
+
+
+lift_chair()
+
 mk.finish_and_export(OUT, ROOTS)
 print('exported', OUT)

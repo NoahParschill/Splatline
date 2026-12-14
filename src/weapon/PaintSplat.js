@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 
 const MAX_PARTS = 320;
+const UP = new THREE.Vector3(0,1,0);
 const TAU = Math.PI * 2;
 
 export class PaintSplat {
@@ -14,14 +15,26 @@ export class PaintSplat {
     this._trail = new WeakMap();
     this.rng = rng; // render-only RNG (does not affect the simulation)
     this.parts = [];
-    this.mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), new THREE.MeshBasicMaterial({ color: 0xffffff }), MAX_PARTS);
+    // A small sky reflection stays readable even when the drop is only a
+    // few pixels across. All drops still share one draw, including on mobile.
+    const coating = new THREE.MeshMatcapMaterial();
+    coating.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+        vec2 spot = uv - vec2(0.35, 0.72);
+        float glint = max(0.0, 1.0 - dot(spot, spot) * 29.0);
+        float rim = pow4(1.0 - saturate(dot(normal, viewDir)));
+        outgoingLight = diffuseColor.rgb * (0.54 + 0.76 * uv.y)
+          + vec3(0.91, 0.97, 1.0) * (1.45 * glint * glint + 0.18 * rim);
+        #include <opaque_fragment>`);
+    };
+    this.mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 5), coating, MAX_PARTS);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
     this.mesh.setColorAt(0, new THREE.Color());
     this.mesh.name = 'paintDroplets';
     scene.add(this.mesh);
-    this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._s = new THREE.Vector3();
+    this._m = new THREE.Matrix4(); this._dir = new THREE.Vector3(); this._q = new THREE.Quaternion(); this._s = new THREE.Vector3();
   }
 
   // e: the splat event ({ ball, box, grenade }) for travel direction and the surface that was hit
@@ -109,6 +122,7 @@ export class PaintSplat {
   }
 
   update(dt) {
+    if (!this.parts.length) return;
     let n = 0;
     for (const p of this.parts) {
       p.life -= dt;
@@ -124,13 +138,21 @@ export class PaintSplat {
           this.layer.stamp(p.pos.x, p.pos.z, p.color, s, s, this.rng.next() * TAU, Math.floor(this.rng.next() * 3));
         }
       }
-      this._s.setScalar(p.size * Math.min(1, p.life / p.max * 1.6));
+      const size=p.size*Math.min(1,p.life/p.max*1.6);
+      if (p.landed) {
+        this._q.identity();
+        this._s.set(size*1.45,size*0.26,size*1.45);
+      } else {
+        const stretch=1+Math.min(1.15,p.vel.length()*0.16);
+        this._s.set(size*.87,size*stretch,size*.87);
+        this._q.setFromUnitVectors(UP,this._dir.copy(p.vel).normalize());
+      }
       this._m.compose(p.pos, this._q, this._s);
       this.mesh.setMatrixAt(n, this._m);
       this.mesh.setColorAt(n, p.color);
-      n++;
+      this.parts[n++] = p;
     }
-    this.parts = this.parts.filter((p) => p.life > 0);
+    this.parts.length = n;
     this.mesh.count = n;
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;

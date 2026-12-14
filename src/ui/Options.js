@@ -10,7 +10,7 @@ import { ACTIONS, DEFAULT_KEYS, keyLabel } from '../core/Input.js';
 const FPS_CHOICES = [0, 30, 60, 90, 120, 144, 165, 240];
 
 export class Options {
-  constructor(root, { quality, input, touch, hud, audio, settings, device = 'pc', onClose, onChange, onBots, onTeamSize, onDifficulty, onMap, getMap, onMode, getMode, onMenu, isGuest, onRules, onFps }) {
+  constructor(root, { quality, input, touch, hud, audio, settings, device = 'pc', onClose, onChange, onBots, onTeamSize, onDifficulty, onMap, getMap, getRevives, onMode, getMode, onMenu, isGuest, onRules, onFps }) {
     this.quality = quality;
     this.input = input;
     this.touch = touch;
@@ -40,13 +40,15 @@ export class Options {
         <label><input type="checkbox" data-opt="perf"> Performance HUD</label>
         <h3>MATCH</h3>
         <p class="note" data-opt="guest">The host picks map, mode, rules and opponents of this online game.</p>
-        <label>Mode<select data-opt="mode"><option value="coop">Team vs bots</option><option value="ffa">Free for all</option></select></label>
-        <label>Map<select data-opt="map">${MAP_IDS.map((id) => `<option value="${id}">${MAPS[id].name}${MAPS[id].large ? ' · LARGE, 8–12 players' : ''}</option>`).join('')}</select></label>
-        <label>Players per team<select data-opt="teamSize"><option value="0">Classic (you against the opponents below)</option>${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}">${n} against ${n}${n > 1 ? ' (bot teammates fill up your side)' : ''}</option>`).join('')}</select></label>
+        <label>Mode<select data-opt="mode"><option value="coop">Team vs bots</option><option value="ffa">Free for all</option><option value="undercover">Undercover</option></select></label>
+        <label>Undercover players<select data-opt="caseSize">${[4,5,6,7,8].map(n=>'<option>'+n+'</option>').join('')}</select></label>
+        <label>Map<select data-opt="map">${MAP_IDS.map((id) => `<option value="${id}">${MAPS[id].name}${MAPS[id].large ? ' · Large' : ''}</option>`).join('')}</select></label>
+        <label>Players per team<select data-opt="teamSize"><option value="0">Classic</option>${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}">${n} vs ${n}</option>`).join('')}</select></label>
         <label>Opponents<select data-opt="bots">${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}">${n} bot${n > 1 ? 's' : ''}</option>`).join('')}</select></label>
         <label>Difficulty<select data-opt="difficulty"><option value="easy">Easy</option><option value="normal">Normal</option><option value="hard">Hard</option></select></label>
         <label>Hits<select data-opt="hitMode"><option value="one">One hit and you are out</option><option value="hp">100 HP</option></select></label>
         <label><input type="checkbox" data-opt="powerups"> Power-ups on the map</label>
+        <label><input type="checkbox" data-opt="revives"> Teammate revives</label>
         <h3>CONTROLS</h3>
         <label>One-handed weapons in the<select data-opt="hand"><option value="right">right hand</option><option value="left">left hand</option></select></label>
         ${pc ? `
@@ -61,6 +63,7 @@ export class Options {
         <label><input type="checkbox" data-opt="ai"> AI debug overlay (F3)</label>
         <h3>AUDIO</h3>
         <label>Volume <span data-val="volume"></span><input type="range" min="0" max="1" step="0.05" data-opt="volume"></label>
+        <label>Music <span data-val="musicVolume"></span><input type="range" min="0" max="1" step="0.01" data-opt="musicVolume"></label>
         <label><input type="checkbox" data-opt="mute"> Mute</label>
         <p class="note">Lower the preset or the resolution scale until the frame-time graph stays under the dashed line. The FPS limit saves battery and heat.</p>
         <div class="net-box" data-opt="netbox"></div>
@@ -91,6 +94,7 @@ export class Options {
       set('touchSens', 'value', input.touchSensitivity); val('touchSens', input.touchSensitivity.toFixed(4));
       set('touchScale', 'value', touch ? touch.layoutScale : 1); val('touchScale', (touch ? touch.layoutScale : 1).toFixed(2));
       set('volume', 'value', st.volume); val('volume', `${Math.round(st.volume * 100)}%`);
+      set('musicVolume', 'value', st.musicVolume); val('musicVolume', Math.round(st.musicVolume * 100)+'%');
       set('mute', 'checked', st.muted);
       set('invert', 'checked', input.invertY);
       set('autofire', 'checked', st.autoFire);
@@ -101,15 +105,21 @@ export class Options {
       set('difficulty', 'value', st.difficulty);
       set('hitMode', 'value', st.hitMode || 'one');
       set('powerups', 'checked', st.powerups !== false);
+      set('revives','checked',(getMode?.() || st.mode) === 'coop' && (getRevives?.() ?? st.revives !== false));
       set('hand', 'value', st.hand || 'right');
       set('map', 'value', getMap?.() || st.map);
       const mode = getMode?.() || st.mode;
       set('mode', 'value', mode);
       // online guests watch the host's choice; free for all fills its slots (4, 12 on large maps) itself
       const guest = !!isGuest?.();
+      $('caseSize').parentElement.style.display=mode==='undercover'?'':'none';
+      $('caseSize').disabled=guest;
+      $('caseSize').value=String(st.caseSize||6);
+      $('revives').disabled = guest || mode !== 'coop';
       $('guest').style.display = guest ? '' : 'none';
       for (const k of ['mode', 'map', 'bots', 'teamSize', 'difficulty', 'hitMode', 'powerups']) $(k).disabled = guest;
-      if (mode === 'ffa') { $('bots').disabled = true; $('teamSize').disabled = true; }
+      if(mode==='undercover'){$('powerups').checked=false;$('powerups').disabled=true;}
+      if (mode !== 'coop') { $('bots').disabled = true; $('teamSize').disabled = true; }
       else if (st.teamSize) $('bots').disabled = true;   // as many opponents as the team size
       this.drawKeys();
     };
@@ -124,6 +134,7 @@ export class Options {
     on('touchSens', 'input', (e) => { input.touchSensitivity = Number(e.target.value); sync(); save(); });
     on('touchScale', 'input', (e) => { touch?.setScale(Number(e.target.value)); sync(); save(); });
     on('volume', 'input', (e) => { st.volume = Number(e.target.value); audio?.setVolume(st.volume); sync(); save(); });
+    on('musicVolume','input',e=>{st.musicVolume=Number(e.target.value);audio?.music?.setVolume(st.musicVolume);sync();save();});
     on('mute', 'change', (e) => { st.muted = e.target.checked; audio?.setMuted(st.muted); save(); });
     on('autofire', 'change', (e) => { st.autoFire = e.target.checked; save(); });
     on('invert', 'change', (e) => { input.invertY = e.target.checked; save(); });
@@ -131,9 +142,11 @@ export class Options {
     on('ai', 'change', (e) => { hud.showAI = e.target.checked; });
     on('hand', 'change', (e) => { st.hand = e.target.value; save(); });
     on('bots', 'change', (e) => { st.bots = Number(e.target.value); save(); this.onBots(st.bots); });
+    on('caseSize','change',e=>{st.caseSize=Number(e.target.value);save();onRules?.({caseSize:st.caseSize});sync();});
     on('teamSize', 'change', (e) => { st.teamSize = Number(e.target.value); save(); this.onTeamSize(st.teamSize); sync(); });
     on('difficulty', 'change', (e) => { st.difficulty = e.target.value; save(); this.onDifficulty(st.difficulty); });
     on('hitMode', 'change', (e) => { st.hitMode = e.target.value; save(); onRules?.({ hitMode: st.hitMode }); });
+    on('revives','change',e => { st.revives = e.target.checked; save(); onRules?.({revives:st.revives}); });
     on('powerups', 'change', (e) => { st.powerups = e.target.checked; save(); onRules?.({ powerups: st.powerups }); });
     on('map', 'change', (e) => { st.map = e.target.value; save(); onMap?.(st.map); });
     on('mode', 'change', (e) => { st.mode = e.target.value; save(); onMode?.(st.mode); sync(); });

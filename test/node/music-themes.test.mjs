@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Vector3 } from 'three';
+import { Composer, Music } from '../../src/core/Music.js';
+import { THEMES } from '../../src/core/MusicThemes.js';
+import { MAP_IDS } from '../../src/world/Arena.js';
+
+test('music: generated phrases stay distinct, reproducible by seed and in range',()=>{
+  const a=new Composer(166), b=new Composer(166), c=new Composer(1042);
+  const first=a.phrase();
+  assert.deepEqual(first,b.phrase());
+  assert.notDeepEqual(first,c.phrase());
+  for(let i=0;i<2000;i++){
+    const bars=a.phrase();
+    assert.equal(bars.length,8);
+    for(const bar of bars)for(const [step,pitch] of bar.notes){
+      assert.ok(step>=0 && step<8 && pitch>=5 && pitch<=14);
+    }
+  }
+  assert.equal(a.seen.size,2001);
+});
+test('music: nearby incoming paint raises intensity, walls and own paint do not, calm returns',()=>{
+  const music=new Music({ctx:{state:'running',currentTime:0},muted:true},9);
+  music.ctx=music.audio.ctx;
+  music.bus={gain:{setTargetAtTime(){}}};
+  const me={alive:true,hp:100,eye:()=>new Vector3()};
+  const b={alive:true,pos:new Vector3(1,1,1),owner:me};
+  const sim={time:1,ballistics:{balls:[b]},grenades:{list:[]},occ:{lineOfSight:()=>true}};
+  music.sense(sim,me);assert.equal(music.pressure,0);
+  b.owner={};sim.occ.lineOfSight=()=>false;
+  music.sense(sim,me);assert.equal(music.pressure,0);
+  sim.occ.lineOfSight=()=>true;
+  for(let i=0;i<60;i++){music.sense(sim,me);music.update(1/60,true);}
+  assert.ok(music.energy>.75);
+  for(let i=0;i<900;i++)music.update(1/60,true);
+  assert.ok(music.energy<.02);
+  assert.equal(music.beat,0);
+});
+
+test('music: every arena has a distinct score, with valid phrases in both meters',()=>{
+  assert.deepEqual(Object.keys(THEMES).sort(),[...MAP_IDS,'menu'].sort());
+  const music=new Music({},15);
+  const rhythms=new Set();
+  for(const name of Object.keys(THEMES)){
+    music.select(name);
+    const t=music.theme;
+    assert.ok(music.battleTempo()-t.bpm>=50);
+    rhythms.add(t.pattern.join(','));
+    for(let i=0;i<20;i++)for(const bar of music.composer.phrase(t)){
+      assert.ok(bar.notes.length>0);
+      assert.ok(bar.notes.every(([slot])=>slot<t.meter));
+    }
+  }
+  assert.equal(rhythms.size,Object.keys(THEMES).length);
+});
+
+test('music: incoming fire triggers a rapid sustained surge, not shots going away or behind cover',()=>{
+  const music=new Music({},42);
+  music.select('manor');
+  const me={alive:true,team:0,eye:()=>new Vector3()};
+  const sim={occ:{lineOfSight:()=>true}};
+  const event={actor:{team:1},origin:new Vector3(0,0,-12),dir:new Vector3(0,0,-1)};
+  music.shot(sim,me,event);
+  assert.equal(music.pressure,0);
+  event.dir.negate();
+  sim.occ.lineOfSight=()=>false;
+  music.shot(sim,me,event);
+  assert.equal(music.pressure,0);
+  sim.occ.lineOfSight=()=>true;
+  music.shot(sim,me,event);
+  assert.ok(music.accent);
+  music.advance(.3);
+  assert.ok(music.energy>.9);
+  music.advance(1);
+  assert.equal(music.pressure,1);
+  music.select('menu');
+  assert.equal(music.energy,0);
+  assert.equal(music.pressure,0);
+  assert.equal(music.accent,false);
+});

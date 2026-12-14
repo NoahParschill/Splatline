@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { Occluders } from './Occluders.js';
 import { boxAt, worldUV, canvasTexture, lcg } from './ViewKit.js';
 import { bakedMaterial } from './BakedLight.js';
+import { cloudSky } from './OutdoorSky.js';
 import { Kit, darken, at, colored, face, tri, boxAO, buildBuckets, skyDome, weather } from './MapKit.js';
 
 const HX = 28, HZ = 20;
@@ -132,6 +133,10 @@ function rock(K, x, z, r, h, seed) {
   K.disc(x, z, r * 0.5, h * 0.25, 'can', h * 0.5);
   K.disc(x, z, r * 0.3, h * 0.3, 'can', h * 0.75);
   if (!K.view) return;
+  if (K.model('detail_zen' + seed % 3, x, 0, z, {
+    stone: ['stone', (c, px, py, pz, ny) => c.setHex(py > h * 0.68 && ny > 0.33 ? 0x85935e : STONE)
+      .multiplyScalar(0.69 + py / h * 0.31), 1.3],
+  }, seed, [r, h, r])) return;
   const g = new THREE.IcosahedronGeometry(1, 2);
   const p = g.attributes.position, rnd = lcg(seed);
   const bumps = [rnd() * 6, rnd() * 6, rnd() * 6];
@@ -282,6 +287,15 @@ function pond(K) {   // the middle, once
   // lily pads
   for (const [x, z, r] of [[-4.6, 2.2, 0.35], [-5.4, 1.4, 0.28], [4.9, -2.0, 0.35], [2.2, 2.9, 0.3], [-2.6, -3.0, 0.3], [5.6, 1.4, 0.26]]) {
     K.geo('leaf', colored(new THREE.CircleGeometry(r, 12, 0.3, 5.8).rotateX(-Math.PI / 2).translate(x, 0.045, z), 0x4a7a3a));
+    // Keep the frog's landing pad free. Small buds and open flowers float beside it.
+    const cx = x + (x > 0 ? -1 : 1) * (r + 0.19);
+    for (let i = 0; i < 10; i++) {
+      const inner = i % 2, angle = i * Math.PI / 5;
+      const petal = new THREE.OctahedronGeometry(1).scale(0.055, 0.026, 0.105)
+        .translate(0, 0, 0.07).rotateX(inner ? -0.83 : -0.32).rotateY(angle).translate(cx, 0.058, z);
+      K.geo('leaf', colored(petal, inner ? 0xffe6cc : 0xf19aa1));
+    }
+    K.geo('leaf', colored(at(new THREE.IcosahedronGeometry(0.05), cx, 0.105, z), 0xffb84f));
     K.pads.push(new THREE.Vector3(x, 0.05, z));
   }
 }
@@ -369,7 +383,7 @@ function shrineMaterials() {
     paint: std({ vertexColors: true, roughness: 0.4 }),
     paper: new THREE.MeshBasicMaterial({ map: T.paper, vertexColors: true, toneMapped: false }),
     fire: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
-    water: new THREE.MeshStandardMaterial({ map: T.ripples, color: 0x5a8a8a, transparent: true, opacity: 0.72, roughness: 0.08, metalness: 0.2, depthWrite: false }),
+    water: new THREE.MeshStandardMaterial({ map: T.ripples, bumpMap: T.ripples, bumpScale: 0.026, color: 0x5aa5a0, transparent: true, opacity: 0.64, roughness: 0.11, metalness: 0.12, depthWrite: false }),
     sky: new THREE.MeshBasicMaterial({ map: T.sky, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false }),
     leaves: new THREE.PointsMaterial({ map: T.leafDot, size: 0.2, vertexColors: false, color: 0xe8642a, transparent: true, alphaTest: 0.3, depthWrite: false }),
     koi: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 }),
@@ -447,9 +461,9 @@ export function buildShrineView(arena) {
     if (paw) paw.rotation.z = -0.4 + Math.sin(t * 3) * 0.5;
   };
   const env = {
-    background: 0xe8b884, fog: { color: 0xe8c49a, near: 45, far: 170 }, exposure: 1.05,
-    hemi: { sky: 0xa8c0e0, ground: 0x7a5a32, intensity: 1.0 },
-    sun: { color: 0xffc888, intensity: 3.2, dir: SUN_DIR, dist: 90, box: [-38, 38, 32, -32], near: 30, far: 180, bias: -0.0006, normalBias: 0.04, needsShadow: true },
+    background: 0xe8b884, fog: { color: 0xe8bd9e, near: 16, far: 125 }, exposure: 1.05,
+    hemi: { sky: 0xb0cbf2, ground: 0xb68252, intensity: 1.22 },
+    sun: { color: 0xffc888, intensity: 3.2, dir: SUN_DIR, dist: 90, box: [-38, 38, 32, -32], near: 30, far: 180, bias: -0.0006, normalBias: 0.04, needsShadow: true, key: true },
     fill: { color: 0x9ab4ff, intensity: 0.35, pos: [30, 25, -20] },
     lamps: [],
     decalAmbient: 1,
@@ -538,21 +552,44 @@ function textures() {
     for (let k = 0; k < 10; k++) { const a = k * 0.628, r = k % 2 ? 6 : 14; g.lineTo(w / 2 + Math.cos(a) * r, h / 2 + Math.sin(a) * r); }
     g.fill();
   }, { repeat: false });
-  T.sky = canvasTexture(1024, 512, (g, w, h) => {
+  T.sky = canvasTexture(2048, 1024, (g, w, h) => {
     const gr = g.createLinearGradient(0, 0, 0, h);
     gr.addColorStop(0, '#3a5a90'); gr.addColorStop(0.3, '#7a96c0'); gr.addColorStop(0.44, '#f0b882'); gr.addColorStop(0.5, '#ffd498'); gr.addColorStop(0.52, '#e8c8a0'); gr.addColorStop(1, '#a88a6a');
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
-    const u = ((Math.atan2(SUN_DIR.z, -SUN_DIR.x) / (2 * Math.PI)) + 1) % 1, v = Math.acos(SUN_DIR.y) / Math.PI;
-    blob(g, u * w, v * h, 260, 'rgba(255,200,130,0.55)');
-    blob(g, u * w, v * h, 60, 'rgba(255,245,210,0.95)');
+    cloudSky(g, w, h, SUN_DIR, { seed: 23, shade: [184, 142, 147], light: [255, 222, 169], cover: 0.51, stretch: 3 });
     const rnd = lcg(23);
-    for (let i = 0; i < 50; i++) { const x = rnd() * w, y = h * (0.15 + rnd() * 0.25), r = 20 + rnd() * 50; blob(g, x, y, r, `rgba(255,${200 + rnd() * 40 | 0},${170 + rnd() * 40 | 0},${0.2 + rnd() * 0.2})`); }
-    // distant mountains and a pagoda roofline on the hills
-    for (const [base, amp, col, n] of [[0.5, 0.09, '#8a86a8', 5], [0.505, 0.05, '#6a6a7a', 9]]) {
-      g.fillStyle = col; g.beginPath(); g.moveTo(0, h);
+    // Layered mist in the valleys. Tree silhouettes and tiered roofs on the nearer ridges.
+    for (const [base, amp, col, n] of [[0.441, 0.079, '#a68b99', 5], [0.465, 0.054, '#78647a', 8], [0.49, 0.037, '#48435a', 11]]) {
       const ph = rnd() * 6;
-      for (let x = 0; x <= w; x += 4) g.lineTo(x, h * base - h * amp * (0.5 + 0.5 * Math.sin(x / w * Math.PI * 2 * n + ph)) * (0.6 + 0.4 * Math.sin(x / w * 17)));
+      const ridge = (x) => {
+        const a = x / w * Math.PI * 2;
+        return h * (base - amp * (0.46 * Math.sin(a * n + ph) + 0.32 * Math.cos(a * 3) + 0.16 * Math.sin(a * 23) + 0.06 * Math.sin(a * 59)));
+      };
+      const haze = g.createLinearGradient(0, (base - amp) * h, 0, h * 0.53);
+      haze.addColorStop(0, col); haze.addColorStop(1, n === 11 ? '#81655e' : '#f8c99e');
+      g.fillStyle = haze; g.beginPath(); g.moveTo(0, h);
+      for (let x = 0; x <= w; x++) g.lineTo(x, ridge(x));
       g.lineTo(w, h); g.fill();
+      if (n === 5) continue;
+      g.beginPath();
+      for (let x = 1; x < w; x += 2) {
+        const y = ridge(x);
+        g.moveTo(x - 2, y + 3); g.lineTo(x, y - 2 - rnd() * 9); g.lineTo(x + 2, y + 3);
+      }
+      g.fill();
+      if (n !== 8) continue;
+      for (const u of [0.225, 0.535, 0.798]) {
+        const x = w * u, y = ridge(x);
+        g.fillRect(x - 0.7, y - 48, 1.4, 50);
+        for (let i = 0; i < 4; i++) {
+          const r = 14 - 1.5 * i, top = y - 8 - i * 8;
+          g.fillRect(x - r * 0.52, top, r * 1.04, 12);
+          g.beginPath(); g.moveTo(x - r, top - 3);
+          g.quadraticCurveTo(x - r * 0.7, top, x, top - 8);
+          g.quadraticCurveTo(x + r * 0.7, top, x + r, top - 3);
+          g.lineTo(x + r - 2, top); g.lineTo(x - r + 2, top); g.fill();
+        }
+      }
     }
   }, { repeat: false });
   return T;

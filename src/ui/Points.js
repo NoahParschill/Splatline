@@ -18,8 +18,10 @@ export class Points {
   addPlayer() { this.score.push(0); this.kills.push(0); }
 
   onHit(shooterId, zone, t, text, targetId = -1) {
-    this.score[shooterId] += zone === 'grenade' ? POINTS.grenade : POINTS.hit + (zone === 'head' ? POINTS.headshotBonus : 0);
-    this.kills[shooterId]++;
+    if (shooterId !== targetId) {
+      this.score[shooterId] += zone === 'grenade' ? POINTS.grenade : POINTS.hit + (zone === 'head' ? POINTS.headshotBonus : 0);
+      this.kills[shooterId]++;
+    }
     this.feed.push({ t, shooter: shooterId, target: targetId, zone, text });
     if (this.feed.length > 6) this.feed.shift();
   }

@@ -193,9 +193,9 @@ export class Secrets {
 
   // Somebody (alive) overlaps the passage box.
   occupied(p, players) {
-    const b = p.box.min, c = p.box.max, r = ACTOR.radius + 0.1;
+    const { min: b, max: c } = p.occupancy ?? p.box, r = ACTOR.radius + 0.28;
     for (const a of players) {
-      if (!a.alive || a.pos.y >= c.y || a.pos.y + a.bodyHeight <= b.y) continue;
+      if ((!a.alive && !a.downed) || a.left || a.pos.y >= c.y || a.pos.y + a.bodyHeight <= b.y) continue;
       const dx = Math.max(b.x - a.pos.x, 0, a.pos.x - c.x), dz = Math.max(b.z - a.pos.z, 0, a.pos.z - c.z);
       if (dx * dx + dz * dz < r * r) return true;
     }
@@ -213,9 +213,9 @@ export class Secrets {
     }
     for (const t of this.traps) {
       if (t.warnUntil > 0 && time >= t.warnUntil) this._fire(t, sim);
-      if (t.pit?.open && time >= t.pitUntil) {
+      if (t.pit?.open && time >= t.pitUntil - 0.55) {
         if (sim.players.some((p) => p.alive && this.inArea(t, p))) t.pitUntil = time + 1;
-        else this._setPit(t, false);
+        else if (time >= t.pitUntil) this._setPit(t, false);
       }
     }
   }

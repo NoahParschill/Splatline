@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { Occluders } from './Occluders.js';
 import { boxAt, worldUV, canvasTexture, lcg } from './ViewKit.js';
 import { bakedMaterial } from './BakedLight.js';
+import { cloudSky } from './OutdoorSky.js';
 import { hasModel } from './ModelLib.js';
 import { Kit, darken, at, cyl, colored, panel, face, tri, turn, boxAO, buildBuckets, skyDome, weather } from './MapKit.js';
 
@@ -30,25 +31,29 @@ const shopUV = (k) => { const c = k % 2, r = 2 + Math.floor(k / 2); return [c / 
 function lamp(K, x, y, z, color, power, range, los = false) {
   if (K.view) K.lamps.push({ pos: new THREE.Vector3(x * K.s, y, z * K.s), color, power, range, wrap: 0.45, los: los ? undefined : false });
 }
-// a streak of colour on the wet ground in front of a light, fading away from it
-function reflection(K, x, z, w, nx, nz, col, len, k = 1) {
-  if (!K.view) return;
-  const tx = -nz, tz = nx, x0 = x - tx * w / 2, z0 = z - tz * w / 2;
-  const g = face([x0, 0.014, z0], [x0 + tx * w, 0.014, z0 + tz * w], [x0 + tx * w + nx * len, 0.014, z0 + tz * w + nz * len], [x0 + nx * len, 0.014, z0 + nz * len], [0, 1, 0]);
-  const p = g.attributes.position, uv = g.attributes.uv;
-  for (let i = 0; i < p.count; i++) uv.setXY(i, ((p.getX(i) - x0) * tx + (p.getZ(i) - z0) * tz) / w, ((p.getX(i) - x0) * nx + (p.getZ(i) - z0) * nz) / len);
-  K.geo('refl', colored(g, new THREE.Color(col).multiplyScalar(0.5 * k).getHex()));
-}
-function neon(K, uv, x, y, z, w, h, nx, nz, col, { board = true, refl = 4, light = 1.5, range = 7 } = {}) {
+// Wet surfaces sample the scene probe and the baked light from each sign.
+function neon(K, uv, x, y, z, w, h, nx, nz, col, { board = true, light = 1.5, range = 7 } = {}) {
   if (!K.view) return;
   K.geo('neon', colored(turn(panel(w, h, uv), nx, nz).translate(x + nx * 0.05, y, z + nz * 0.05), col));
   if (board) K.geo('paint', colored(turn(new THREE.BoxGeometry(w + 0.2, h + 0.16, 0.08), nx, nz).translate(x, y, z), DARKP));
-  if (refl) reflection(K, x + nx * 0.25, z + nz * 0.25, w * 0.85, nx, nz, col, refl, Math.min(1, 5 / y));
   if (light) lamp(K, x + nx * 0.9, y, z + nz * 0.9, col, light, range);
 }
 function paperLantern(K, x, y, z, col = 0xff5a36) {
   if (!K.view) return;
-  K.geo('glow', colored(at(new THREE.SphereGeometry(0.24, 12, 8).scale(1, 1.25, 1), x, y, z), col));
+  // Warm translucent paper with a bright core and darker ribs at the hoops.
+  const tint = new THREE.Color(col), hot = new THREE.Color(0xffe6a3);
+  const shade = (c, dy) => {
+    const edge = Math.abs(dy) / 0.3;
+    c.copy(tint).lerp(hot, 0.52 * (1 - edge)).multiplyScalar((1 - 0.56 * edge ** 3) * (0.9 + 0.1 * Math.cos(dy * 56)));
+  };
+  if (!K.model('detail_paper', x, y, z, {
+    paper: ['glow', (c, px, py) => shade(c, py - y)], fringe: ['paint', 0xb73a21],
+  })) {
+    const paper = new THREE.SphereGeometry(0.24, 16, 16).scale(1, 1.25, 1);
+    colored(paper, (c, px, py) => shade(c, py));
+    K.geo('glow', at(paper, x, y, z));
+  }
+  K.lanterns.push(x * K.s, y, z * K.s);
   for (const d of [-1, 1]) K.geo('paint', colored(at(cyl(0.12, 0.06, 10), x, y + d * 0.31, z), 0x151515));
   K.geo('paint', colored(at(cyl(0.008, 0.3, 4), x, y + 0.48, z), 0x151515));
 }
@@ -61,7 +66,7 @@ function lanternString(K, a, b, n, sag = 0.7, cols = [0xff5a36, 0xff7a3a, 0xffc0
   for (let i = 1; i <= n; i++) {
     const t = i / (n + 1), p = new THREE.Vector3(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t - sag * 4 * t * (1 - t) - 0.55, a[2] + (b[2] - a[2]) * t);
     paperLantern(K, p.x, p.y, p.z, cols[i % cols.length]);
-    if (i % 2 === 1) { lamp(K, p.x, p.y, p.z, 0xff8a50, 1.5, 6.5); reflection(K, p.x, p.z, 0.9, 0, -1, 0xff6a3a, 0.9, 0.45); }
+    if (i % 2 === 1) { lamp(K, p.x, p.y, p.z, 0xff9463, 3.2, 8); }
   }
 }
 function cable(K, a, b, sag) {
@@ -126,10 +131,9 @@ function facadeRow(K, o, a, n, L, seed) {
       for (const [du, w2] of [[0.6, 0.08], [bw - 0.68, 0.08], [bw / 2 - 0.04, 0.08]]) B(u + du, 0.3, 0, u + du + w2, 2.6, 0.08, 'paint', 0x2a2a30);
       B(u + 0.6, 0.0, 0, u + bw - 0.6, 0.3, 0.12, 'paint', 0x2a2a30);
       B(u + 0.6, 2.6, 0, u + bw - 0.6, 2.72, 0.1, 'paint', 0x2a2a30);
-      neon(K, hUV(3 + Math.floor(rnd() * 13)), ...P(u + bw / 2, 3.95, 0.04), Math.min(3.6, bw - 0.9), 0.82, n[0], n[2], nc, { refl: 3.2, light: 1.3 });
-      const wl = P(u + bw / 2, 1.4, 1.3), fl = P(u + bw / 2, 0, 0.1);
+      neon(K, hUV(3 + Math.floor(rnd() * 13)), ...P(u + bw / 2, 3.95, 0.04), Math.min(3.6, bw - 0.9), 0.82, n[0], n[2], nc, { light: 1.3 });
+      const wl = P(u + bw / 2, 1.4, 1.3);
       lamp(K, wl[0], 1.4, wl[2], inside, 1.2, 5.5);
-      reflection(K, fl[0], fl[2], bw - 1.4, n[0], n[2], inside, 2.4, 0.6);
       if (rnd() < 0.6) {   // striped awning
         const c1 = [0xc23b2a, 0x2a6bc2, 0x2a8a4a, 0xd8a020][Math.floor(rnd() * 4)];
         for (let i = 0; i < Math.floor((bw - 0.4) / 0.45); i++) {
@@ -166,8 +170,6 @@ function facadeRow(K, o, a, n, L, seed) {
       K.geo('paint', colored(turn(new THREE.BoxGeometry(0.16, 4.2, 1.2), n[0], n[2]).translate(c[0], 7.4, c[2]), DARKP));
       for (const d of [1, -1]) K.geo('neon', colored(turn(panel(1.0, 3.9, vUV(wi)), a[0] * d, a[2] * d).translate(c[0] + a[0] * d * 0.09, 7.4, c[2] + a[2] * d * 0.09), vc));
       lamp(K, c[0], 6.5, c[2], vc, 1.4, 8);
-      const g = P(su, 0, 1.4);
-      reflection(K, g[0] - a[0] * 0.5, g[2] - a[2] * 0.5, 1.0, n[0], n[2], vc, 2.5, 0.7);
     }
     u += bw; k++;
   }
@@ -186,7 +188,7 @@ function teahouse(K) {
   K.box([-10.5, 3.4, 14.85], [10.5, 3.55, 15.1], 'paint', RED, { solid: false });
   for (const x of [-10.2, -8.4, -3.6, 3.6, 8.4, 10.2]) K.box([x - 0.3, 0, 14.95], [x + 0.3, 0.25, 15.5], 'paint', 0x2a2a2a, { solid: false });
   // the team's sign standing on the colonnade roof, team banners on the wall above
-  neon(K, hUV(K.team ? H.bravo : H.alpha), 0, 4.35, 15.25, 7.2, 1.7, 0, -1, tc, { refl: 3.2, light: 3.2, range: 11 });
+  neon(K, hUV(K.team ? H.bravo : H.alpha), 0, 4.35, 15.25, 7.2, 1.7, 0, -1, tc, { light: 3.2, range: 11 });
   for (const x of [-7.5, 7.5]) {
     K.box([x - 0.75, 5.0, 18.28], [x + 0.75, 11.0, 18.38], 'paint', darken(tc, 0.55), { solid: false });
     K.geo('neon', colored(at(panel(1.1, 5.4, vUV(K.team ? 13 : 12)).rotateY(Math.PI), x, 8.0, 18.25), tc));
@@ -237,7 +239,7 @@ function hall(K) {
     K.geo('metal', colored(worldUV(face([-9.6, 3.72, 0], [9.6, 3.72, 0], [9.6, 4.15, 5.1 * s], [-9.6, 4.15, 5.1 * s], [0, 1, 0]), 2), 0x9a9ea4));
     K.box([-9.6, 4.15, 5.05 * s - 0.08], [9.6, 4.25, 5.05 * s + 0.08], 'paint', RED, { solid: false });
     for (const x of [-9.6, 9.6]) K.geo('metal', colored(tri([x, 3.72, 0], [x, 4.15, 5.1 * s], [x, 3.72, 5.1 * s], [Math.sign(x), 0, 0]), 0x7a7e84));   // gable ends
-    neon(K, hUV(H.market), 0, 4.95, 4.75 * s, 8.4, 1.25, 0, s, 0xffd23b, { refl: 0, light: 2.4, range: 10 });
+    neon(K, hUV(H.market), 0, 4.95, 4.75 * s, 8.4, 1.25, 0, s, 0xffd23b, { light: 2.4, range: 10 });
     K.box([-4.4, 4.2, 4.7 * s - 0.05], [4.4, 4.35, 4.7 * s + 0.05], 'metal', 0x3a3a40, { solid: false });
   }
   for (const z of [-2.8, 0, 2.8]) {
@@ -258,7 +260,7 @@ function hall(K) {
       lamp(K, x, 2.5, (z0 + z1) / 2, 0xffc080, 1.0, 4.5, true);
     }
     const menu = z0 > 0 ? -1 : 1;
-    neon(K, hUV([H.noodles, H.dumplings, H.grill, H.bubble][Math.abs(Math.round(x0 + z0 * 3)) % 4]), (x0 + x1) / 2, 2.85, (menu > 0 ? z1 : z0) + 0.6 * menu, 2.4, 0.56, 0, menu, NEON[Math.abs(Math.round(x0 * 3 + z0)) % NEON.length], { refl: 0, light: 0.8, range: 5 });
+    neon(K, hUV([H.noodles, H.dumplings, H.grill, H.bubble][Math.abs(Math.round(x0 + z0 * 3)) % 4]), (x0 + x1) / 2, 2.85, (menu > 0 ? z1 : z0) + 0.6 * menu, 2.4, 0.56, 0, menu, NEON[Math.abs(Math.round(x0 * 3 + z0)) % NEON.length], { light: 0.8, range: 5 });
   });
   K.geo('paving', colored(worldUV(new THREE.PlaneGeometry(19, 10).rotateX(-Math.PI / 2).translate(0, 0.004, 0), 2), 0x9a948a));
 }
@@ -277,10 +279,9 @@ function stall(K, x0, x1, z0, sign, col) {
     K.geo('paint', colored(face([a, 3.15, z0 + 2.5], [a + 0.5, 3.15, z0 + 2.5], [a + 0.5, 2.8, z0 - 0.3], [a, 2.8, z0 - 0.3], [0, 1, -1]), i % 2 ? 0xf0ece4 : col));
   }
   for (const x of [x0 + 0.05, x1 - 0.17]) K.box([x, 0, z0 + 2.25], [x + 0.12, 3.15, z0 + 2.45], 'metal', 0x6a6e74, { solid: false, seg: 0 });
-  neon(K, hUV(sign), (x0 + x1) / 2, 3.0, z0 - 0.36, Math.min(3, x1 - x0 - 0.3), 0.62, 0, -1, NEON[(sign + K.team) % NEON.length], { board: true, refl: 3.5, light: 1.6 });
+  neon(K, hUV(sign), (x0 + x1) / 2, 3.0, z0 - 0.36, Math.min(3, x1 - x0 - 0.3), 0.62, 0, -1, NEON[(sign + K.team) % NEON.length], { board: true, light: 1.6 });
   for (let x = x0 + 0.4; x < x1 - 0.2; x += 0.6) K.geo('glow', colored(at(new THREE.SphereGeometry(0.06, 8, 6), x, 2.62, z0 + 0.2), 0xffe0a8));
   lamp(K, (x0 + x1) / 2, 2.4, z0 + 0.3, 0xffc888, 1.8, 6, true);
-  reflection(K, (x0 + x1) / 2, z0 - 0.1, x1 - x0 - 0.4, 0, -1, 0xffb070, 2.2, 0.55);
   // steaming pots and bowls on the counter, a menu on the back panel
   K.geo('metal', colored(at(new THREE.CylinderGeometry(0.3, 0.26, 0.4, 16), x0 + 0.7, 1.32, z0 + 0.6), 0xaab0b6));
   K.geo('metal', colored(at(new THREE.CylinderGeometry(0.26, 0.22, 0.3, 16), x1 - 0.8, 1.27, z0 + 0.6), 0x5a5e64));
@@ -289,7 +290,7 @@ function stall(K, x0, x1, z0, sign, col) {
   for (let i = 0; i < 4; i++) K.box([x0 + 0.6, 1.95 - i * 0.14, z0 + 2.16], [x0 + 0.6 + (x1 - x0 - 1.2) * (0.5 + 0.4 * ((i * 7) % 3) / 2), 1.99 - i * 0.14, z0 + 2.18], 'paint', 0x3a2a22, { solid: false });
   K.box([x0 + 0.1, 2.3, z0 + 2.2], [x1 - 0.1, 2.45, z0 + 2.5], 'paint', tc, { solid: false });
   K.steam.push([(x0 + 0.7) * K.s, 1.6, (z0 + 0.6) * K.s]);
-  neon(K, hUV(H.open), (x0 + x1) / 2, 1.75, z0 + 2.56, 1.7, 0.42, 0, 1, NEON[(sign + 3) % NEON.length], { refl: 1.8, light: 1.3, range: 5 });
+  neon(K, hUV(H.open), (x0 + x1) / 2, 1.75, z0 + 2.56, 1.7, 0.42, 0, 1, NEON[(sign + 3) % NEON.length], { light: 1.3, range: 5 });
   for (let x = x0 + 0.3; x < x1; x += 0.5) K.geo('glow', colored(at(new THREE.SphereGeometry(0.05, 8, 6), x, 2.25, z0 + 2.56), 0xffe0a8));
 }
 
@@ -308,7 +309,7 @@ function cart(K, x, z) {
   }
   paperLantern(K, x + 0.9, 2.65, z - 0.9, 0xffc04a);
   lamp(K, x, 2.4, z - 0.8, 0xffb060, 1.6, 6, true);
-  neon(K, hUV(H.noodles), x, 0.75, z - 0.52, 1.7, 0.42, 0, -1, 0xff8a2b, { board: false, refl: 1.6, light: 0.6, range: 3.5 });
+  neon(K, hUV(H.noodles), x, 0.75, z - 0.52, 1.7, 0.42, 0, -1, 0xff8a2b, { board: false, light: 0.6, range: 3.5 });
   K.steam.push([(x - 0.5) * K.s, 1.7, z * K.s]);
   stool(K, x - 0.6, z - 1.1, 0x3a7fd8); stool(K, x + 0.3, z - 1.15, 0xd84b3a);
 }
@@ -320,8 +321,7 @@ function mart(K) {
   for (const [z, k] of [[2.75, 0], [4.75, 0]]) K.geo('win', colored(at(panel(1.9, 2.4, shopUV(k)).rotateY(Math.PI / 2), -17.98, 1.5, z), 0xf4fbff));
   for (const z of [1.75, 3.75, 5.75]) K.box([-18.02, 0.2, z - 0.06], [-17.92, 2.75, z + 0.06], 'paint', 0x2a2a30, { solid: false });
   lamp(K, -16.8, 1.6, 3.75, 0xe0f0ff, 2.2, 7.5, true);
-  reflection(K, -17.9, 3.75, 3.6, 1, 0, 0xcfe8ff, 3.4, 0.6);
-  neon(K, hUV(H.mart), -17.92, 3.55, 3.75, 4.2, 0.95, 1, 0, 0x47ff8a, { refl: 0, light: 1.6 });
+  neon(K, hUV(H.mart), -17.92, 3.55, 3.75, 4.2, 0.95, 1, 0, 0x47ff8a, { light: 1.6 });
   K.box([-23.6, 0, 6.0], [-18.4, 3.2, 6.06], 'shutter', 0xc8ccd2, { solid: false });
   for (const [x, z] of [[-22.6, 3.0], [-20.4, 4.6]]) { K.box([x - 0.5, 4.6, z - 0.4], [x + 0.5, 5.3, z + 0.4], 'paint', 0xd8d8d2, { solid: false }); K.geo('paint', colored(at(new THREE.CircleGeometry(0.25, 12).rotateX(-Math.PI / 2), x, 5.31, z), 0x3a3a3a)); }
 }
@@ -337,7 +337,6 @@ function vending(K) {
     K.box([-28.88, 0.2, z0 + 0.15], [-28.8, 0.45, z0 + 0.73], 'paint', 0x151515, { solid: false });
   }
   lamp(K, -28.2, 1.3, 11.8, 0xd8ecff, 1.8, 6);
-  reflection(K, -28.8, 11.8, 2.5, 1, 0, 0xcfe4ff, 2.2, 0.7);
 }
 
 function alley(K) {
@@ -373,7 +372,7 @@ function stage(K) {
   K.box([20.6, 4.75, 2.45], [27.6, 4.95, 2.65], 'metal', 0x6a6e74, { solid: false }); K.box([20.6, 4.75, 8.35], [27.6, 4.95, 8.55], 'metal', 0x6a6e74, { solid: false });
   K.box([20.6, 4.75, 2.45], [20.8, 4.95, 8.55], 'metal', 0x6a6e74, { solid: false });
   for (const z of [2.55, 8.45]) K.box([20.62, 1.2, z - 0.08], [20.78, 4.75, z + 0.08], 'metal', 0x6a6e74, { solid: false, seg: 0 });
-  neon(K, hUV(H.karaoke), 24.1, 5.45, 5.5, 4.6, 1.0, -1, 0, 0xff5ad8, { board: true, refl: 0, light: 2.0, range: 9 });
+  neon(K, hUV(H.karaoke), 24.1, 5.45, 5.5, 4.6, 1.0, -1, 0, 0xff5ad8, { board: true, light: 2.0, range: 9 });
   for (const [z, c] of [[3.6, 0xff3bd0], [5.5, 0x3bf0ff], [7.4, 0xffd23b]]) {
     K.geo('metal', colored(at(new THREE.CylinderGeometry(0.12, 0.16, 0.3, 10).rotateZ(-0.6), 20.9, 4.6, z), 0x222226));
     K.geo('glow', colored(at(new THREE.CircleGeometry(0.11, 10).rotateY(-Math.PI / 2).rotateZ(0.6), 20.75, 4.5, z), c));
@@ -381,7 +380,6 @@ function stage(K) {
   }
   K.geo('metal', colored(at(cyl(0.02, 1.4, 6), 23.6, 1.9, 5.5), 0x2a2a2a));
   K.geo('metal', colored(at(new THREE.SphereGeometry(0.05, 8, 6), 23.6, 2.62, 5.5), 0x4a4a4a));
-  reflection(K, 20.2, 5.5, 6, -1, 0, 0xff5ad8, 3.2, 0.5);
 }
 
 function cat(K) {
@@ -486,9 +484,9 @@ function marketMaterials() {
   const std = (o) => bakedMaterial(new THREE.MeshStandardMaterial(o));
   const add = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false };
   const m = {
-    asphalt: std({ map: T.asphalt, roughnessMap: T.wet, vertexColors: true, roughness: 1, metalness: 0.1 }),
+    asphalt: std({ map: T.asphalt, bumpMap: T.asphalt, bumpScale: 0.19, roughnessMap: T.wet, vertexColors: true, roughness: 1, metalness: 0.1 }),
     paving: std({ map: T.paving, roughnessMap: T.wet, vertexColors: true, roughness: 1 }),
-    puddle: std({ vertexColors: true, roughness: 0.05, metalness: 0.35 }),
+    puddle: std({ vertexColors: true, roughness: 0.195, metalness: 0.22 }),
     wall: std({ map: T.wall, vertexColors: true, roughness: 0.85 }),
     shutter: std({ map: T.shutter, vertexColors: true, roughness: 0.55, metalness: 0.3 }),
     metal: std({ map: T.corrugated, vertexColors: true, roughness: 0.45, metalness: 0.4 }),
@@ -498,11 +496,11 @@ function marketMaterials() {
     win: new THREE.MeshBasicMaterial({ map: T.win, vertexColors: true, toneMapped: false }),
     gold: std({ vertexColors: true, roughness: 0.3, metalness: 0.25, emissive: 0x5a3a08 }),
     neon: new THREE.MeshBasicMaterial({ map: T.neon, vertexColors: true, ...add }),
-    refl: new THREE.MeshBasicMaterial({ map: T.refl, vertexColors: true, ...add, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     vend: new THREE.MeshBasicMaterial({ map: T.vend, toneMapped: false }),
     screen: new THREE.MeshBasicMaterial({ map: T.screen, toneMapped: false }),
     sky: new THREE.MeshBasicMaterial({ map: T.sky, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false }),
-    rain: new THREE.LineBasicMaterial({ color: 0x9fb4d8, transparent: true, opacity: 0.28, depthWrite: false }),
+    halo: new THREE.PointsMaterial({ map: T.puff, color: 0xff7432, size: 3.25, opacity: 0.43, ...add }),
+    rain: new THREE.LineBasicMaterial({ color: 0x9fb4d8, transparent: true, opacity: 0.19, depthWrite: false }),
     steam: new THREE.PointsMaterial({ map: T.puff, color: 0xd8dce8, size: 1.4, transparent: true, opacity: 0.1, depthWrite: false }),
     paw: new THREE.MeshStandardMaterial({ color: 0xf2c14e, roughness: 0.3, metalness: 0.25, emissive: 0x5a3a08 }),
   };
@@ -516,13 +514,16 @@ export function buildMarketView(arena) {
   group.name = 'arena';
   const scratch = new Occluders();
   const K = new Kit(scratch, true);
-  K.lamps = []; K.steam = []; K.paws = [];
+  K.lamps = []; K.steam = []; K.paws = []; K.lanterns = [];
   layout(K);
+  const halos = new THREE.BufferGeometry();
+  halos.setAttribute('position', new THREE.Float32BufferAttribute(K.lanterns, 3));
+  group.add(new THREE.Points(halos, M.halo));
   const B = K.b;
   ground(B);
   const ao = boxAO(scratch.boxes, { floorK: 0.5, roofK: 0.55 });
   buildBuckets(group, B, M, { lamps: K.lamps, boxes: scratch.boxes, ao }, {
-    cast: { asphalt: false, paving: false, puddle: false }, unlit: ['glow', 'win', 'neon', 'refl', 'vend', 'screen'], order: { refl: 2, neon: 3 },
+    cast: { asphalt: false, paving: false, puddle: false }, unlit: ['glow', 'win', 'neon', 'vend', 'screen'], order: { neon: 3 },
   });
   const sky = skyDome(M.sky);
   group.add(sky);
@@ -559,9 +560,9 @@ export function buildMarketView(arena) {
     M.screen.color.setHSL((t * 0.04) % 1, 0.65, 0.62);
   };
   const env = {
-    background: 0x0b0c18, fog: { color: 0x15122a, near: 24, far: 105 }, exposure: 1.3,
-    hemi: { sky: 0x5a66a0, ground: 0x2e2030, intensity: 1.0 },
-    sun: { color: 0x9fb2ff, intensity: 0.55, dir: MOON_DIR, dist: 60, box: [-36, 36, 30, -30], near: 10, far: 120, bias: -0.0006, normalBias: 0.04, needsShadow: false },
+    background: 0x0b0c18, fog: { color: 0x493568, near: 7, far: 79 }, exposure: 1.46,
+    hemi: { sky: 0x809bd6, ground: 0x844863, intensity: 1.2 },
+    sun: { color: 0x95c6ff, intensity: 0.78, dir: MOON_DIR, dist: 60, box: [-36, 36, 30, -30], near: 10, far: 120, bias: -0.0006, normalBias: 0.04, needsShadow: false },
     fill: { color: 0xff6a9a, intensity: 0, pos: [0, 10, 0] },
     lamps: [
       { pos: new THREE.Vector3(0, 3.0, 0), color: 0xe8f0ff, intensity: 18, dist: 13 },
@@ -592,7 +593,7 @@ function ground(B) {
     for (const s of [1, -1]) {
       const g2 = new THREE.CircleGeometry(1, 28).rotateX(-Math.PI / 2), p = g2.attributes.position, ph = rnd() * 6;
       for (let k = 0; k < p.count; k++) { const px = p.getX(k), pz = p.getZ(k), a = Math.atan2(pz, px), rr = r * (1 + 0.25 * Math.sin(a * 3 + ph) + 0.12 * Math.sin(a * 7 + ph * 2)); p.setXYZ(k, x * s + px * rr * 1.6, 0.007, z * s + pz * rr); }
-      B.push('puddle', colored(g2, 0x15161c));
+      B.push('puddle', colored(g2, 0x262a39));
     }
   }
 }
@@ -604,7 +605,7 @@ function textures() {
   const blob = (g, x, y, r, col) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, col); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); };
   T.asphalt = canvasTexture(1024, 1024, (g, w, h) => {
     const rnd = lcg(2);
-    g.fillStyle = '#2b2d33'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#414557'; g.fillRect(0, 0, w, h);
     for (let i = 0; i < 26000; i++) { const v = 30 + rnd() * 60; g.fillStyle = `rgba(${v},${v},${v + 6},${0.35 + rnd() * 0.4})`; g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 2.5, 1 + rnd() * 2.5); }
     for (let i = 0; i < 40; i++) { const x = rnd() * w, y = rnd() * h, r = 30 + rnd() * 110; wrapped(w, h, x, y, r, (X, Y) => blob(g, X, Y, r, `rgba(${rnd() > 0.5 ? '12,12,16' : '70,72,80'},${0.15 + rnd() * 0.2})`)); }
     for (let i = 0; i < 24; i++) { let x = rnd() * w, y = rnd() * h, a = rnd() * 6.3; g.strokeStyle = 'rgba(10,10,12,0.7)'; g.lineWidth = 1 + rnd() * 1.5; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 12; k++) { a += (rnd() - 0.5) * 1.2; x += Math.cos(a) * 14; y += Math.sin(a) * 14; g.lineTo(x, y); } g.stroke(); }
@@ -674,19 +675,6 @@ function textures() {
       glowText(s, x + 64, y + 256, 84, 100, true);
     });
   }, { repeat: false });
-  T.refl = canvasTexture(128, 256, (g, w, h) => {
-    const rnd = lcg(11);
-    g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 160; i++) {
-      const x = rnd() * w, len = h * (0.3 + rnd() * 0.7), a = 0.12 + rnd() * 0.3;
-      const gr = g.createLinearGradient(0, h, 0, h - len); gr.addColorStop(0, `rgba(255,255,255,${a})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
-      g.fillStyle = gr; g.fillRect(x, h - len, 1 + rnd() * 3, len);
-    }
-    g.globalCompositeOperation = 'destination-in';
-    const sx = g.createLinearGradient(0, 0, w, 0); sx.addColorStop(0, 'rgba(0,0,0,0)'); sx.addColorStop(0.25, 'rgba(0,0,0,1)'); sx.addColorStop(0.75, 'rgba(0,0,0,1)'); sx.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = sx; g.fillRect(0, 0, w, h);
-    g.globalCompositeOperation = 'source-over';
-  }, { repeat: false });
   T.vend = canvasTexture(768, 512, (g, w, h) => {
     const rnd = lcg(13);
     for (let m = 0; m < 3; m++) {
@@ -718,7 +706,7 @@ function textures() {
     const u = ((Math.atan2(MOON_DIR.z, -MOON_DIR.x) / (2 * Math.PI)) + 1) % 1, v = Math.acos(MOON_DIR.y) / Math.PI;
     blob(g, u * w, v * h, 90, 'rgba(160,180,255,0.35)');
     g.fillStyle = '#e8ecff'; g.beginPath(); g.arc(u * w, v * h, 12, 0, 7); g.fill();
-    for (let i = 0; i < 12; i++) { const x = rnd() * w, y = h * (0.3 + rnd() * 0.15); g.strokeStyle = `rgba(80,60,110,${0.15 + rnd() * 0.2})`; g.lineWidth = 8 + rnd() * 14; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 100, y - 8, x + 220 + rnd() * 160, y + 6); g.stroke(); }
+    cloudSky(g, w, h, MOON_DIR, { seed: 208, shade: [14, 14, 37], light: [65, 53, 89], cover: 0.46, radius: 0 });
   }, { repeat: false });
   T.win = canvasTexture(1024, 1024, (g) => {
     const rnd = lcg(29);

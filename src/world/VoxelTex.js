@@ -422,10 +422,25 @@ export function skyPixels(W, H, moon) {
     const x = Math.floor(rnd() * W), y = Math.floor(rnd() * H * 0.42), k = 150 + Math.floor(rnd() * 105);
     if (y < H * 0.4 * (0.35 + rnd() * 0.65)) dot(x, y, [k, k, Math.min(255, k + 20)]);
   }
-  // pixel clouds, lit from below by the sunset
-  for (let i = 0; i < 9; i++) {
-    const cx = Math.floor(rnd() * W), cy = Math.floor(H * (0.3 + rnd() * 0.15)), len = 8 + Math.floor(rnd() * 14);
-    for (let k = 0; k < len; k++) for (let h = 0; h < 2; h++) dot(cx + k, cy + h + (k % 5 === 0 ? 1 : 0), h ? [168, 96, 112] : [110, 88, 140]);
+  // Stepped banks of clouds with cool tops and a one-pixel sunset rim.
+  for (let i = 0; i < 15; i++) {
+    const cx = Math.floor(rnd() * W), cy = Math.floor(H * (0.31 + rnd() * 0.15)), len = 10 + Math.floor(rnd() * 22);
+    for (let k = 0; k < len; k++) {
+      const height = Math.round(Math.sin(Math.PI * k / len) * (3 + 1.8 * Math.cos(k * 0.6 + i)));
+      for (let j = 0; j <= height; j++) {
+        const col = !j ? (cy > 0.4 * H ? [209, 113, 123] : [141, 98, 151])
+          : j < 3 ? [80, 63, 117] : [61, 58, 110];
+        dot(cx + k, cy - j, col);
+      }
+    }
+  }
+  // Two overlapping rows of distant, terraced peaks above the spruce woods.
+  for (let row = 0; row < 2; row++) for (let x = 0; x < W; x++) {
+    const a = x * Math.PI * 2 / W;
+    const y = Math.floor((0.447 + row * 0.016) * H + 2.5 * Math.sin(14 * a + row * 4) + 1.3 * Math.sin(35 * a));
+    for (let k = y; k < H * 0.55; k++) {
+      dot(x, k, row ? [50, 50, 85] : k === y ? [134, 83, 129] : [93, 67, 115]);
+    }
   }
   // the moon: a big disc of square pixels with maria, inside a tilted ring of dust
   const mx = Math.round(moon.u * W), my = Math.round(moon.v * H), R = moon.r;
@@ -434,7 +449,7 @@ export function skyPixels(W, H, moon) {
     for (let a = 0; a < 120; a++) {
       const th = (a / 120) * Math.PI * 2;
       if (rnd() < 0.16) continue;                    // broken, dusty arcs
-      const rx = Math.cos(th) * R * ring, ry = Math.sin(th) * R * ring * 0.3;
+      const rx = Math.cos(th) * R * ring, ry = Math.sin(th) * R * ring * 0.3 - rx * 0.28;
       for (let k = -1; k <= 1; k++) dot(mx + Math.round(rx), my + Math.round(ry) + k, k ? [92, 96, 140] : [176, 176, 206]);
     }
   }

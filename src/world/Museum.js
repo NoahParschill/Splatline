@@ -54,6 +54,14 @@ function stairs(K, pts, r, rz, z, y0, y1, step, kind, dx = 0) {
 
 function lamp(K, x, y, z, color, power, range, dir = null, los = true) {
   if (!K.view) return;
+  // Give the existing pools of light a visible source in each gallery.
+  if (y >= 4.6 && y <= 4.7) {
+    const r = dir ? 0.19 : 0.31;
+    K.geo('trim', colored(at(new THREE.CylinderGeometry(r, r, 0.28, 12), x, WING_H - 0.14, z), 0x392d27));
+    K.geo('gold', colored(at(new THREE.CylinderGeometry(r, r, 0.04, 12), x, WING_H - 0.30, z), GOLD));
+    K.geo('glow', colored(at(new THREE.CylinderGeometry(r * 0.84, r * 0.84, 0.025, 12), x, WING_H - 0.33, z), color));
+    power *= dir ? 2.4 : 1.65;
+  }
   const l = { pos: new THREE.Vector3(x * K.s, y, z * K.s), color, power, range, wrap: 0.4 };
   if (!los) l.los = false;
   if (dir) { l.dir = new THREE.Vector3(dir[0] * K.s, dir[1], dir[2] * K.s).normalize(); l.cone = [0.45, 0.85]; }
@@ -107,9 +115,16 @@ function painting(K, x, y, z, w, h, nx, nz, cell = ART.n++ % 8, frame = GOLD) {
   const rot = Math.atan2(nx, nz);
   const u0 = (cell % 4) / 4, v0 = 1 - (Math.floor(cell / 4) + 1) / 2;
   K.geo('gold', colored(new THREE.BoxGeometry(w + 0.2, h + 0.2, 0.07).translate(0, 0, 0.035).rotateY(rot).translate(x, y, z), frame));
-  K.geo('art', colored(panel(w, h, [u0, v0, u0 + 0.25, v0 + 0.5]).translate(0, 0, 0.075).rotateY(rot).translate(x, y, z), 0xffffff));
-  K.geo('gold', colored(new THREE.BoxGeometry(Math.min(0.8, w * 0.5), 0.05, 0.05).translate(0, h / 2 + 0.22, 0.2).rotateY(rot).translate(x, y, z), 0x8a7040));
-  lamp(K, x + nx * 0.7, y + h / 2 + 0.4, z + nz * 0.7, 0xffe2b8, 1.1, 3.4, [-nx * 0.55, -1, -nz * 0.55]);
+  // The spotlight is narrow enough to miss the corners of a single quad.
+  const canvas = new THREE.PlaneGeometry(w, h, 6, 4);
+  const uv = canvas.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * 0.25, v0 + uv.getY(i) * 0.5);
+  K.geo('art', colored(canvas.translate(0, 0, 0.075).rotateY(rot).translate(x, y, z), 0xffffff));
+  const width = Math.min(0.9, w * 0.52);
+  K.geo('gold', colored(new THREE.BoxGeometry(0.045, 0.045, 0.21).translate(0, h / 2 + 0.19, 0.11).rotateY(rot).translate(x, y, z), GOLD));
+  K.geo('gold', colored(new THREE.BoxGeometry(width, 0.07, 0.08).translate(0, h / 2 + 0.19, 0.21).rotateY(rot).translate(x, y, z), GOLD));
+  K.geo('glow', colored(new THREE.BoxGeometry(width - 0.07, 0.02, 0.05).translate(0, h / 2 + 0.145, 0.21).rotateY(rot).translate(x, y, z), 0xffddaa));
+  lamp(K, x + nx * 0.7, y + h / 2 + 0.4, z + nz * 0.7, 0xffe2b8, 2.5, 3.4, [-nx * 0.55, -1, -nz * 0.55]);
 }
 
 function floor(K, key, x0, z0, x1, z1, scale) {
@@ -130,7 +145,11 @@ function ceiling(K, x0, z0, x1, z1, y) {
 function vitrine(K, x, z, w, d, inner, base = 0.95, top = 1.5) {
   K.solid([x - w / 2, 0, z - d / 2], [x + w / 2, top, z + d / 2], 'medium');
   if (!K.view) return;
-  K.box([x - w / 2, 0, z - d / 2], [x + w / 2, base, z + d / 2], 'panel', 0xffffff, { solid: false, uv: 1.2 });
+  if (!K.model('detail_plinth', x, 0, z, {
+    body: ['panel', 0xffffff, 1.2], brass: ['gold', 0xa58143],
+  }, 0, [w, base, d])) {
+    K.box([x - w / 2, 0, z - d / 2], [x + w / 2, base, z + d / 2], 'panel', 0xffffff, { solid: false, uv: 1.2 });
+  }
   K.geo('trim', colored(boxAt([x - w / 2 - 0.02, base - 0.06, z - d / 2 - 0.02], [x + w / 2 + 0.02, base, z + d / 2 + 0.02]), 0x8a7040));
   K.geo('glass', colored(boxAt([x - w / 2 + 0.01, base, z - d / 2 + 0.01], [x + w / 2 - 0.01, top, z + d / 2 - 0.01]), 0xffffff));
   for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) K.geo('gold', colored(boxAt([x + sx * w / 2 - 0.02, base, z + sz * d / 2 - 0.02], [x + sx * w / 2 + 0.02, top, z + sz * d / 2 + 0.02]), 0x8a7040));
@@ -235,9 +254,17 @@ function atriumHalf(K) {
       K.geo('stone', colored(at(new THREE.CylinderGeometry(0.46, 0.46, ATRIUM_H, 20), sx * 6.6, ATRIUM_H / 2, 4.6), MARBLE));
       K.geo('stone', colored(at(new THREE.BoxGeometry(1.2, 0.3, 1.2), sx * 6.6, 0.15, 4.6), 0xd8d2c8));
       K.geo('stone', colored(at(new THREE.BoxGeometry(1.2, 0.35, 1.2), sx * 6.6, ATRIUM_H - 0.6, 4.6), 0xd8d2c8));
+      for (const y of [0.36, 0.55, 9.02, 9.20]) {
+        K.geo('gold', colored(at(new THREE.CylinderGeometry(0.50, 0.50, 0.073, 20), sx * 6.6, y, 4.6), GOLD));
+      }
       painting(K, sx * 9.6, 2.2, 1.0, 1.2, 1.4, sx, 0);                                 // gallery side of the atrium wall
       // big banners over the arches on the atrium side
-      K.geo('cloth', colored(panel(1.6, 3.6).rotateY(Math.PI).translate(sx * 5.5, 6.6, 6.97), sx > 0 ? 0x1a3a6a : 0x6a1a2a));
+      const bannerX = sx * 5.5;
+      K.geo('cloth', colored(panel(1.6, 3.6).rotateY(Math.PI).translate(bannerX, 6.6, 6.97), sx > 0 ? 0x255791 : 0x91253b));
+      K.geo('gold', colored(at(new THREE.CylinderGeometry(0.05, 0.05, 1.94, 8).rotateZ(Math.PI / 2), bannerX, 8.4, 6.93), GOLD));
+      for (const dx of [-0.71, 0.71]) K.geo('cloth', colored(panel(0.035, 3.6).translate(bannerX + dx, 6.6, 6.94), GOLD));
+      K.geo('cloth', colored(new THREE.RingGeometry(0.45, 0.48, 32).translate(bannerX, 6.7, 6.94), GOLD));
+      K.geo('cloth', colored(panel(0.41, 0.41).rotateZ(Math.PI / 4).translate(bannerX, 6.7, 6.94), 0xffdda0));
     }
     // benches
     const [b0, b1] = sx > 0 ? [1.8, 3.6] : [-3.6, -1.8];
@@ -728,8 +755,8 @@ export function buildMuseumView(arena) {
     lasers.forEach((m, i) => { m.position.z = Math.sin(t * 0.6 + i) * 1.2 * (i % 2 ? 1 : -1); });
   };
   const env = {
-    background: 0x05070f, fog: { color: 0x0a0e1a, near: 40, far: 140 }, exposure: 1.5,
-    hemi: { sky: 0x8a9ac0, ground: 0x4a4034, intensity: 1.0 },
+    background: 0x05070f, fog: { color: 0x2b3252, near: 12, far: 85 }, exposure: 1.5,
+    hemi: { sky: 0x98aed9, ground: 0x695343, intensity: 1.12 },
     sun: { color: 0xa8c0ff, intensity: 1.3, dir: MOON_DIR, dist: 50, box: [-27, 27, 25, -25], near: 10, far: 110, bias: -0.0005, normalBias: 0.04, needsShadow: true },
     fill: { color: 0xffd8a0, intensity: 0.25, pos: [0, 6, 0] },
     lamps: [{ pos: new THREE.Vector3(0, 7.5, 0), color: 0xffe8c8, intensity: 16, dist: 16 }],
@@ -789,12 +816,18 @@ function textures() {
   });
   T.parquet = canvasTexture(512, 512, (g, w, h) => {
     const rnd = lcg(5);
-    const L = 128, W = 32;
-    for (let y = -L; y < h + L; y += W) for (let x = -L; x < w + L; x += L) {
-      const v = 120 + rnd() * 50;
-      g.save(); g.translate(x + ((y / W) % 2) * L / 2, y); g.rotate(((Math.floor(y / W) % 2) ? 1 : -1) * Math.PI / 4);
-      g.fillStyle = `rgb(${v},${v * 0.66 | 0},${v * 0.4 | 0})`; g.fillRect(0, 0, L, W - 2);
-      g.fillStyle = 'rgba(40,20,10,0.5)'; g.fillRect(0, W - 2, L, 2);
+    // Chevron parquet. Shear each strip so the mitred joints meet without holes.
+    g.fillStyle = '#432818'; g.fillRect(0, 0, w, h);
+    for (let x = 0; x < w; x += 128) for (let y = -96; y < h; y += 32) {
+      const reverse = (x / 128) % 2;
+      const v = Math.round(147 + rnd() * 38 - reverse * 12);
+      g.save(); g.translate(x, y + reverse * 96); g.transform(1, reverse ? -0.75 : 0.75, 0, 1, 0, 0);
+      g.fillStyle = `rgb(${v},${v * 0.68 | 0},${v * 0.43 | 0})`; g.fillRect(1, 1, 126, 30);
+      g.fillStyle = 'rgba(255,215,146,0.35)'; g.fillRect(1, 1, 126, 1);
+      for (let k = 0; k < 15; k++) {
+        g.fillStyle = rnd() > 0.5 ? 'rgba(75,35,10,0.14)' : 'rgba(255,198,120,0.16)';
+        g.fillRect(2 + rnd() * 46, 2 + rnd() * 27, 24 + rnd() * 54, 1);
+      }
       g.restore();
     }
   });

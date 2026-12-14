@@ -2,6 +2,9 @@
 // Art direction: a container yard / paint park at dusk — corrugated steel, concrete, plywood,
 // hazard stripes, stencilled signage, worn asphalt with lane markings.
 import * as THREE from 'three';
+import { cloudSky } from './OutdoorSky.js';
+
+export const YARD_SUN = new THREE.Vector3(0.728, 0.42, -0.686).normalize();
 
 // Every character owns a paint colour: balls, tracers, splats, character paint and grenade bursts use it.
 // Every player paints in its own colour: up to 4 humans (team ALPHA) and up to 11 bots (6 against 6
@@ -14,7 +17,7 @@ export const PAINT_COLORS = {
   neutral: 0xffd23f,
 };
 PAINT_COLORS.ai = PAINT_COLORS.bots[0];
-export const BOT_NAMES = ['Vex', 'Rook', 'Nova', 'Jinx', 'Talon', 'Echo', 'Blitz', 'Ghost', 'Havoc', 'Mako', 'Sable'];
+export const BOT_NAMES = ['keksShift', 'Mika', 'Juno', 'noScopeTea', 'mossByte', 'fjord', 'Lumi', 'sk8Finn', 'Yuki', 'BlueJam', 'Otter'];
 export const MAX_HUMANS = 4;
 export const MAX_BOTS = 11;
 
@@ -60,7 +63,7 @@ export function createMaterials(maxAniso = 8) {
   const asphalt = canvasTexture(512, 512, (g, w, h) => {
     g.fillStyle = '#5c5f63'; g.fillRect(0, 0, w, h);
     noise(g, w, h, 9000, rnd, (v) => (v > 0.5 ? '#7b7e83' : '#3f4246'), 0.5, 2);
-    stains(g, w, h, 14, rnd, '20,22,26', 70, 0.35);
+    stains(g, w, h, 14, rnd, '20,22,26', 58, 0.13);
     stains(g, w, h, 8, rnd, '120,110,95', 60, 0.12);
     // expansion joints of the slab
     g.strokeStyle = 'rgba(25,26,28,0.65)'; g.lineWidth = 3;
@@ -109,17 +112,35 @@ export function createMaterials(maxAniso = 8) {
   });
 
   // concrete (jersey barriers) with a hazard band at the top of the texture
-  const concrete = canvasTexture(256, 256, (g, w, h) => {
+  const concrete = canvasTexture(1024, 1024, (g, w, h) => {
+    g.scale(4, 4); w /= 4; h /= 4;
     g.fillStyle = '#b9b5ad'; g.fillRect(0, 0, w, h);
     noise(g, w, h, 5000, rnd, (v) => (v > 0.5 ? '#d2cec6' : '#8e8a83'), 0.45, 2);
     stains(g, w, h, 8, rnd, '70,68,64', 40, 0.25);
+    // Tie holes and grit in the concrete formwork. Six full stripe repeats per panel.
+    noise(g, w, h, 57000, rnd, (v) => v > 0.5 ? '#f5eee1' : '#564c44', 0.4, 0.45);
+    for (const x of [22, w - 22]) for (const y of [83, h - 26]) {
+      const hole = g.createRadialGradient(x, y, 0.9, x, y, 3.8);
+      hole.addColorStop(0, '#4d4743'); hole.addColorStop(0.55, '#746d69');
+      hole.addColorStop(0.7, '#cfc8bc'); hole.addColorStop(1, 'rgba(170,165,155,0)');
+      g.fillStyle = hole; g.fillRect(x - 4, y - 4, 8, 8);
+    }
     // hazard band
     const bandY = 18, bandH = 46;
     g.save(); g.beginPath(); g.rect(0, bandY, w, bandH); g.clip();
     g.fillStyle = '#f2b51c'; g.fillRect(0, bandY, w, bandH);
     g.fillStyle = '#1b1b1b';
-    for (let x = -bandH; x < w + bandH; x += 40) { g.beginPath(); g.moveTo(x, bandY + bandH); g.lineTo(x + 20, bandY + bandH); g.lineTo(x + 20 + bandH, bandY); g.lineTo(x + bandH, bandY); g.fill(); }
-    noise(g, w, h, 600, rnd, () => '#555', 0.4, 2);
+    for (let i = -2; i < 6; i++) {
+      const x = i * w / 6;
+      g.beginPath(); g.moveTo(x, bandY + bandH); g.lineTo(x + w / 12, bandY + bandH);
+      g.lineTo(x + w / 12 + bandH, bandY); g.lineTo(x + bandH, bandY); g.fill();
+    }
+    noise(g, w, h, 14000, rnd, () => '#b9b5ad', 0.75, 0.85);
+    for (let i = 0; i < 70; i++) {
+      const x = rnd() * w, y = bandY + rnd() * bandH;
+      g.fillStyle = 'rgba(195,188,171,0.64)';
+      g.fillRect(x, y, 1 + rnd() * 12, 0.1 + rnd() * 0.65);
+    }
     g.restore();
     g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(0, h - 10, w, 10);   // dirty foot
   });
@@ -193,12 +214,12 @@ export function createMaterials(maxAniso = 8) {
   [asphalt, steel, skin, concrete, crate, drum, fence, markings, hay, burlap, wood].forEach((t) => { if (t) t.anisotropy = Math.min(8, maxAniso); });
 
   return {
-    ground: new THREE.MeshStandardMaterial({ color: 0xffffff, map: asphalt, roughness: 0.92, metalness: 0 }),
+    ground: new THREE.MeshStandardMaterial({ color: 0xffffff, map: asphalt, bumpMap: asphalt, bumpScale: 0.21, roughness: 0.72, metalness: 0 }),
     markings: new THREE.MeshStandardMaterial({ color: 0xffffff, map: markings, roughness: 0.8, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
-    steel: new THREE.MeshStandardMaterial({ map: steel, vertexColors: true, roughness: 0.62, metalness: 0.35 }),
+    steel: new THREE.MeshStandardMaterial({ map: steel, bumpMap: steel, bumpScale: 0.19, vertexColors: true, roughness: 0.55, metalness: 0.35 }),
     skin: new THREE.MeshStandardMaterial({ map: skin, vertexColors: true, roughness: 0.62, metalness: 0.35 }),
-    concrete: new THREE.MeshStandardMaterial({ map: concrete, vertexColors: true, roughness: 0.9 }),
-    crate: new THREE.MeshStandardMaterial({ map: crate, vertexColors: true, roughness: 0.85 }),
+    concrete: new THREE.MeshStandardMaterial({ map: concrete, bumpMap: concrete, bumpScale: 0.14, vertexColors: true, roughness: 0.9 }),
+    crate: new THREE.MeshStandardMaterial({ map: crate, bumpMap: crate, bumpScale: 0.032, vertexColors: true, roughness: 0.85 }),
     drum: new THREE.MeshStandardMaterial({ map: drum, vertexColors: true, roughness: 0.5, metalness: 0.45 }),
     fence: new THREE.MeshStandardMaterial({ color: 0xb8c0c8, map: fence, transparent: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.6 }),
     post: new THREE.MeshStandardMaterial({ color: 0x6a7078, roughness: 0.5, metalness: 0.6 }),
@@ -209,41 +230,30 @@ export function createMaterials(maxAniso = 8) {
     burlap: new THREE.MeshStandardMaterial({ map: burlap, vertexColors: true, roughness: 0.95 }),
     wood: new THREE.MeshStandardMaterial({ map: wood, vertexColors: true, roughness: 0.85 }),
     signs: new THREE.MeshStandardMaterial({ map: signAtlas(), transparent: true, alphaTest: 0.3, roughness: 0.7, emissive: 0xffffff, emissiveIntensity: 0.06, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
+    port: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
     lampHead: new THREE.MeshBasicMaterial({ color: 0xffd9a0 }),
     sky: new THREE.MeshBasicMaterial({ map: sky, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false }),
-    gunMetal: new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.45, metalness: 0.6 }),
-    gunPolymer: new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.8, metalness: 0.1 }),
+    gunMetal: new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.36, metalness: 0.66 }),
+    gunPolymer: new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.72, metalness: 0.1 }),
     hopper: new THREE.MeshStandardMaterial({ color: 0x1d2a3a, roughness: 0.3, metalness: 0.1, transparent: true, opacity: 0.85 }),
   };
 }
 
-// Dusk sky: deep blue zenith -> warm horizon glow, low sun, a few streaky clouds.
+// Sunset behind the dock cranes. Keep the sky disc and its shadow direction in sync.
 function skyTexture() {
-  return canvasTexture(1024, 512, (g, w, h) => {
+  return canvasTexture(2048, 1024, (g, w, h) => {
     const gr = g.createLinearGradient(0, 0, 0, h);
-    gr.addColorStop(0, '#0d1830');
-    gr.addColorStop(0.32, '#24365a');
-    gr.addColorStop(0.47, '#6b6f8a');
-    gr.addColorStop(0.5, '#e0956a');
-    gr.addColorStop(0.53, '#7a6a70');
+    gr.addColorStop(0, '#132044');
+    gr.addColorStop(0.28, '#485588');
+    gr.addColorStop(0.39, '#b2819c');
+    gr.addColorStop(0.45, '#ffab79');
+    gr.addColorStop(0.5, '#ffdc9e');
+    gr.addColorStop(0.56, '#936b78');
     gr.addColorStop(1, '#1c1f27');
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
-    // sun glow (u = 0.62 -> matches the key light direction)
-    const sx = w * 0.62, sy = h * 0.485;
-    const sg = g.createRadialGradient(sx, sy, 2, sx, sy, 220);
-    sg.addColorStop(0, 'rgba(255,225,170,1)'); sg.addColorStop(0.05, 'rgba(255,190,120,0.9)');
-    sg.addColorStop(0.3, 'rgba(255,140,80,0.25)'); sg.addColorStop(1, 'rgba(255,120,60,0)');
-    g.fillStyle = sg; g.fillRect(0, 0, w, h);
-    // clouds
-    const rnd = lcg(31);
-    for (let i = 0; i < 26; i++) {
-      const y = h * (0.18 + rnd() * 0.26), x = rnd() * w, len = 80 + rnd() * 260, th = 4 + rnd() * 10;
-      const cg = g.createLinearGradient(x, 0, x + len, 0);
-      const warm = y > h * 0.34;
-      const c = warm ? '255,170,130' : '150,170,210';
-      cg.addColorStop(0, `rgba(${c},0)`); cg.addColorStop(0.5, `rgba(${c},${0.12 + rnd() * 0.18})`); cg.addColorStop(1, `rgba(${c},0)`);
-      g.fillStyle = cg; g.fillRect(x, y, len, th);
-    }
+    cloudSky(g, w, h, YARD_SUN, {
+      seed: 86, shade: [82, 71, 119], light: [255, 190, 152], cover: 0.505, stretch: 3.4, radius: 0.019,
+    });
   }, { repeat: false });
 }
 

@@ -10,11 +10,13 @@ import { segmentAABB } from '../core/math.js';
 //          dir?, cone? [cos outer, cos inner] (spot lamp: light only inside the cone around dir) }],
 // boxes: occluder boxes (light is blocked by them)
 // ao(x, y, z, nx, ny, nz) -> 0..1, extra(x, y, z, nx, ny, nz, out Color) adds light (e.g. wet sheen)
-export function bakeLight(geo, { lamps = [], boxes = [], ao = () => 1, extra = null } = {}) {
-  const pos = geo.attributes.position, nor = geo.attributes.normal;
-  const n = pos.count;
-  const out = new Float32Array(n * 4);
-  const L = lamps.map((l) => {
+// Lamp and blocker arrays stay fixed during a static map bake. Keep the
+// preparation local to that build so changing arenas releases the cache.
+const prepared = new WeakMap();
+function prepareLamps(context, lamps, boxes) {
+  const cached = prepared.get(context);
+  if (cached && cached.lamps === lamps && cached.boxes === boxes && cached.count === lamps.length) return cached.list;
+  const list = lamps.map((l) => {
     const c = new THREE.Color(l.color);
     const r = l.range;
     const near = l.los === false ? [] : boxes.filter((b) => b.max.x > l.pos.x - r && b.min.x < l.pos.x + r && b.max.z > l.pos.z - r && b.min.z < l.pos.z + r && b.max.y > l.pos.y - r && b.min.y < l.pos.y + r);
@@ -22,6 +24,16 @@ export function bakeLight(geo, { lamps = [], boxes = [], ao = () => 1, extra = n
     const cone = l.cone || [0, 1];
     return { p: l.pos, c, power: l.power, r, near, wrap: l.wrap ?? 0.3, k: l.k ?? 0.6, aoScale: l.aoScale ?? 0, dir: l.dir || null, co: cone[0], ci: cone[1] };
   });
+  prepared.set(context, { lamps, boxes, count: lamps.length, list });
+  return list;
+}
+
+export function bakeLight(geo, context = {}) {
+  const { lamps = [], boxes = [], ao = () => 1, extra = null } = context;
+  const pos = geo.attributes.position, nor = geo.attributes.normal;
+  const n = pos.count;
+  const out = new Float32Array(n * 4);
+  const L = prepareLamps(context, lamps, boxes);
   const a = new THREE.Vector3(), s = new THREE.Vector3(), cache = new Map(), col = new THREE.Color();
   for (let i = 0; i < n; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
@@ -79,7 +91,8 @@ export function bakedMaterial(material, gain = 1) {
     sh.uniforms.bakeGain = { value: gain };
     sh.vertexShader = 'attribute vec4 aLight;\nvarying vec4 vLight;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vLight = aLight;');
     sh.fragmentShader = 'uniform float bakeGain;\nvarying vec4 vLight;\n' + sh.fragmentShader.replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
-  irradiance = irradiance * vLight.a + vLight.rgb * bakeGain;`);
+  float cavity = clamp(vLight.a, 0.0, 1.0);
+  irradiance = irradiance * cavity * mix(0.74, 1.0, cavity) + vLight.rgb * bakeGain;`);
   };
   material.customProgramCacheKey = () => `baked1|${prevKey.call(material)}`;
   material.needsUpdate = true;

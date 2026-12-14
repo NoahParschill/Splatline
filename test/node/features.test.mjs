@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { packCmd, applyCmd } from '../../src/net/Protocol.js';
 import { Sim } from '../../src/core/Sim.js';
 import { TICK_DT } from '../../src/core/Loop.js';
 import { ACTOR } from '../../src/actor/Actor.js';
@@ -50,6 +51,23 @@ test('sprint is faster than running, slide is faster still and lowers the eye', 
   run(sim, 60);
   assert.equal(me.slide, null, 'slide ends on its own');
   assert.ok(speed(me) < sprintSpeed, 'slide decelerates into a crouch');
+});
+
+test('touch: walking into a ledge climbs automatically, including after network transfer', () => {
+  const sim = frozenSim();
+  const me = sim.players[0];
+  place(me, 4.8, 6.4);
+  const cmd = sim.humanCmd;
+  applyCmd(cmd, packCmd({ moveY: 1, autoClimb: true, aim: true }));
+  run(sim, 20);
+  assert.ok(me.mantleProbe && !me.mantle);
+  applyCmd(cmd, packCmd({ moveY: 1, autoClimb: true }));
+  run(sim, 1);
+  assert.ok(me.mantle);
+  applyCmd(cmd, packCmd({}));
+  assert.equal(cmd.autoClimb, false);
+  run(sim, 50);
+  assert.ok(Math.abs(me.pos.y - 1.2) < .05);
 });
 
 test('mantle: crate, then the fort roof; refuses a tall wall', () => {
@@ -153,7 +171,7 @@ test('grenade does not paint through cover', () => {
   const [me, bot] = sim.players;
   // bot hides inside the fort's container tunnel (wall at z 4.48..4.6); grenade bursts 0.7 m outside it,
   // 1.9 m from the bot (inside the core radius)
-  place(me, 0, 9); place(bot, 0, 3.4);
+  place(me, 0, 12); place(bot, 0, 3.4); // keep the thrower outside the burst
   let elim = null;
   sim.events.on('elimination', (e) => { elim = e; });
   sim.grenades.spawn(me, new THREE.Vector3(0, 0.3, 5.3), new THREE.Vector3(0, 0, 0));

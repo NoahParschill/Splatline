@@ -116,13 +116,13 @@ export class Occluders {
     this._walk(p0, p1, (b, tEnter) => {
       if (tEnter > best + 1e-9) return true;   // every box left starts further along than the hit
       if (b.off) return false;
-      const t = segmentAABB(p0, p1, b.min, b.max);
+      const t = segmentBox(p0, p1, b);
       if (t >= 0 && (t < best || (t === best && b.id < bestBox.id))) { best = t; bestBox = b; }
       return false;
     });
     for (const b of this.doors) {
       if (b.open) continue;
-      const t = segmentAABB(p0, p1, b.min, b.max);
+      const t = segmentBox(p0, p1, b);
       if (t >= 0 && t < best) { best = t; bestBox = b; }
     }
     if (!bestBox) {
@@ -156,14 +156,14 @@ export class Occluders {
     let seen = true;
     this._walk(a, b, (box) => {
       if (box.off) return false;
-      const t = segmentAABB(a, b, box.min, box.max);
+      const t = segmentBox(a, b, box);
       if (t >= 0 && t < 0.999) { seen = false; return true; }
       return false;
     });
     if (!seen) return false;
     for (const box of this.doors) {
       if (box.open) continue;
-      const t = segmentAABB(a, b, box.min, box.max);
+      const t = segmentBox(a, b, box);
       if (t >= 0 && t < 0.999) return false;
     }
     return true;
@@ -173,9 +173,24 @@ export class Occluders {
   collideCylinder(pos, radius, height) {
     let hit = false;
     for (const b of this.boxes) {
-      if (b.off || pos.y >= b.max.y - 0.05 || pos.y + height <= b.min.y) continue;
-      const cx = Math.max(b.min.x, Math.min(pos.x, b.max.x));
-      const cz = Math.max(b.min.z, Math.min(pos.z, b.max.z));
+      // Touching an underside is vertical contact. Even one ULP of overlap here
+      // would eject the cylinder sideways to the nearest edge of a whole floor.
+      if (b.off || pos.y >= b.max.y - 0.05 || pos.y + height <= b.min.y + 1e-6) continue;
+      let x0 = b.min.x, x1 = b.max.x, z0 = b.min.z, z1 = b.max.z;
+      if (b.slope) {
+        // Only the strip intersecting this player's vertical span is solid.
+        const { axis, pitch, eave, thickness } = b.slope;
+        const edge = pitch > 0 ? b.min[axis] : b.max[axis];
+        const a = edge + (pos.y + .05 - eave) / pitch;
+        const c = edge + (pos.y + height + thickness - eave) / pitch;
+        const lo = Math.max(b.min[axis], Math.min(a,c));
+        const hi = Math.min(b.max[axis], Math.max(a,c));
+        if (lo >= hi) continue;
+        if (axis === 'x') { x0 = lo; x1 = hi; }
+        else { z0 = lo; z1 = hi; }
+      }
+      const cx = Math.max(x0, Math.min(pos.x, x1));
+      const cz = Math.max(z0, Math.min(pos.z, z1));
       let dx = pos.x - cx, dz = pos.z - cz;
       const d2 = dx * dx + dz * dz;
       if (d2 >= radius * radius) continue;
@@ -186,10 +201,10 @@ export class Occluders {
         pos.z = cz + (dz / d) * radius;
       } else {
         // centre inside box: push out along the shallowest axis
-        const pen = [pos.x - b.min.x, b.max.x - pos.x, pos.z - b.min.z, b.max.z - pos.z];
+        const pen = [pos.x - x0, x1 - pos.x, pos.z - z0, z1 - pos.z];
         const i = pen.indexOf(Math.min(...pen));
-        if (i === 0) pos.x = b.min.x - radius; else if (i === 1) pos.x = b.max.x + radius;
-        else if (i === 2) pos.z = b.min.z - radius; else pos.z = b.max.z + radius;
+        if (i === 0) pos.x = x0 - radius; else if (i === 1) pos.x = x1 + radius;
+        else if (i === 2) pos.z = z0 - radius; else pos.z = z1 + radius;
       }
     }
     const bd = this.bounds;
@@ -200,12 +215,22 @@ export class Occluders {
 
   // Highest box top under a disc of radius r at (x,z) that is not above `maxY` (+ step tolerance).
   // Lets actors stand on cover they climbed. Ground = 0.
-  supportHeight(x, z, r, maxY) {
+  supportHeight(x, z, r, maxY, stepLimit = 0) {
     let h = 0;
     for (const p of this.pits) if (p.open && x > p.x0 && x < p.x1 && z > p.z0 && z < p.z1) h = -p.depth;
     for (const b of this.boxes) {
-      if (b.off || b.max.y > maxY + 0.06 || b.max.y <= h) continue;
-      if (x > b.min.x - r && x < b.max.x + r && z > b.min.z - r && z < b.max.z + r) h = b.max.y;
+      if (b.off || b.max.y <= h) continue;
+      const top = b.slope ? roofHeight(b, x, z, r) : b.max.y;
+      if (top <= h) continue;
+      if (stepLimit) {
+        if (top >= maxY + stepLimit) continue;
+        const dx = Math.max(b.min.x - x, 0, x - b.max.x);
+        const dz = Math.max(b.min.z - z, 0, z - b.max.z);
+        if (dx * dx + dz * dz < r * r) h = top;
+        continue;
+      }
+      if (top > maxY + 0.06) continue;
+      if (x > b.min.x - r && x < b.max.x + r && z > b.min.z - r && z < b.max.z + r) h = top;
     }
     return h;
   }
@@ -214,8 +239,11 @@ export class Occluders {
   ceilingAbove(x, z, r, y) {
     let c = Infinity;
     for (const b of this.boxes) {
-      if (b.off || b.min.y < y || b.min.y >= c) continue;
-      if (x > b.min.x - r && x < b.max.x + r && z > b.min.z - r && z < b.max.z + r) c = b.min.y;
+      if (b.off || b.min.y >= c || (b.min.y < y && !b.slope)) continue;
+      if (x > b.min.x - r && x < b.max.x + r && z > b.min.z - r && z < b.max.z + r) {
+        const underside = b.slope ? Math.max(b.min.y, roofHeight(b, x, z, -r) - b.slope.thickness) : b.min.y;
+        if (underside >= y && underside < c) c = underside;
+      }
     }
     return c;
   }
@@ -223,7 +251,9 @@ export class Occluders {
   // Is there room for a standing cylinder at (x, y, z)? (no box overlaps it above y)
   clearAt(x, y, z, r, height) {
     for (const b of this.boxes) {
-      if (b.off || b.max.y <= y + 0.05 || b.min.y >= y + height) continue;
+      if (b.off || b.max.y <= y + 0.05 || b.min.y + 1e-6 >= y + height) continue;
+      if (b.slope && (roofHeight(b, x, z, r) <= y + .05 ||
+          roofHeight(b, x, z, -r) - b.slope.thickness >= y + height)) continue;
       if (x > b.min.x - r && x < b.max.x + r && z > b.min.z - r && z < b.max.z + r) return false;
     }
     const bd = this.bounds;
@@ -235,14 +265,50 @@ export class Occluders {
   // passages and pit walls (it closes and opens the passage cells itself).
   blocked(x, z, r = 0, maxY = 1.95, noGates = false) {
     for (const b of this.boxes) {
-      if (b.off || b.min.y > maxY || (noGates && b.gate)) continue;
+      if (b.off || b.min.y > maxY || (noGates && (b.gate || b.walkableDeck))) continue;
       if (x > b.min.x - r && x < b.max.x + r && z > b.min.z - r && z < b.max.z + r) return true;
     }
     return false;
   }
 }
 
+// The grid still sees an AABB. Clip its entry point to the two inclined
+// planes of a roof panel, or just the top plane for a triangular gable.
+function roofHeight(b, x, z, offset = 0) {
+  const { axis, pitch } = b.slope;
+  const u = (axis === 'x' ? x : z) + Math.sign(pitch) * offset;
+  const start = pitch > 0 ? b.min[axis] : b.max[axis];
+  return Math.min(b.max.y, b.slope.eave + Math.max(0, pitch * (u - start)));
+}
+
+function segmentBox(a, c, b) {
+  const entry = segmentAABB(a, c, b.min, b.max);
+  if (entry < 0 || !b.slope) return entry;
+  const { axis, pitch, eave, thickness } = b.slope;
+  const edge = pitch > 0 ? b.min[axis] : b.max[axis];
+  const h = a.y - eave - pitch * (a[axis] - edge);
+  const dh = c.y - a.y - pitch * (c[axis] - a[axis]);
+  const gap = h + entry * dh;
+  if (gap <= 0 && gap >= -thickness) return entry;
+  if (gap > 0 ? dh >= 0 : dh <= 0) return -1;
+  const t = ((gap > 0 ? 0 : -thickness) - h) / dh;
+  if (t > 1 || t < entry) return -1;
+  for (const k of ['x','y','z']) {
+    const u = a[k] + t * (c[k] - a[k]);
+    if (u < b.min[k] - 1e-8 || u > b.max[k] + 1e-8) return -1;
+  }
+  return t;
+}
+
 function boxNormal(b, p) {
+  if (b.slope) {
+    const gap = roofHeight(b, p.x, p.z) - p.y;
+    if (gap < 1e-4 || Math.abs(gap - b.slope.thickness) < 1e-4) {
+      const n = new THREE.Vector3(0, 1, 0);
+      n[b.slope.axis] = -b.slope.pitch;
+      return n.normalize().multiplyScalar(gap < 1e-4 ? 1 : -1);
+    }
+  }
   const e = 1e-3;
   if (Math.abs(p.x - b.min.x) < e) return new THREE.Vector3(-1, 0, 0);
   if (Math.abs(p.x - b.max.x) < e) return new THREE.Vector3(1, 0, 0);

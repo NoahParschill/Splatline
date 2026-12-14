@@ -30,7 +30,7 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 const r2 = (v) => Math.round(v * 100) / 100;
 
 // ---- commands -------------------------------------------------------------------------------
-const CMD_BITS = ['fire', 'aim', 'crouch', 'sprint', 'slide', 'jump', 'reload', 'grenade', 'nextWeapon', 'fly', 'leanL', 'leanR', 'lefty', 'flash', 'head', 'laser'];
+const CMD_BITS = ['fire', 'aim', 'crouch', 'sprint', 'slide', 'jump', 'reload', 'grenade', 'nextWeapon', 'fly', 'leanL', 'leanR', 'lefty', 'flash', 'head', 'laser', 'scan', 'drone', 'rain', 'intercept', 'autoClimb'];
 
 export function packCmd(c) {
   let b = 0;
@@ -44,7 +44,7 @@ export function applyCmd(target, p) {
   target.moveX = p[0]; target.moveY = p[1]; target.yaw = p[2]; target.pitch = p[3];
   CMD_BITS.forEach((k, i) => {
     const on = !!(p[4] & (1 << i));
-    if (['slide', 'jump', 'reload', 'grenade', 'nextWeapon'].includes(k)) { if (on) target[k] = true; } else target[k] = on;
+    if (['slide', 'jump', 'reload', 'grenade', 'nextWeapon', 'scan', 'drone', 'rain', 'intercept'].includes(k)) { if (on) target[k] = true; } else target[k] = on;
   });
   if (p[5] >= 0) target.weaponSlot = p[5];
   if (p[6] >= 0 && p[6] < NADES.length) target.nadeType = p[6];
@@ -95,7 +95,8 @@ export function snapshotOf(sim, acks = null) {
     t: 'snap', tick: sim.tick, time: r3(t), round: pts.round, roundT: r2(t - sim.roundStartTime),
     p: players, acks,
     pk: sim.pickups ? sim.pickups.list.map((k) => [r2(k.pos.x), r2(k.pos.z), k.type ? POWERUPS.indexOf(k.type) : -1, r2(Math.max(0, k.readyAt - t)), sim.pickups.enabled ? 1 : 0, r2(k.pos.y)]) : null,
-    hm: sim.hitMode,
+    hm: sim.hitMode, drops: sim.streaks?.effects.length ? sim.streaks.pack(t) : undefined,
+    kayak: sim.kayak?.pack(t),
     sec: sim.secrets ? sim.secrets.pack(t) : undefined,   // switches / passages / traps of the map (world/Secrets.js)
     sc: { score: pts.score, kills: pts.kills, rounds: pts.rounds, winner: pts.winner, target: pts.target, feed: pts.feed.slice(-5).map((f) => [f.t, f.shooter, f.target, f.zone]) },
   };
@@ -117,6 +118,7 @@ export const vec = (a) => new THREE.Vector3(a[0], a[1], a[2]);
 // the clients do not need.
 export function packEvent(type, e) {
   switch (type) {
+    case 'paintDrop': return { k:type, o:e.owner.id, p:v3(e.pos), kind:e.kind };
     case 'shot': {   // x: directions of the other pellets of a shotgun shell
       const m = { k: type, o: e.actor.id, p: v3(e.origin), d: v3(e.dir), s: r2(e.ball.vel.length()), w: e.actor.weaponId };
       if (e.extra && e.extra.length) m.x = e.extra.map((p) => v3(p.dir));

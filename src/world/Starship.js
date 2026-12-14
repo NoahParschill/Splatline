@@ -391,6 +391,10 @@ function pot(K, x, z, h = 1.25) {
 function bench(K, x0, z0, x1, z1) {
   K.solid([x0, 0, z0], [x1, 0.55, z1], 'low');
   if (!K.view) return;
+  const w = x1 - x0, d = z1 - z0;
+  if (K.model('detail_bench', (x0 + x1) / 2, 0, (z0 + z1) / 2, {
+    seat: ['fabric', 0x783e3a], piping: ['fabric', 0xb6785a], base: ['metal', 0x453b34],
+  }, w < d ? Math.PI / 2 : 0, [Math.max(w, d), 1, Math.min(w, d)])) return;
   K.box([x0, 0.4, z0], [x1, 0.55, z1], 'fabric', 0x6a3a36, { solid: false });
   K.box([x0 + 0.1, 0, z0 + 0.1], [x1 - 0.1, 0.4, z1 - 0.1], 'metal', 0x3a2f24, { solid: false });
 }
@@ -465,7 +469,7 @@ function bridge(K) {
   lamp(K, 0, 1.2, 23.2, TEAM[K.team], 1.2, 9);
   lamp(K, 0, 3.4, 22.7, 0x86b8dc, 0.7, 8);   // cool fill at the viewer so the palette stays TNG
   K.geo('glow', colored(boxAt([-3.3, 0.14, 21.54], [3.3, 0.19, 21.58]), 0x4f8fb8));
-  K.geo('glow', colored(new THREE.RingGeometry(3.94, 3.98, 64).rotateX(Math.PI / 2).translate(0, 0.012, 19.6), 0x2f5f80));
+  K.geo('glow', colored(new THREE.RingGeometry(3.94, 3.98, 64).rotateX(-Math.PI / 2).translate(0, 0.012, 19.6), K.team ? 0xb46049 : 0x487da4));
   label(K, LABEL.halcyon, 5, 0.85, 0, 5.15, 23.38, 0, -1);
   label(K, K.team ? LABEL.bravo : LABEL.alpha, 3.2, 0.9, -12.6, 4.2, 15.62, 0, 1);
   label(K, LABEL.bridge, 3.2, 0.9, 12.6, 4.2, 15.62, 0, 1);
@@ -554,10 +558,8 @@ function atrium(K) {   // x -16..16, z 0..9.4 (the core is added once, see layou
   K.box([12.8, 0, 6.6], [14.6, 1.7, 7.4], 'metal', 0x2a2218, { solid: false });
   K.geo('glow', colored(face([12.95, 0.9, 6.59], [14.45, 0.9, 6.59], [14.45, 1.55, 6.59], [12.95, 1.55, 6.59], [0, 0, -1]), LC.amber));
   lcarsPanel(K, 13.7, 1.72, 7.42, 1.1, 0.2, 0, 1, 4);
-  // warp-core presentation: a hazard ring, four status consoles on the base and LCARS boards
-  K.geo('glow', colored(new THREE.RingGeometry(2.7, 3.05, 64).rotateX(Math.PI / 2).translate(0, 0.015, 0), 0x8a5a10));
-  K.geo('metal', colored(new THREE.RingGeometry(2.55, 2.7, 64).rotateX(Math.PI / 2).translate(0, 0.02, 0), 0x8a7659));
-  for (const [nx, nz, x, z] of [[0, 1, 0, 2.8], [1, 0, 2.8, 0], [-1, 0, -2.8, 0]]) {
+  // Two consoles per half. The central reactor and its deck rings are built once in layout().
+  for (const [nx, nz, x, z] of [[0, 1, 0, 2.8], [1, 0, 2.8, 0]]) {
     K.geo('metal', colored(boxAt([x - 0.08, 0.55, z - 0.08], [x + 0.08, 1.12, z + 0.08]), 0x2a2218));
     lcarsPanel(K, x, 1.34, z, 0.75, 0.42, nx, nz, 5);
   }
@@ -567,10 +569,31 @@ function atrium(K) {   // x -16..16, z 0..9.4 (the core is added once, see layou
   for (const x of [-11, 11]) { K.geo('glow', colored(boxAt([x - 2, 6.42, 4.2], [x + 2, 6.47, 5.4]), WARM)); lamp(K, x, 5.8, 4.8, WARM, 2.4, 13); }
   K.geo('glow', colored(boxAt([-2.8, 6.4, 2.3], [2.8, 6.46, 2.6]), LC.amber));
   K.geo('ceiling', colored(worldUV(face([-1.8, 4, 9.4], [1.8, 4, 9.4], [1.8, 4, 15.2], [-1.8, 4, 15.2], [0, -1, 0]), 3), CEIL));
-  K.geo('glow', colored(boxAt([-0.3, 3.94, 10.2], [0.3, 3.98, 14.4]), WARM));
+  // Recessed ceiling panels between the corridor's chamfered bulkheads.
+  const arch = [9.56, 12.02, 15.04];
+  for (const z of arch) {
+    K.geo('metal', colored(boxAt([-1.28, 3.78, z - 0.1], [1.28, 4, z + 0.1]), GRAPHITE));
+    for (const s of [-1, 1]) {
+      K.geo('metal', colored(new THREE.BoxGeometry(1.0, 0.16, 0.2).rotateZ(-s * Math.PI / 4).translate(s * 1.53, 3.53, z), GRAPHITE));
+      K.geo('glow', colored(new THREE.BoxGeometry(0.61, 0.018, 0.08).rotateZ(-s * Math.PI / 4).translate(s * 1.455, 3.455, z), LC.blue));
+    }
+  }
+  for (let i = 1; i < arch.length; i++) {
+    const z0 = arch[i - 1] + 0.13, z1 = arch[i] - 0.13;
+    K.geo('metal', colored(boxAt([-0.47, 3.92, z0], [0.47, 4, z1]), GRAPHITE));
+    K.geo('glow', colored(boxAt([-0.4, 3.905, z0 + 0.08], [0.4, 3.92, z1 - 0.08]), 0xffe6bf));
+  }
+  for (const s of [-1, 1]) {
+    const accent = K.team ? 0xfa8868 : 0x69bee9;
+    K.geo('glow', colored(boxAt([s * 1.75 - 0.01, 0.13, 9.4], [s * 1.75 + 0.01, 0.17, 15.2]), accent));
+    for (const [x, w, col] of [[1.24, 0.16, 0x6a594a], [1.08, 0.035, 0xdab481]]) {
+      const strip = new THREE.PlaneGeometry(w, 6, 1, 12).rotateX(-Math.PI / 2).translate(s * x, 0.01, 12.3);
+      K.geo('floor', colored(worldUV(strip, 3), col));
+    }
+  }
   lamp(K, 0, 3.5, 12.3, WARM, 1.3, 6);
   label(K, LABEL.atrium, 2.4, 0.66, 0, 3.45, 9.0 - 0.01, 0, -1);
-  label(K, LABEL.deck, 1.8, 0.5, -1.79, 2.2, 12.3, 1, 0);
+  label(K, LABEL.deck, 1.8, 0.45, -1.76, 2.7, 12.3, 1, 0);
 }
 
 function promenades(K) {
@@ -653,7 +676,12 @@ function layout(K) {
       for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; K.geo('metal', colored(at(new THREE.BoxGeometry(0.12, 5.5, 0.12), Math.cos(a) * 1.97, 3.3, Math.sin(a) * 1.97), 0x8a7659)); }
     }
     K.geo('glass', colored(at(new THREE.CylinderGeometry(1.95, 1.95, 5.5, 32, 1, true), 0, 3.3, 0), 0x9ad8ff));
-    K.geo('glow', colored(new THREE.RingGeometry(2.6, 2.75, 48).rotateX(Math.PI / 2).translate(0, 0.012, 0), darken(CORE, 0.45)));
+    // Thin cyan inner edge and a segmented amber safety band, facing up toward the deck.
+    K.geo('glow', colored(new THREE.RingGeometry(2.55, 2.63, 64).rotateX(-Math.PI / 2).translate(0, 0.013, 0), darken(CORE, 0.45)));
+    for (let i = 0; i < 32; i++) {
+      const arc = new THREE.RingGeometry(2.91, 3.08, 3, 1, i * Math.PI / 16 + 0.024, 0.148);
+      K.geo('glow', colored(arc.rotateX(-Math.PI / 2).translate(0, 0.013, 0), i % 4 ? 0xa2652e : LC.amber));
+    }
     for (const y of [0.75, 1.55, 2.35, 3.15, 3.95, 4.75, 5.55]) K.geo('glow', colored(new THREE.TorusGeometry(1.98, 0.028, 5, 40).rotateX(Math.PI / 2).translate(0, y, 0), y === 0.75 || y === 5.55 ? LC.orange : CORE));
     for (let i = 0; i < 4; i++) {
       const a = i * Math.PI / 2 + Math.PI / 4;
@@ -747,7 +775,11 @@ export function buildStarshipView(arena) {
   const lights = new THREE.InstancedMesh(new THREE.BoxGeometry(0.34, 0.08, 0.03), M.doorLight, K.doorLights.length);
   lights.frustumCulled = false;
   const tmp = new THREE.Object3D(), col = new THREE.Color();
-  K.doorLights.forEach((p, i) => { tmp.position.copy(p); tmp.rotation.set(0, 0, 0); tmp.scale.set(1, 1, 1); tmp.updateMatrix(); lights.setMatrixAt(i, tmp.matrix); lights.setColorAt(i, col.setHex(0xff4030)); });
+  K.doorLights.forEach((p, i) => {
+    tmp.position.copy(p);
+    tmp.rotation.set(0, D[Math.floor(i / 2)].alongX ? 0 : Math.PI / 2, 0);
+    tmp.updateMatrix(); lights.setMatrixAt(i, tmp.matrix); lights.setColorAt(i, col.setHex(0xff4030));
+  });
   group.add(lights);
   const openK = new Float32Array(D.length);
   const lightOf = D.map((d) => {   // the two status lights of each door (nearest pair)
@@ -886,8 +918,8 @@ export function buildStarshipView(arena) {
   };
   const env = {
     background: 0x020308, fog: { color: 0x0a1020, near: 60, far: 220 }, exposure: 1.22,
-    hemi: { sky: 0xffe9cc, ground: 0x4a3a2a, intensity: 1.15 },
-    sun: { color: 0xf4f8ff, intensity: 1.4, dir: KEY_DIR, dist: 50, box: [-26, 26, 28, -28], near: 10, far: 100, bias: -0.0005, normalBias: 0.04, needsShadow: true },
+    hemi: { sky: 0xfbead4, ground: 0x766c71, intensity: 1.22 },
+    sun: { color: 0xf4f8ff, intensity: 1.4, dir: KEY_DIR, dist: 50, box: [-26, 26, 28, -28], near: 10, far: 100, bias: -0.0005, normalBias: 0.04, needsShadow: true, key: true },
     fill: { color: 0xffc98a, intensity: 0.38, pos: [0, 5, 0] },
     lamps: [
       { pos: new THREE.Vector3(0, 3.2, 3.0), color: CORE, intensity: 14, dist: 12 },

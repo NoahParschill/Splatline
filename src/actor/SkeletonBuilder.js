@@ -196,6 +196,7 @@ export function buildCharacter({ team = 0, color = null, material } = {}) {
   const skeleton = new THREE.Skeleton(bones, inverses);
   mesh.bind(skeleton, new THREE.Matrix4());
   mesh.castShadow = true;
+  mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   mesh.name = `character_${team}`;
 

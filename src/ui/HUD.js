@@ -100,8 +100,9 @@ export class HUD {
   // 'coop' shows team rounds; 'ffa' shows your kills vs the leader's (first to N).
   setMode(mode, roomCode = null) {
     this.mode = mode;
-    this.q('l0').textContent = mode === 'ffa' ? 'YOU' : 'ALPHA';
-    this.q('l1').textContent = mode === 'ffa' ? 'LEADER' : 'BRAVO';
+    this.q('feed').hidden = mode==='undercover';
+    this.q('l0').textContent = mode === 'ffa' ? 'YOU' : mode==='undercover'?'CIVILS':'ALPHA';
+    this.q('l1').textContent = mode === 'ffa' ? 'LEADER' : mode==='undercover'?'TRAITORS':'BRAVO';
     const room = this.q('room');
     room.textContent = roomCode ? `GAME ${roomCode}` : '';
     room.style.display = roomCode ? '' : 'none';
@@ -207,10 +208,10 @@ export class HUD {
     const pw = [];
     if (player.alive) for (const k of ['jetpack', 'rapid'])   // the shield has its own badge (below)
       if (player.power[k] > time) pw.push([k === 'jetpack' && this.weaponStyle === 'wand' ? 'broom' : k, player.power[k] - time]);
-    const key = pw.map(([k, t]) => `${k}${t.toFixed(0)}`).join('|');
+    const key = this.itemTheme?.id + pw.map(([k, t]) => `${k}${t.toFixed(0)}`).join('|');
     if (key !== this._powKey) {
       this._powKey = key;
-      this.q('powers').innerHTML = pw.map(([k, t]) => `<span style="--pc:${POWER_UI[k].color}">${POWER_UI[k].name}<b>${Math.ceil(t)}</b></span>`).join('');
+      this.q('powers').innerHTML = pw.map(([k, t]) => `<span style="--pc:${POWER_UI[k].color}">${this.itemTheme?.[k] ?? POWER_UI[k].name}<b>${Math.ceil(t)}</b></span>`).join('');
     }
     const mk = this.q('marks');
     while (mk.children.length < marks.length) mk.appendChild(document.createElement('div'));
@@ -260,7 +261,7 @@ export class HUD {
     const shEl = this.q('shield');
     shEl.style.display = sh > 0 ? '' : 'none';
     if (sh > 0) {
-      const label = spawnSh ? 'SPAWN SHIELD · ENDS WHEN YOU SHOOT' : 'SHIELD';
+      const label = spawnSh ? 'SPAWN SHIELD · ENDS WHEN YOU SHOOT' : this.itemTheme?.shield ?? 'SHIELD';
       if (shEl.firstChild.textContent !== `${label} `) shEl.firstChild.textContent = `${label} `;
       shEl.querySelector('b').textContent = sh.toFixed(1);
     }
@@ -285,8 +286,8 @@ export class HUD {
       this.q('round').textContent = `FIRST TO ${points.target}`;
     } else {
       // co-op: ALPHA is always your team
-      this.q('r0').textContent = points.rounds[player.team] ?? 0;
-      this.q('r1').textContent = points.rounds[1 - player.team] ?? 0;
+      this.q('r0').textContent = points.rounds[this.mode==='undercover'?0:player.team] ?? 0;
+      this.q('r1').textContent = points.rounds[this.mode==='undercover'?1:1-player.team] ?? 0;
       this.q('round').textContent = `ROUND ${String(points.round).padStart(2, '0')}`;
     }
     const t = Math.max(0, roundTime);
@@ -305,7 +306,7 @@ export class HUD {
       this.q('board').innerHTML = rows.map((p) => {
         const st = p.joining ? 'NEXT' : p.alive ? (p.shielded(time) ? 'SHIELD' : '') : p.downed ? 'DOWN' : 'OUT';
         const tag = p.human && p.id !== me ? ' ●' : '';
-        return `<div class="${p.alive ? '' : 'out'}${p.id === me ? ' me' : ''}"><i style="background:${hex(p.color)}"></i><span>${esc(p.name)}${tag}</span><em>${st}</em><b>${ffa ? points.kills[p.id] ?? 0 : p.stats.eliminations}</b><b>${ffa ? p.stats.deaths : points.score[p.id] ?? 0}</b></div>`;
+        return `<div class="${p.alive ? '' : 'out'}${p.id === me ? ' me' : ''}"><i style="background:${hex(p.color)}"></i><span>${esc(p.name)}${tag}</span><em>${st}</em><b>${this.mode==='undercover'?'—':ffa ? points.kills[p.id] ?? 0 : p.stats.eliminations}</b><b>${this.mode==='undercover'?'—':ffa ? p.stats.deaths : points.score[p.id] ?? 0}</b></div>`;
       }).join('');
     }
     const feedKey = points.feed.length ? `${points.feed.length}:${points.feed[points.feed.length - 1].t}` : '';

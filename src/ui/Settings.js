@@ -16,13 +16,16 @@ export const DEFAULT_SETTINGS = {
   fpsCounter: false,     // small FPS readout in the corner
   fov: 75,               // horizontal-ish field of view of the camera (degrees, vertical in three.js)
   volume: 0.7,
+  musicVolume: 0.65,
   muted: false,
   difficulty: 'normal',
   bots: 1,              // co-op: 1-6 bots (classic: you and your friends against them)
   teamSize: 0,          // co-op: 1-6 players per team (bot teammates fill ALPHA up, BRAVO = bots); 0 = classic
+  caseSize: 6,
   mode: 'coop',          // 'coop' (team vs bots) or 'ffa' (free for all)
   map: 'yard',           // a map id from world/Arena.js MAPS
   hitMode: 'one',        // 'one' = one broken ball and you are out, 'hp' = 100 HP
+  revives: true,
   powerups: true,        // power-up pickups on the maps
   hand: 'right',         // hand that holds one-handed weapons (wands, pulse pistol, blade)
   name: '',              // name shown to other players online

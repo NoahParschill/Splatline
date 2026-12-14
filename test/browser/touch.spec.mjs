@@ -21,7 +21,7 @@ test.describe('mobile touch controls', () => {
     });
     expect(info.visible).toBe(true);
     for (const b of info.btns) { expect(b.w).toBeGreaterThanOrEqual(48); expect(b.h).toBeGreaterThanOrEqual(48); }
-    expect(info.btns.map((b) => b.a).sort()).toEqual(['aim', 'climb', 'crouch', 'fire', 'grenade', 'jump', 'nextWeapon', 'reload', 'slide']);
+    expect(info.btns.map((b) => b.a).sort()).toEqual(['aim', 'crouch', 'fire', 'grenade', 'lights', 'nextWeapon', 'reload']);
     expect(info.touchAction).toBe('none');
     expect(info.viewport).toContain('user-scalable=no');
     expect(info.preset).toBe('high');   // phones start on High as well (Mobile preset selectable in options)

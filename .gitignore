@@ -6,3 +6,4 @@ playwright-report/
 __pycache__/
 .glbregion.mjs
 .claude/worktrees/
+.agent-teams/

@@ -30,10 +30,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Occluders } from './Occluders.js';
-import { SIGN_CELLS, signUV } from './Materials.js';
+import { SIGN_CELLS, signUV, YARD_SUN } from './Materials.js';
 import { PROPS, mirrorProp, buildProp, addPropParts, addCylinder, drumModel } from './Props.js';
 import { fortParts, fortKind, FORT_LIGHTS, FORT_CEIL, SOUTH_COLOR } from './Fort.js';
 import { modelParts } from './ModelLib.js';
+import { portBackdrop } from './Port.js';
+import { dressArena } from './Landmarks.js';
+import { indexBatch } from './StaticMesh.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { setColor, worldUV, unshare, keyBias } from './ViewKit.js';
 import { createDrain, buildDrainView } from './Drain.js';
 import { createPlayroom, buildPlayroomView } from './Playroom.js';
@@ -99,6 +103,7 @@ export function registerMap(meta, create, view = null) {
 export function buildArenaView(arena, mats, opts = {}) {
   const group = (VIEW[arena.map] || buildYardView)(arena, mats, opts);
   group.userData.map = arena.map;
+  dressArena(group, arena);
   return group;
 }
 
@@ -129,6 +134,9 @@ export function arenaShapes() {
   return out;
 }
 
+const yardFinish = s => s.sy >= 2 ? 'steel' :
+  (s.sy <= 1.1 && Math.max(s.sx,s.sz)>3) || Math.max(s.sx,s.sz)>=2.5 ? 'concrete' : 'crate';
+
 function createYard() {
   const occ = new Occluders();
   occ.bounds = { minX: -FIELD.halfX, maxX: FIELD.halfX, minZ: -FIELD.halfZ, maxZ: FIELD.halfZ };
@@ -136,10 +144,10 @@ function createYard() {
   for (const s of shapes) {
     if (s.type === 'prop') { addPropParts(occ, s); continue; }
     if (s.type === 'can') addCylinder(occ, s.x, s.z, s.r, 0, s.sy);
-    else occ.addCentered(s.x, s.z, s.sx, s.sy, s.sz, s.sy <= 1.1 ? 'low' : s.sy < 2 ? 'medium' : 'tall');
+    else occ.addCentered(s.x, s.z, s.sx, s.sy, s.sz, s.sy <= 1.1 ? 'low' : s.sy < 2 ? 'medium' : 'tall').finish = yardFinish(s);
   }
   // The container fort in the middle (tunnels, courtyard, archways; see Fort.js).
-  for (const p of fortParts()) occ.add(new THREE.Vector3(...p.min), new THREE.Vector3(...p.max), fortKind(p));
+  for (const p of fortParts()) occ.add(new THREE.Vector3(...p.min), new THREE.Vector3(...p.max), fortKind(p)).finish = p.part==='step'?'wood':'steel';
   // Perimeter nets (block movement and paint).
   const { halfX: X, halfZ: Z, wallH: H } = FIELD;
   occ.add(new THREE.Vector3(-X - 0.4, 0, -Z - 0.4), new THREE.Vector3(X + 0.4, H, -Z), 'net');
@@ -226,17 +234,27 @@ function buildYardView(arena, mats) {
       buckets.drum.push(g);
       continue;
     }
-    const kind = s.sy >= 2 ? 'steel' : (s.sy <= 1.1 && Math.max(s.sx, s.sz) > 3) || Math.max(s.sx, s.sz) >= 2.5 ? 'concrete' : 'crate';
-    const g = new THREE.BoxGeometry(s.sx, s.sy, s.sz);
+    const kind = yardFinish(s);
+    const g = kind === 'concrete' ? new RoundedBoxGeometry(s.sx, s.sy, s.sz, 1, 0.045)
+      : new THREE.BoxGeometry(s.sx, s.sy, s.sz);
     if (kind === 'crate') {
       crateUV(g, s.sx, s.sy, s.sz);
       const tint = new THREE.Color(side === 0 ? 0xe8e2d6 : 0xf0d8c8).multiplyScalar(0.92 + ((tintIdx++ * 37) % 10) / 100);
       setColor(g, (c, x, y, z, ny) => c.copy(tint).multiplyScalar(ny > 0.5 ? 0.95 : 1));
     } else if (kind === 'concrete') {
-      g.translate(0, s.sy / 2, 0);
-      worldUV(g, 2.2, 2.2, { vFromHeight: s.sy, topV: 0.4 });
-      g.translate(0, -s.sy / 2, 0);
-      setColor(g, (c, x, y, z, ny) => c.setRGB(1, 1, 1).multiplyScalar(ny > 0.5 ? 0.92 : 1));
+      // RoundedBoxGeometry keeps the six BoxGeometry face groups in order.
+      // Choose one projection per face: interpolating across a normal threshold
+      // would smear the warning stripe over the bevel and onto the cap.
+      const { position, uv } = g.attributes;
+      for (let i = 0; i < position.count; i++) {
+        const axis = Math.floor(3 * i / position.count);
+        const u = axis === 0 ? position.getZ(i) : position.getX(i);
+        uv.setXY(i, u / 2.2, axis === 1 ? 0.4 + position.getZ(i) * 0.035 : position.getY(i) / s.sy + 0.5);
+      }
+      setColor(g, (c, x, y, z, ny) => {
+        const foot = THREE.MathUtils.smoothstep(y + s.sy / 2, 0, 0.12);
+        c.setRGB(1, 0.985, 0.96).multiplyScalar((0.58 + 0.42 * foot) * (ny > 0.5 ? 0.92 : 1));
+      });
     } else {
       // containers / steel walls: centre tower gets the yard yellow
       const base = s.x === 0 && s.z === 0 ? new THREE.Color(0xd2a12a) : new THREE.Color(SIDE_TINTS.steel[side][(tintIdx++) % 2]);
@@ -374,6 +392,7 @@ function buildYardView(arena, mats) {
     buckets.steel.push(g.toNonIndexed());
   };
   const D = 9;
+  group.add(portBackdrop(arena.field, mats.port));
   outer(X * 2 + D * 2 + 2, 9, 1, 0, -Z - D, 0x5d6670); outer(X * 2 + D * 2 + 2, 9, 1, 0, Z + D, 0x5d6670);
   outer(1, 9, Z * 2 + D * 2, -X - D, 0, 0x56606a); outer(1, 9, Z * 2 + D * 2, X + D, 0, 0x56606a);
   const stacks = [[-X - 4, -Z - 4, 0x8a3a2a], [X + 4, Z + 4, 0x2a6a7a], [X + 4, -Z - 5, 0x9a6a2a], [-X - 4, Z + 5, 0x3a4f8a], [-12, -Z - 5, 0x6a7a3a], [14, Z + 5, 0x8a3a2a]];
@@ -399,7 +418,7 @@ function buildYardView(arena, mats) {
     const keep = ['position', 'normal', 'uv', ...(mat.vertexColors ? ['color'] : [])];
     for (const g of geos) for (const k of Object.keys(g.attributes)) if (!keep.includes(k)) g.deleteAttribute(k);
     for (const g of geos) unshare(g, keyBias(key));
-    const m = new THREE.Mesh(mergeGeometries(geos), mat);
+    const m = new THREE.Mesh(indexBatch(mergeGeometries(geos)), mat);
     m.name = key;
     m.castShadow = !!opts.cast; m.receiveShadow = opts.receive !== false;
     group.add(m);
@@ -422,12 +441,12 @@ function buildYardView(arena, mats) {
   sky.frustumCulled = false;
   group.add(sky);
 
-  const sunDir = new THREE.Vector3(0.728, 0.42, -0.686).normalize();
+  const sunDir = YARD_SUN;
   const env = {
-    background: 0x1c2230, fog: { color: 0x4b5263, near: 45, far: 160 }, exposure: 1.0,
-    hemi: { sky: 0x8fb0e0, ground: 0x2e2620, intensity: 0.9 },
+    background: 0x594866, fog: { color: 0xc28b8a, near: 14, far: 116 }, exposure: 1.22,
+    hemi: { sky: 0xb7d2ff, ground: 0xad856d, intensity: 1.46 },
     sun: { color: 0xffc38a, intensity: 2.8, dir: sunDir, dist: 70, box: [-42, 42, 34, -34], near: 10, far: 150, bias: -0.0004, normalBias: 0.04 },
-    fill: { color: 0x6f8fd8, intensity: 0.55, pos: [-sunDir.x * 50, 30, -sunDir.z * 50] },
+    fill: { color: 0x99baff, intensity: 0.76, pos: [-sunDir.x * 50, 30, -sunDir.z * 50] },
     lamps: [lampSpots[4], lampSpots[5]].map((p) => ({ pos: p, color: 0xffb468, intensity: 160, dist: 42 })),
   };
   group.userData = { lampSpots, sky, field: arena.field, sunDir, env, paintable: [mats.ground, mats.markings, mats.signs] };

@@ -11,6 +11,19 @@ test.describe('weapon sights (aim down sights)', () => {
   for (const c of CASES) {
     test(`${c.weapon}: ${c.sight} reticle sits on the aim point`, async ({ page }) => {
       await openGame(page);
+      if (c.sight === 'acog') {
+        await page.waitForFunction(() => window.__game.game.renderWarmupPending === false);
+        const warm = await page.evaluate(() => {
+          const { renderer, viewModel: vm } = window.__game.game;
+          const { lens, reticle } = vm.guns.spring.userData.sight;
+          return {
+            drawn: [lens, reticle].every(mesh => !!renderer.properties.get(mesh.material).currentProgram),
+            texture: !!renderer.properties.get(vm.scope.rt.texture).__webglTexture,
+            restored: renderer.getRenderTarget() === null && vm.guns.spring.visible === (vm.current === 'spring'),
+          };
+        });
+        expect(warm).toEqual({ drawn: true, texture: true, restored: true });
+      }
       await page.evaluate(() => { window.__game.game.input.noPointerLock = true; });
       await api(page, 'setAI', [false]);
       await api(page, 'teleport', [0, 0, 9, 0]);

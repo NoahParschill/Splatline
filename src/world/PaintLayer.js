@@ -4,6 +4,7 @@
 // markings and floor signs read the target in their shaders (see apply()), with a glossy finish
 // and a slightly raised edge.
 import * as THREE from 'three';
+import { groundShade } from './GroundShade.js';
 
 const BATCH = 512;
 
@@ -109,6 +110,7 @@ export class PaintLayer {
     const w = rect.maxX - rect.minX, d = rect.maxZ - rect.minZ;
     this.uniforms = {
       paintMap: { value: null },
+      groundShade: { value: null },
       paintRect: { value: new THREE.Vector4(rect.minX, rect.minZ, 1 / w, 1 / d) },
       paintTexel: { value: new THREE.Vector2() },
     };
@@ -175,7 +177,11 @@ export class PaintLayer {
   }
 
   // Another map: the paint covers a new floor rectangle (and starts empty).
-  setRect(rect) {
+  setRect(rect, boxes = []) {
+    // Maps of equal size share the paint target, but their footprints always differ.
+    const shade = this.uniforms.groundShade;
+    shade.value?.dispose();
+    shade.value = groundShade(rect, boxes);
     const r = this.rect;
     if (r.minX === rect.minX && r.maxX === rect.maxX && r.minZ === rect.minZ && r.maxZ === rect.maxZ) { this.clear(); return; }
     this.rect = rect;
@@ -217,7 +223,14 @@ export class PaintLayer {
 
   // Draw everything queued since the last frame (call once per frame before the main render).
   flush() {
-    if (this.needsClear) { this.needsClear = false; this._draw(this.rt, new THREE.Scene(), true); }
+    if (this.needsClear) {
+      this.needsClear = false;
+      // Upload the atlas and prepare the stamp shader with a zero-area instance.
+      this.aSize.array.fill(0, 0, 2);
+      this.aSize.needsUpdate = true;
+      this.stampMesh.geometry.instanceCount = 1;
+      this._draw(this.rt, this.stampScene, true);
+    }
     const q = this.queue;
     for (let start = 0; start < q.length; start += BATCH * 7) {
       const n = Math.min(BATCH, (q.length - start) / 7);
@@ -271,6 +284,7 @@ export class PaintLayer {
     material.onBeforeCompile = (sh, r) => {
       prev.call(material, sh, r);
       sh.uniforms.paintMap = u.paintMap;
+      sh.uniforms.groundShade = u.groundShade;
       sh.uniforms.paintRect = u.paintRect;
       sh.uniforms.paintTexel = u.paintTexel;
       sh.vertexShader = 'varying vec3 vPaintW;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
@@ -279,22 +293,29 @@ export class PaintLayer {
     pw = instanceMatrix * pw;
   #endif
     vPaintW = (modelMatrix * pw).xyz; }`);
-      sh.fragmentShader = 'uniform sampler2D paintMap;\nuniform vec4 paintRect;\nuniform vec2 paintTexel;\nvarying vec3 vPaintW;\n' + sh.fragmentShader
+      sh.fragmentShader = 'uniform sampler2D paintMap, groundShade;\nuniform vec4 paintRect;\nuniform vec2 paintTexel;\nvarying vec3 vPaintW;\n' + sh.fragmentShader
         .replace('#include <color_fragment>', `#include <color_fragment>
   vec2 pUv = (vPaintW.xz - paintRect.xy) * paintRect.zw;
   float pIn = step(0.0, pUv.x) * step(pUv.x, 1.0) * step(0.0, pUv.y) * step(pUv.y, 1.0) * (1.0 - step(0.06, vPaintW.y));
   vec4 pTex = texture2D(paintMap, pUv) * pIn;
-  float pGx = texture2D(paintMap, pUv + vec2(paintTexel.x, 0.0)).a - texture2D(paintMap, pUv - vec2(paintTexel.x, 0.0)).a;
-  float pGz = texture2D(paintMap, pUv + vec2(0.0, paintTexel.y)).a - texture2D(paintMap, pUv - vec2(0.0, paintTexel.y)).a;
-  diffuseColor.rgb = diffuseColor.rgb * (1.0 - pTex.a) + pTex.rgb;`)
+  vec2 paintDx = dFdx(pUv), paintDy = dFdy(pUv);
+  vec2 slope = vec2(0.0);
+  if (pTex.a > 0.002) {
+    vec2 dx = vec2(paintTexel.x, 0.0), dz = vec2(0.0, paintTexel.y);
+    slope.x = textureGrad(paintMap, pUv + dx, paintDx, paintDy).a - textureGrad(paintMap, pUv - dx, paintDx, paintDy).a;
+    slope.y = textureGrad(paintMap, pUv + dz, paintDx, paintDy).a - textureGrad(paintMap, pUv - dz, paintDx, paintDy).a;
+  }
+  diffuseColor.rgb = diffuseColor.rgb * (1.0 - pTex.a) + pTex.rgb;
+  float contact = pIn * (1.0 - smoothstep(0.03, 0.06, abs(vPaintW.y)));
+  diffuseColor.rgb *= mix(1.0, texture2D(groundShade, pUv).r, contact);`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-  roughnessFactor = mix(roughnessFactor, 0.16, pTex.a);`)
+  roughnessFactor = mix(roughnessFactor, 0.21 - 0.08 * min(1.0, dot(slope, slope)), pTex.a);`)
         .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
   metalnessFactor *= 1.0 - pTex.a;`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-  normal = normalize(normal + (viewMatrix * vec4(-pGx, 0.0, -pGz, 0.0)).xyz * 0.9 * pIn);`)
+  normal = normalize(normal + (viewMatrix * vec4(-slope.x, 0.0, -slope.y, 0.0)).xyz * 0.66);`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-  totalEmissiveRadiance += pTex.rgb * 0.07;`);
+  totalEmissiveRadiance += pTex.rgb * 0.095;`);
     };
     material.customProgramCacheKey = () => `groundPaint1|${prevKey.call(material)}`;
     material.needsUpdate = true;
