@@ -16,8 +16,8 @@ export const DEFAULT_SETTINGS = {
   fpsCounter: false,     // small FPS readout in the corner
   fov: 75,               // horizontal-ish field of view of the camera (degrees, vertical in three.js)
   volume: 0.7,
-  musicVolume: 0.65,
   muted: false,
+  music: 0.65,           // volume of the dynamic music (0 = off)
   difficulty: 'normal',
   bots: 1,              // co-op: 1-6 bots (classic: you and your friends against them)
   teamSize: 0,          // co-op: 1-6 players per team (bot teammates fill ALPHA up, BRAVO = bots); 0 = classic
@@ -41,6 +41,10 @@ export function loadSettings(device = 'pc') {
     // first start with separate settings: take over the shared ones saved before
     const raw = (s && (s.getItem(settingsKey(device)) ?? s.getItem(SETTINGS_KEY))) || '{}';
     const out = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    if (out.musicVolume != null) {
+      out.music = out.musicVolume;
+      delete out.musicVolume;
+    }
     out.device = device;
     out.keys = { ...(out.keys || {}) };
     return out;

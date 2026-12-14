@@ -54,6 +54,9 @@ export class Music {
     this.rng=this.composer.rng.fork(7);
     this.volume=.65;
     this.energy=0;
+    this.steps=0;
+    this.notes=0;
+    this.bars=0;
     this.pressure=0;
     this.beat=0;
     this.next=0;
@@ -159,6 +162,7 @@ export class Music {
     });
   }
   voice(at,midi,instrument,peak,attack,decay,channel=1,cents=0){
+    this.notes++;
     const c=this.ctx, osc=c.createOscillator(),gain=c.createGain();
     osc.setPeriodicWave(this.timbre[instrument]);
     osc.frequency.value=hz(midi);
@@ -218,8 +222,9 @@ export class Music {
     const combat=Math.max(0,(e-.34)/.66);
     const half=30/(this.tempo+(this.battleTempo()-this.tempo)*e);
     const down=step===0, off=step===meter/2;
-    this.air.frequency.setTargetAtTime(theme.brightness+e*2900,at,.16);
+    this.air.frequency.setTargetAtTime(Math.min(this.filterLimit??20000,theme.brightness+e*2900),at,.16);
     if(down){
+      this.bars++;
       const chord=haunted?[0,4,7]:[0,2,4,r.pick([6,8])];
       for(const [i,d] of chord.entries()){
         const m=pitch(d);
@@ -278,6 +283,7 @@ export class Music {
       if(step%2===0)this.voice(at,pitch(0)-12,part,.125*k,.009,half*2.3);
     }
     this.beat++;
+    this.steps++;
     return half;
   }
   battleTempo(){

@@ -4,8 +4,9 @@ import { CaseView } from './ui/CaseView.js';
 import { warmEffects } from './perf/WarmEffects.js';
 import { channel } from './world/Kayak.js';
 import { Atmosphere } from './world/Atmosphere.js';
-import { Sim, REVIVE } from './core/Sim.js';
+import { Sim, REVIVE, ROUND_TIME_LIMIT } from './core/Sim.js';
 import { cycleSlot, oneHanded } from './weapon/Guns.js';
+import { ACTOR } from './actor/Actor.js';
 import { Loop, TICK_DT } from './core/Loop.js';
 import { Clock } from './core/Clock.js';
 import { Input } from './core/Input.js';
@@ -13,6 +14,7 @@ import { TouchControls, isTouchDevice } from './core/TouchControls.js';
 import { contactSurface, footSurface } from './core/Surfaces.js';
 import { GameAudio } from './core/Audio.js';
 import { Music } from './core/Music.js';
+import { DynamicMusic } from './core/DynamicMusic.js';
 import { Rng } from './core/Rng.js';
 import { clamp, DEG } from './core/math.js';
 import { buildArenaView, MAPS, MAP_IDS, mapId, isDarkMap } from './world/Arena.js';
@@ -114,12 +116,13 @@ export class Game {
     this.gear = { flash: false, head: false, laser: false };   // weapon light (F), head lamp (H), laser (L)
     this.audio = new GameAudio();
     this.audio.music = new Music(this.audio);
-    this.audio.music.setVolume(this.settings.musicVolume);
     document.addEventListener('visibilitychange',()=>{
       if(document.hidden)this.audio.music.update(0,false);
     });
     this.audio.setVolume(this.settings.volume);
     this.audio.setMuted(this.settings.muted);
+    this.music = new DynamicMusic(this.audio, { lite: this.touch, score: this.audio.music });
+    this.music.setVolume(this.settings.music ?? 0.65);
 
     // --- input / UI
     this.input = new Input();
@@ -140,7 +143,7 @@ export class Game {
     this.touchUI.setScale(this.settings.touchScale);
     if (this.touch) this.hud.setHint(false);
     this.options = new Options(this.ui, {
-      quality: this.quality, input: this.input, touch: this.touchUI, hud: this.hud, audio: this.audio, settings: this.settings, device: this.device,
+      quality: this.quality, input: this.input, touch: this.touchUI, hud: this.hud, audio: this.audio, music: this.music, settings: this.settings, device: this.device,
       onRules: (r) => { if (this.sim?.net) this.sim.configure(r); else this.newMatch(); },
       onFps: (n) => { this.loop.fpsLimit = n; },
       onClose: () => { this.paused = false; this.input.enabled = true; },
@@ -286,6 +289,8 @@ export class Game {
   // Builds the view of the sim's map (if it is not the one shown) with its lights and atmosphere.
   setArena(arena) {
     if (this.arenaView?.userData.map === arena.map) return;
+    this.music.setMap(arena.map, isDarkMap(arena.map));
+    this.musicSense=null;
     if (this.arenaView) { this.scene.remove(this.arenaView); disposeView(this.arenaView); }
     this.arenaView = buildArenaView(arena, this.mats);
     this.scene.add(this.arenaView);
@@ -368,6 +373,7 @@ export class Game {
     const ffa = this.sim.mode === 'ffa';
     const CUE = { wand: 'spell', blaster: 'blaster', pulse: 'pulse' };
     const near = (p, r) => p.distanceToSquared(this.camera.position) < r * r;
+    const music = this.music;
     const paintImpact = (ball,point,surface) => {
       if (!ball || ball.volley?.sounded) return;
       if (ball.volley) ball.volley.sounded = true;
@@ -385,12 +391,17 @@ export class Game {
         const volley=e.ball.volley={sounded:false};
         for(const pellet of e.extra)pellet.ball.volley=volley;
       }
+      if (isMe(e.actor)) music.event('myShot');
+      else if (this.me.alive && e.actor.team !== this.me.team) {
+        const d = e.actor.pos.distanceTo(this.me.pos);
+        if (d < 30) music.event('enemyShot', 1 - d / 30);
+      }
       // muzzle flash: lights the shooter, the weapon and what is around for a moment
       const a = e.actor, f = a.forward(new THREE.Vector3());
       const p = a.eye(new THREE.Vector3()).addScaledVector(f, isMe(a) ? 0.9 : 0.7).add(new THREE.Vector3(0, -0.12, 0));
       if (near(p, 45)) this.flashLights.flash(p, this.weaponStyle === 'gun' ? 0xffc27a : a.color, 9, 7, 0.07);
     });
-    ev.on('swing', (e) => { this.audio.play('bladeSwing', { pos: at(e.actor), gain: isMe(e.actor) ? 0.8 : 1 }); if (e.hit) this.audio.play('bladeHit', { pos: at(e.actor) }); });
+    ev.on('swing', (e) => { if (isMe(e.actor)) music.event('myShot'); this.audio.play('bladeSwing', { pos: at(e.actor), gain: isMe(e.actor) ? 0.8 : 1 }); if (e.hit) this.audio.play('bladeHit', { pos: at(e.actor) }); });
     ev.on('deflect', (e) => {
       this.audio.play(e.clash ? 'bladeClash' : 'deflect', { pos: e.point });
       this.tracers.fading.push({ a: e.point.clone(), b: e.point.clone().addScaledVector(e.dir, 0.7), color: 0xfff0c0, life: 0.22 });
@@ -419,6 +430,9 @@ export class Game {
         this.hud.banner('FRIENDLY FIRE',2.4,'8 S LOCK · NEXT MISTAKE ENDS YOUR ROUND','bad');
         return;
       }
+      if (isMe(e.shooter) && !isMe(e.target)) music.event('kill');
+      if (isMe(e.target)) music.event(e.target.downed ? 'down' : 'out');
+      else if (!ffa && e.target.team === this.me.team) music.event('allyDown');
       if (isMe(e.shooter) && !isMe(e.target)) {
         this.hud.hitMarker(true); this.audio.play('hitmarker'); this.audio.play('elim');
         const k = this.sim.points.kills?.[this.meId] ?? 0;
@@ -439,7 +453,7 @@ export class Game {
       const c = mid(e.trap.min, e.trap.max);
       this.audio.play('creak', { pos: c, gain: 1.6 });
       if (isMe(e.by)) this.hud.banner('TRAP SET', 0.9, 'STAND CLEAR OF THE AREA');
-      else if (this.me.alive && this.me.team !== e.by.team && this.sim.secrets.inArea(e.trap, this.me)) this.hud.banner('WATCH OUT', 0.8, ({pit:'MOVE OFF THE HATCH',fall:'CLEAR THE DROP ZONE',burst:'PAINT BURST',cloud:'SPORE CLOUD'})[e.trap.kind], 'bad');
+      else if (this.me.alive && this.me.team !== e.by.team && this.sim.secrets.inArea(e.trap, this.me)) { music.event('threat'); this.hud.banner('WATCH OUT', 0.8, ({pit:'MOVE OFF THE HATCH',fall:'CLEAR THE DROP ZONE',burst:'PAINT BURST',cloud:'SPORE CLOUD'})[e.trap.kind], 'bad'); }
     });
     ev.on('trapFire', (e) => {
       const c = e.trap.kind === 'fall' ? mid(e.trap.min, e.trap.max) : e.trap.pos.clone();
@@ -451,18 +465,20 @@ export class Game {
       this.fx.burst(e.point, new THREE.Vector3(0, 1, 0), e.shooter.color, 0.6);
       this.audio.play('bounce', { pos: e.point });
       if (isMe(e.shooter) && !isMe(e.target)) { this.hud.hitMarker(false); this.hud.banner('BOUNCE', 0.7, 'BALL DID NOT BREAK'); }
-      if (isMe(e.target)) this.hud.banner('LUCKY', 0.9, 'IT BOUNCED');
+      if (isMe(e.target)) { this.hud.banner('LUCKY', 0.9, 'IT BOUNCED'); music.event('shotAt'); }
     });
     ev.on('shieldBlock', (e) => {
       if(isMe(e.target))this.audio.music.alert(.88);
       this.fx.burst(e.point, new THREE.Vector3(0, 1, 0), 0x9fe8ff, 0.8);
       this.audio.play('shield', { pos: e.point, gain: 0.6 });
+      if (isMe(e.target)) music.event('shotAt');
       if (isMe(e.shooter)) this.hud.banner('SHIELDED', 0.7, 'SPAWN PROTECTION');
     });
     ev.on('roundStart', (e) => {
       if (ffa) this.hud.banner('FREE FOR ALL', 1.8, `FIRST TO ${this.sim.points.target} KILLS`, 'gold');
       else this.hud.banner(`ROUND ${String(e.round).padStart(2, '0')}`, 1.6, 'MATCH LIVE · 5 S SPAWN SHIELD', 'gold');
       this.audio.play('round');
+      music.event('roundStart');
       for (const v of this.views) v?.clearSplats();   // character paint is washed off; the yard keeps its paint
       this.tracers.clear(); this.grenadeView.clear();
       this.envProbe.primed = false;   // refresh all faces at the new spawn
@@ -481,6 +497,7 @@ export class Game {
         return;
       }
       const mine = this.me.team;
+      music.event(e.winner === mine ? 'roundWon' : e.winner === 1 - mine ? 'roundLost' : 'draw');
       this.audio.play(e.winner === mine ? 'victory' : e.winner === 1-mine ? 'defeat' : 'draw');
       if (e.winner === mine) this.hud.banner('ROUND WON', 2.6, mine === 0 ? 'ALPHA TAKES IT' : 'BRAVO TAKES IT', 'good');
       else if (e.winner === 1 - mine) this.hud.banner('ROUND LOST', 2.6, mine === 1 ? 'ALPHA TAKES IT' : 'BRAVO TAKES IT', 'bad');
@@ -488,13 +505,14 @@ export class Game {
     });
     ev.on('matchEnd', (e) => {
       const won = isMe(e.winner);
+      music.event(won ? 'matchWon' : 'matchLost');
       this.hud.banner(won ? 'YOU WIN' : `${e.winner.name.toUpperCase()} WINS`, 5.5, `${this.sim.points.target} KILLS · NEXT MATCH IN 6 S`, won ? 'good' : 'bad');
       this.audio.play(won ? 'victory' : 'defeat');
     });
     ev.on('damage', (e) => {
       if(isMe(e.target))this.audio.music.alert(1);
-      if (isMe(e.shooter) && !isMe(e.target)) { this.hud.hitMarker(false); this.audio.play('hitmarker'); }
-      if (isMe(e.target)) { this.audio.play('hurt'); this.hud.direction(this.angleTo(e.shooter.pos), true); }
+      if (isMe(e.shooter) && !isMe(e.target)) { this.hud.hitMarker(false); this.audio.play('hitmarker'); music.event('myHit'); }
+      if (isMe(e.target)) { this.audio.play('hurt'); music.event('hurt', 0.5 + (e.amount || 0) / 60); this.hud.direction(this.angleTo(e.shooter.pos), true); }
       const view = this.views[e.target.id];
       if (view && e.zone !== 'grenade') this.fx.character(view, e.point, e.shooter.color, { scale: 0.7, blobs: 1 });
     });
@@ -502,7 +520,7 @@ export class Game {
       this.fx.burst(e.point, new THREE.Vector3(0, 1, 0), 0x7ec8ff, 0.8);
       this.audio.play('armorBreak', { pos: e.point });
       if (isMe(e.shooter) && !isMe(e.target)) this.hud.banner('ARMOR', 0.8, 'THEIR ARMOR TOOK IT');
-      if (isMe(e.target)) this.hud.banner('ARMOR BROKEN', 1.2, 'THAT WAS CLOSE', 'bad');
+      if (isMe(e.target)) { this.hud.banner('ARMOR BROKEN', 1.2, 'THAT WAS CLOSE', 'bad'); music.event('hurt', 0.7); }
     });
     ev.on('pickup', (e) => {
       this.audio.play('pickup', { pos: isMe(e.actor) ? null : e.actor.pos });
@@ -515,10 +533,12 @@ export class Game {
     });
     ev.on('revive', (e) => {
       this.audio.play('revive', { pos: isMe(e.actor) ? null : e.actor.pos });
+      if (isMe(e.actor)) music.event('revived');
       if (isMe(e.actor)) this.hud.banner('REVIVED', 1.6, e.by ? `BY ${e.by.name.toUpperCase()}` : '', 'good');
       else if (e.by && isMe(e.by)) this.hud.banner(`${e.actor.name.toUpperCase()} IS BACK`, 1.4, 'REVIVE', 'good');
       this.views[e.actor.id]?.clearSplats();
     });
+    ev.on('bleedOut', (e) => { if (isMe(e.actor)) music.event('out'); });
     ev.on('grenadeThrow', (e) => this.audio.play('grenadeThrow', { pos: at(e.owner) }));
     ev.on('grenadeBounce', (e) => this.audio.play('grenadeBounce', { pos: e.point }));
     ev.on('grenadeBurst', (e) => {
@@ -532,6 +552,8 @@ export class Game {
         for (let i = 0; i < 3; i++) this.fx.burst(e.pos, new THREE.Vector3(0, 1, 0), e.color, 2.2);
       }
       this.audio.play({ splat: 'grenadeBurst', smoke: 'smokePop', flash: 'flashBang', freeze: 'freezeBurst' }[type], { pos: e.pos });
+      const dm = this.me.alive ? e.pos.distanceTo(this.me.pos) : 99;
+      if (dm < 9) music.event('blast', 1 - dm / 9);
     });
   }
 
@@ -727,10 +749,10 @@ export class Game {
     this.loop.start();
     if(!this.audio.muted && this.audio.music.volume)this.audio.unlock();
     // Use the audio clock independently of the 3D frame rate.
-    this.musicTimer ??= window.setInterval(()=>this.updateMusic(),65);
+    this.musicTimer ??= window.setInterval(()=>this.tickScore(),65);
   }
 
-  updateMusic(){
+  tickScore(){
     const {music,ctx}=this.audio;
     if(!ctx || ctx.state!=='running')return;
     const now=ctx.currentTime;
@@ -740,8 +762,12 @@ export class Game {
     const playing=!document.hidden && this.loop.running;
     const sim=this.sim, me=this.me;
     music.select(menu?'menu':sim.map);
+    if(playing && me)this.updateMusic(me,Math.min(dt,.25));
     const active=playing&&!menu&&!this.paused&&!this.loadToken;
-    if(active && music.volume && !this.audio.muted)music.sense(sim,me);
+    if(active && music.volume && !this.audio.muted){
+      music.sense(sim,me);
+      music.alert(Math.min(.76,this.music.director.intensity));
+    }
     const speech=this.caseView?.comms;
     const duck=!menu && (!me?.alive || performance.now()<this.fanfareUntil ||
       (speech?.source && !speech.speech.hidden));
@@ -1150,13 +1176,77 @@ export class Game {
   checkNearMisses(me) {
     if (!me.alive) return;
     const eye = me.eye(this._eye || (this._eye = new THREE.Vector3()));
+    const ab = this._ab || (this._ab = new THREE.Vector3()), ap = this._ap || (this._ap = new THREE.Vector3());
     for (const b of this.sim.ballistics.balls) {
-      if (!b.alive || b.owner.team === me.team || b.nearMissShown) continue;
-      if (b.pos.distanceToSquared(eye) < 1.8 * 1.8) {
+      if (!b.alive || b.owner.team === me.team) continue;
+      // closest approach along the path since the last frame (fast balls cross metres per frame)
+      const a = b.seenAt || b.origin || b.pos;
+      ab.subVectors(b.pos, a); ap.subVectors(eye, a);
+      const len2 = ab.lengthSq(), k = len2 > 1e-9 ? clamp(ap.dot(ab) / len2, 0, 1) : 0;
+      const d2 = ap.addScaledVector(ab, -k).lengthSq();
+      (b.seenAt || (b.seenAt = new THREE.Vector3())).copy(b.pos);
+      if (!b.musicMiss && d2 < 3.2 * 3.2) { b.musicMiss = true; this.audio.music.alert(1); this.music.event('nearMiss', d2 < 1.8 * 1.8 ? 1 : 0.6); }   // shot at: the music tenses up
+      if (b.nearMissShown) continue;
+      if (d2 < 1.8 * 1.8) {
         b.nearMissShown = true;
         this.hud.direction(this.angleTo(b.origin || b.owner.pos));
       }
     }
+  }
+
+  // What the music reacts to besides events (core/DynamicMusic.js): enemies close by and in view,
+  // one aiming at you, health, the last one of the team standing, the final duel, the round clock.
+  // Lines of sight are checked four times a second.
+  updateMusic(me, dt) {
+    const sim = this.sim, t = sim.time, ffa = sim.mode === 'ffa';
+    const m = this.musicSense || (this.musicSense = { next: 0, threat: 0, aimed: 0, clutch: false, final: false, v: [0, 1, 2, 3].map(() => new THREE.Vector3()) });
+    const now = performance.now();
+    if (now >= m.next) {
+      m.next = now + 250;
+      let threat = 0, aimed = 0, seen = false;
+      if (me.alive && !this.startEl && sim.mode!=='undercover') {
+        const [eye, c, f, to] = m.v;
+        me.eye(eye);
+        for (const p of sim.players) {
+          if (!p || p === me || p.left || p.netHidden || !p.alive || p.team === me.team) continue;
+          const d = p.pos.distanceTo(me.pos);
+          if (d > 45) continue;
+          p.eye(c);
+          const los = sim.occ.lineOfSight(eye, c);
+          threat += (d < 10 ? 1 : 1 - (d - 10) / 35) * (los ? 1 : 0.35);
+          if (los && d < 35) seen = true;
+          if (los && d < 35 && p.forward(f).dot(to.subVectors(eye, c).normalize()) > 0.95) aimed = Math.max(aimed, 1 - d / 45);
+        }
+      }
+      m.threat = Math.min(1, threat * 0.6); m.aimed = aimed;
+      if (seen && !this.paused && now - (m.lastSeen ?? -1e9) > 8000) this.music.event('contact');   // first contact after a quiet while
+      if (seen) m.lastSeen = now;
+      let clutch = false, final = false;
+      if (ffa) {
+        const top = Math.max(0, ...(sim.points.kills || []).filter((k) => k !== undefined));
+        final = me.alive && top >= (sim.points.target || 20) - 2;   // match point is near
+      } else if (me.alive) {
+        let mates = 0, matesAll = 0, foes = 0, all = 0;
+        for (const p of sim.players) {
+          if (!p || p.left || p.joining) continue;
+          all++;
+          if (p.team === me.team) { if (p !== me) { matesAll++; if (p.alive) mates++; } } else if (p.alive) foes++;
+        }
+        clutch = matesAll > 0 && mates === 0 && foes > 0;   // the last one of the team
+        final = mates === 0 && foes === 1 && all > 2;       // the deciding duel
+      }
+      if (clutch && !m.clutch) this.music.event('clutch');
+      m.clutch = clutch; m.final = final;
+    }
+    const live = !ffa && !(sim.roundOverAt >= 0);
+    this.music.update(dt, {
+      menu: !!this.startEl, paused: this.paused, alive: me.alive, downed: !!me.downed,
+      hpFrac: sim.hitMode === 'hp' ? me.hp / ACTOR.maxHp : undefined,
+      threat: m.threat, aimed: m.aimed, clutch: m.clutch, final: m.final,
+      roundLeft: sim.mode==='undercover' ? (sim.caseState?.seconds ?? sim.caseGame?.end-t) :
+        live ? ROUND_TIME_LIMIT - (t - sim.roundStartTime) : undefined,
+      blind: me.alive && me.blindUntil > t && me.blindK > 0.4,
+    });
   }
 
   adsZoom(actor) {
@@ -1197,6 +1287,7 @@ export class Game {
         p.pos.set(x, y, z); p.prevPos.copy(p.pos);
         if (yaw !== null) { p.yaw = yaw; if (id === game.meId) game.look.yaw = yaw; }
       },
+      musicEvent: (name, k) => game.music.event(name, k),
       setShield: (id, seconds) => { game.sim.players[id].shieldUntil = game.sim.time + seconds; },
       setLook: (yaw, pitch) => { game.look.yaw = yaw; game.look.pitch = pitch; },
       setQuality: (p) => { game.quality.set(p); game.applyQuality(); },
@@ -1213,7 +1304,7 @@ export class Game {
           mode: sim.mode, map: sim.map, meId: game.meId,
           net: sim.net ? { code: sim.code, host: sim.isHost, rtt: game.net?.rtt ?? 0, snaps: sim.stats.snaps, corrections: sim.stats.corrections } : null,
           fov: game.camera.fov, score: sim.points.score, kills: sim.points.kills, rounds: sim.points.rounds,
-          paintMarks: game.paintMarks.count + game.paintLayer.stamps, wallPaint: game.paintMarks.count, floorPaint: game.paintLayer.stamps, lookSpikes: game.input.lookSpikes, dmgIndicators: game.hud.dmgCount || 0, lastDir: game.hud.lastDir ?? null, tracers: { ...game.tracers.stats }, audio: { ...game.audio.counts },
+          paintMarks: game.paintMarks.count + game.paintLayer.stamps, wallPaint: game.paintMarks.count, floorPaint: game.paintLayer.stamps, lookSpikes: game.input.lookSpikes, dmgIndicators: game.hud.dmgCount || 0, lastDir: game.hud.lastDir ?? null, tracers: { ...game.tracers.stats }, audio: { ...game.audio.counts }, music: game.music.snapshot(),
           settings: { ...game.settings },
         };
       },
