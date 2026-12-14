@@ -47,12 +47,14 @@ export const MUSIC_EVENTS = {
   out: { sting: 'out' },
   revived: { sting: 'revived', clear: true },
   roundStart: { sting: 'start', set: 0.32 },
-  roundWon: { sting: 'won', outro: 5 },
-  roundLost: { sting: 'lost', outro: 5 },
-  draw: { sting: 'draw', outro: 5 },
-  matchWon: { sting: 'matchWon', outro: 7 },
-  matchLost: { sting: 'matchLost', outro: 7 },
+  // No fanfare at the end of a round: the running music gets a short boost instead (BOOST).
+  roundWon: { boost: 1, outro: 5 },
+  roundLost: { boost: -1, outro: 5 },
+  draw: { outro: 5 },
+  matchWon: { boost: 1, outro: 7 },
+  matchLost: { boost: -1, outro: 7 },
 };
+export const BOOST = 2;   // seconds: bold and bright after a win, sagging and dark after a loss
 
 export class MusicDirector {
   constructor() { this.reset(); }
@@ -66,6 +68,12 @@ export class MusicDirector {
     this.stingers = [];
     this.counts = {};
     this.streak = 0; this.lastKill = -1e9; this.lift = 0; this.lastSec = undefined;
+    this.boost = 0; this.boostLeft = 0; this.boostFrom = 0;
+  }
+
+  // the round-end boost right now: +1 bright and bold, -1 sagging and dark, easing in and out
+  get tint() {
+    return this.boostLeft > 0 ? this.boost * Math.min(1, (BOOST - this.boostLeft) / 0.12, this.boostLeft / 0.3) : 0;
   }
 
   event(name, k = 1) {
@@ -82,6 +90,7 @@ export class MusicDirector {
     if (e.set !== undefined) { this.heat = e.set; this.danger = 0; this.hold = 3; this.outro = 0; }
     if (e.clear) this.danger = 0;
     if (e.outro) { this.outro = e.outro; this.danger = 0; this.heat = Math.min(this.heat, 0.2); }
+    if (e.outro || e.set !== undefined) { this.boost = e.boost || 0; this.boostLeft = e.boost ? BOOST : 0; this.boostFrom = this.intensity; }
     let sting = e.sting;
     if (name === 'kill') {
       // a streak lifts the key (and keeps it until you go down or the round ends)
@@ -106,6 +115,8 @@ export class MusicDirector {
     this.hold = Math.max(0, this.hold - dt);
     if (this.hold === 0) this.heat *= Math.pow(0.5, dt / 5);
     this.outro = Math.max(0, this.outro - dt);
+    this.boostLeft = Math.max(0, this.boostLeft - dt);
+    if (!this.boostLeft) this.boost = 0;
     this.threat = clamp01(s.threat || 0);
     this.aimed = mood === 'play' ? clamp01(s.aimed || 0) : 0;
     this.lowHp = mood === 'play' && s.hpFrac !== undefined ? smooth(0.65, 0.2, s.hpFrac) : 0;
@@ -127,9 +138,11 @@ export class MusicDirector {
         + (s.clutch ? 0.14 : 0) + (s.final ? 0.1 : 0) + 0.12 * urgency;
     }
     if (this.outro > 0) target = Math.min(target, 0.1);
+    // the round-end boost first lifts the music from where it was (a win) or lets it sink (a loss)
+    if (this.boostLeft > 0) target = this.boost > 0 ? Math.max(this.boostFrom + 0.25, 0.6) : this.boostFrom * 0.35;
     this.target = clamp01(target);
     // up within a second; down over many (faster after the round and once you are out)
-    const rate = this.target > this.intensity ? 3 : this.outro > 0 ? 1.5 : mood === 'play' || mood === 'menu' ? 0.28 : 0.8;
+    const rate = this.target > this.intensity ? 3 : this.boostLeft > 0 ? 1.4 : this.outro > 0 ? 1.5 : mood === 'play' || mood === 'menu' ? 0.28 : 0.8;
     this.intensity += (this.target - this.intensity) * (1 - Math.exp(-dt * rate));
     while (this.level < 3 && this.intensity > UP[this.level]) this.level++;
     while (this.level > 0 && this.intensity < UP[this.level - 1] - HYST) this.level--;
@@ -178,7 +191,11 @@ export class DynamicMusic {
 
   setVolume(v) { this.volume = v; this.score?.setVolume(v); }
 
-  event(name, k) { this.director.event(name, k); }
+  event(name, k) {
+    this.director.event(name, k);
+    const boost = MUSIC_EVENTS[name]?.boost;
+    if (boost && this.score) this.score.boost(boost, BOOST);   // the map score bends with it (Music.boost)
+  }
 
   // The energy the director hands the score (Game.tickScore): its own surges go higher.
   scoreLevel() {
@@ -270,7 +287,8 @@ export class DynamicMusic {
       last.set(p, v);
       p.setTargetAtTime(v, now, tc);
     };
-    T(this.out.gain, this.silent ? 0 : this.volume * 0.6 * (0.55 + 0.65 * I), 0.1);   // louder as it gets busier
+    const tint = d.tint;   // round-end boost: a swell after a win, a sinking after a loss
+    T(this.out.gain, this.silent ? 0 : this.volume * 0.6 * (0.55 + 0.65 * I) * (1 + 0.3 * Math.max(0, tint) - 0.45 * Math.max(0, -tint)), 0.1);   // louder as it gets busier
     T(this.L.pad.gain, 1 - 0.35 * I);
     T(this.L.arp.gain, 1.4 + 1.1 * I);
     T(this.L.bass.gain, smooth(0.16, 0.36, I));
@@ -293,6 +311,8 @@ export class DynamicMusic {
     if (d.mood === 'downed') m = 700;
     if (d.mood === 'dead') m = d.deadT < 2.5 ? 450 : 2200;
     if (d.blind) m = Math.min(m, 500);
+    // a win opens the music up even when you are out; a loss closes it (the score does that itself)
+    if (d.boostLeft > 0) m = d.boost > 0 ? 20000 : this.score ? m : Math.min(m, 500 + 3000 * d.boostLeft / BOOST);
     if (this.score) this.score.filterLimit = Math.min(m, d.lowHp > 0.05 ? 4400 - 2400 * d.lowHp : 20000);   // low health: tunnel hearing
     if (this.dangerPan) T(this.dangerPan.pan, this.pan || 0, 0.08);
     T(this.muffle.frequency, Math.min(m, this.ctx.sampleRate * 0.45), 0.15);
@@ -312,14 +332,11 @@ export class DynamicMusic {
       this.nextT = Math.max(now, score.next);
       if (this.base !== score.theme.key - 12) { this.base = score.theme.key - 12; this.retune(); }
       const d = this.director;
-      if (d.outro > 0) score.settle(this.scoreLevel(), 0.45);                                   // the round is over
+      if (d.boostLeft > 0) { /* the round-end boost plays out first (Music.boost) */ }
+      else if (d.outro > 0) score.settle(this.scoreLevel(), 0.45);                              // the round is over
       else if (d.mood === 'downed' || d.mood === 'dead') score.settle(this.scoreLevel(), 0.5);  // out of the fight
       score.transpose(d.lift);
-      while (this.director.stingers.length) {
-        const cue = this.director.stingers.shift();
-        // Round and match fanfares are already played by GameAudio.
-        if (!['won','lost','draw','matchWon','matchLost'].includes(cue.name)) this.playSting(cue, now);
-      }
+      while (this.director.stingers.length) this.playSting(this.director.stingers.shift(), now);
       const hb = d.mood === 'downed' ? 1 : d.lowHp;
       if (hb > .05 && now >= (this.nextHeart || 0)) {
         this.heart(now + .01, hb);
@@ -538,29 +555,6 @@ export class DynamicMusic {
         this.kick(q + len, 1, o); this.crash(q + len, 1, o);
         break;
       }
-      case 'won':
-      case 'matchWon': {
-        const big = name === 'matchWon';
-        this.restUntil = q + (big ? 3.5 : 2.5);
-        line(big ? [0, 4, 7, 12, 16, 19] : [0, 4, 7, 12], sd, { type: 'square', r: 0.3, peak: 0.05 });
-        const t = q + sd * (big ? 6 : 4);
-        chord(t, [-12, 0, 4, 7], big ? 1.8 : 1.2, { type: 'sawtooth', peak: 0.04 });
-        this.crash(t, 1, o); if (big) this.crash(t + sd * 8, 0.8, o);
-        break;
-      }
-      case 'lost':
-      case 'matchLost': {
-        const big = name === 'matchLost';
-        this.restUntil = q + (big ? 3.5 : 2.5);
-        line([7, 5, 3, 2], sd * 2, { type: 'triangle', r: 0.6, peak: 0.08 });
-        chord(q + sd * 8, [-12, -5, 0, 3], big ? 1.8 : 1.2, { type: 'sawtooth', peak: 0.035 });
-        break;
-      }
-      case 'draw':
-        this.restUntil = q + 2;
-        line([0, 5, 7], sd, { type: 'triangle', r: 0.4, peak: 0.07 });
-        chord(q + sd * 3, [-12, 0, 5, 7], 1, { type: 'sawtooth', peak: 0.035 });
-        break;
       default: break;
     }
   }

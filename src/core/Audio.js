@@ -2,7 +2,7 @@
 // Positional cues use a PannerNode; the listener follows the camera. Every played cue is logged
 // (also when audio is muted or not yet unlocked) so tests can assert that the right cues fire.
 export const CUES = [
-  'shot_spring', 'shot_pump', 'shot_auto', 'splat', 'bounce', 'reload', 'empty', 'switch', 'step', 'doorOpen', 'doorClose', 'victory', 'defeat', 'draw', 'yodel', 'land', 'jump',
+  'shot_spring', 'shot_pump', 'shot_auto', 'splat', 'bounce', 'reload', 'empty', 'switch', 'step', 'doorOpen', 'doorClose', 'yodel', 'land', 'jump',
   'mantle', 'slide', 'hitmarker', 'elim', 'out', 'round', 'grenadeThrow', 'grenadeBounce', 'grenadeBurst', 'shield',
   'smokePop', 'flashBang', 'freezeBurst', 'flashRing', 'nadeSelect', 'spell_spring', 'spell_pump', 'spell_auto',
   'blaster_spring', 'blaster_auto', 'pulse_spring', 'pulse_pump', 'pulse_auto', 'bladeSwing', 'bladeHit', 'bladeClash', 'deflect',
@@ -216,22 +216,6 @@ export class GameAudio {
         this.tone(o,t+duration,{f:open?135:185,f2:48,d:.19,peak:g(open?.2:.34)});
         this.noiseBurst(o,t+duration,{f:880,d:.095,peak:g(.42)});
         if (!open) this.noiseBurst(o,t+duration+.055,{f:2450,d:.085,peak:g(.25)});
-        break;
-      }
-      case 'victory': case 'defeat': case 'draw': {
-        const win = cue === 'victory';
-        const chords = win ? [[48,60,67],[52,64,72],[55,67,76],[59,71,79],[60,67,76,84]]
-          : cue === 'defeat' ? [[45,57,64],[41,56,60],[38,53,59],[35,50,56],[33,45,52,60]] : [[50,57],[50,62]];
-        chords.forEach((notes,i)=>{
-          const at = t + i*(win?.139:.213), last = i === chords.length-1;
-          this.tone(o,at,{f:125,f2:48,d:.25,peak:g(.19)});
-          this.noiseBurst(o,at,{f:win?4800:780,d:last?.8:.13,peak:g(.13)});
-          notes.forEach((n,j)=>{
-            const f = 440*2**((n-69)/12);
-            this.tone(o,at,{type:'triangle',f,f2:win?f*1.004:f*(last?.72:.95),a:.021,d:last?1.44:.49,peak:g(.135)});
-            this.tone(o,at+.013,{f:f*2.002,a:.033,d:last?1:.32,peak:g(.046)});
-          });
-        });
         break;
       }
       case 'yodel':

@@ -150,6 +150,15 @@ test('dynamic music starts with the audio and tenses up with an enemy close by a
   expect(m.level).toBeGreaterThanOrEqual(1);
   expect(m.intensity).toBeGreaterThan(m0.intensity + 0.15);
   expect(m.stingers.contact).toBeGreaterThanOrEqual(1);
+  // a won round: no fanfare, the running music gets a two second boost instead
+  const won = await page.evaluate(() => {
+    const g = window.__game.game, a = g.audio, play = a.play, cues = [];
+    a.play = (cue, ...rest) => { cues.push(cue); return play.call(a, cue, ...rest); };
+    g.sim.events.emit('roundEnd', { winner: g.me.team });
+    a.play = play;
+    return { boost: g.music.director.boost, left: g.music.director.boostLeft, score: g.audio.music.boostSign, cues };
+  });
+  expect(won).toEqual({ boost: 1, left: 2, score: 1, cues: [] });
   // the music has its own volume in the options
   await page.evaluate(() => window.__game.game.openOptions());
   await page.locator('[data-opt="music"]').fill('0.2');

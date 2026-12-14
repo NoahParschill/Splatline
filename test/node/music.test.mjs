@@ -1,7 +1,7 @@
 // Dynamic music director (core/DynamicMusic.js): the intensity follows what happens to the player.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MusicDirector, LEVELS, MUSIC_EVENTS } from '../../src/core/DynamicMusic.js';
+import { MusicDirector, LEVELS, MUSIC_EVENTS, BOOST } from '../../src/core/DynamicMusic.js';
 
 const DT = 1 / 60;
 const run = (d, seconds, s = {}, each = null) => {
@@ -51,7 +51,7 @@ test('music: own fire alone does not reach combat; low health, the last one stan
   assert.ok(run(new MusicDirector(), 6, { threat: 0.3, hpFrac: 1 }).lowHp === 0);
 });
 
-test('music: moods (menu, downed, out, paused) and round-end stingers', () => {
+test('music: moods (menu, downed, out, paused) and the round end', () => {
   const d = run(new MusicDirector(), 2, { menu: true });
   assert.equal(d.mood, 'menu'); assert.equal(level(d), 'calm');
   run(d, 1);
@@ -69,12 +69,16 @@ test('music: moods (menu, downed, out, paused) and round-end stingers', () => {
   run(d, 5, { paused: true });
   assert.equal(d.intensity, i0);
   assert.ok(d.paused);
-  // a won round calms it down fast
+  // a won round: two seconds of boost from where the music was, then it calms down fast
   d.event('roundWon');
+  run(d, 1, { threat: 0.8 });
+  assert.ok(d.tint > 0.9 && d.intensity > 0.5, `boost ${d.tint} ${d.intensity}`);
   run(d, 3, { threat: 0.8 });
+  assert.equal(d.tint, 0);
   assert.equal(level(d), 'calm');
   const names = d.stingers.map((s) => s.name);
-  for (const s of ['hurt', 'down', 'revived', 'won']) assert.ok(names.includes(s), `stinger ${s} in ${names}`);
+  for (const s of ['hurt', 'down', 'revived']) assert.ok(names.includes(s), `stinger ${s} in ${names}`);
+  assert.ok(!names.some((s) => /won|lost|draw|match/i.test(s)), `no fixed round-end sound: ${names}`);
   d.event('roundStart');
   assert.ok(d.heat > 0.3 && d.outro === 0);
   for (const name of Object.keys(MUSIC_EVENTS)) d.event(name);   // all known, none throws
@@ -103,4 +107,25 @@ test('music: a kill streak lifts the key until you go down; the clock ticks thro
   }
   assert.equal(ticks.length, 10);
   assert.deepEqual(ticks.map((s) => s.k === 1), [false, false, false, false, false, false, false, true, true, true]);
+});
+
+test('music: the round end boosts the running music for two seconds, up after a win, down after a loss', () => {
+  const fight = () => { const d = run(new MusicDirector(), 3); run(d, 3, { threat: 0.9 }, () => d.event('nearMiss', 0.05)); return d; };
+  const won = fight(), lost = fight(), draw = fight();
+  const i0 = won.intensity;
+  won.event('roundWon'); lost.event('roundLost'); draw.event('draw');
+  run(won, 0.06); run(lost, 0.06); run(draw, 0.06);
+  assert.ok(won.tint > 0 && won.tint < 1, 'eases in');
+  run(won, 0.6); run(lost, 0.6); run(draw, 0.6);
+  assert.equal(won.tint, 1); assert.equal(lost.tint, -1); assert.equal(draw.tint, 0);
+  assert.ok(won.intensity > i0, `a win lifts it: ${i0} -> ${won.intensity}`);
+  assert.ok(lost.intensity < i0 - 0.2, `a loss lets it sink: ${i0} -> ${lost.intensity}`);
+  run(won, BOOST - 0.75);
+  assert.ok(won.tint > 0 && won.tint < 1, 'eases out');
+  run(won, 0.2); run(lost, BOOST);
+  assert.equal(won.tint, 0); assert.equal(lost.tint, 0);
+  assert.ok(won.outro > 0, 'then the round settles');
+  // the next round start clears a boost at once
+  lost.event('matchLost'); lost.event('roundStart');
+  assert.equal(lost.tint, 0);
 });

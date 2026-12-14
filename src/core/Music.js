@@ -7,6 +7,8 @@ import { musicMaster } from './MusicMaster.js';
 const nextChord=[[3,3,2,5,6],[3,4,0],[6,3,1],[0,2,6,4],[0,6,3],[3,2,4],[0,0,3,1]];
 const hz=midi=>440*2**((midi-69)/12);
 // Room size (seconds) and send per groove: the manor rings, the folk maps stay close.
+// For the two seconds after a round the scale turns major (a win) or phrygian (a loss).
+const BRIGHT=[0,2,4,5,7,9,11], DARK=[0,1,3,5,7,8,10];
 const ROOMS={haunt:[3,.5],drift:[2.6,.42],orbit:[2.2,.34],waltz:[1.9,.32],pop:[1.7,.27],folk:[1.5,.27],break:[1.4,.24],machine:[1.3,.24]};
 
 export class Composer {
@@ -71,7 +73,7 @@ export class Music {
     if(this.map===name)return;
     this.map=name;
     this.theme=this.base=THEMES[name]||THEMES.yard;
-    this.lift=this.liftTo=0;
+    this.lift=this.liftTo=0;this.boostSign=0;
     this.tempo=this.theme.bpm;
     this.pressure=this.energy=this.hold=this.beat=this.next=0;
     this.accent=false;
@@ -98,6 +100,34 @@ export class Music {
     g.setTargetAtTime(this.level,at+length,.08);
   }
   transpose(n){this.liftTo=n;}
+  // Round end, instead of a fanfare: for two seconds the running score turns bold and bright (+1),
+  // or sags like a slowing tape into the dark (-1): mode, energy, filter, loudness, tempo and pitch.
+  boost(sign,seconds=2){
+    this.boostSign=sign;this.boostLen=seconds;
+    this.boostAt=this.ctx?this.ctx.currentTime:0;
+    if(sign>0){
+      this.pressure=Math.max(this.pressure,Math.min(1,this.energy+.3),.7);
+      this.hold=seconds;this.accent=true;
+    }else{
+      this.pressure=Math.min(this.pressure,.1);this.hold=0;this.accent=false;
+      this.releaseTau=1.1;this.releaseFor=seconds;
+    }
+    if(!this.swell)return;
+    const g=this.swell.gain,now=this.boostAt;
+    g.cancelScheduledValues(now);g.setValueAtTime(g.value,now);
+    g.setTargetAtTime(sign>0?1.3:.55,now,sign>0?.06:.6);
+    g.setTargetAtTime(1,now+seconds,sign>0?.35:1.2);   // after a loss the music comes back slowly
+  }
+  // the boost at an audio time: signed strength (eases in and out) and how far along it is
+  tint(at){
+    const t=at-this.boostAt;
+    if(!this.boostSign||!(t>=0&&t<this.boostLen))return [0,0];
+    return [this.boostSign*Math.min(1,t/.12,(this.boostLen-t)/.3),t/this.boostLen];
+  }
+  bend(at){
+    const [k,along]=this.tint(at);
+    return k<0?130*k*along:0;   // cents: down to about a semitone flat
+  }
   shot(sim,me,{actor,origin,dir}){
     if(!me?.alive)return;
     if(actor===me){this.alert(.43);return;}
@@ -137,9 +167,10 @@ export class Music {
     this.bus=c.createGain();this.bus.gain.value=0;
     this.master=musicMaster(this.audio);
     this.kit=this.master.kit;
-    this.bus.connect(this.master.input);
+    this.swell=c.createGain();   // the round-end boost (volume, ducks and hits stay on the bus)
+    this.bus.connect(this.swell);this.swell.connect(this.master.input);
     this.room=c.createGain();
-    this.bus.connect(this.room);this.room.connect(this.master.room);
+    this.swell.connect(this.room);this.room.connect(this.master.room);
     this.echo=c.createDelay(1);
     // Only the mids go into the echo, so bass and kick do not smear.
     this.echoIn=c.createBiquadFilter();this.echoIn.type='highpass';this.echoIn.frequency.value=320;
@@ -203,6 +234,15 @@ export class Music {
     const c=this.ctx, osc=c.createOscillator(),gain=c.createGain();
     osc.setPeriodicWave(this.timbre[instrument]);
     osc.frequency.value=hz(midi);
+    cents+=this.bend(at);
+    if(this.boostSign<0){
+      // after a loss the notes keep sinking while they sound
+      const until=Math.min(at+attack+decay,this.boostAt+this.boostLen*.85);
+      if(until>at+.03){
+        osc.frequency.setValueAtTime(hz(midi),at);
+        osc.frequency.exponentialRampToValueAtTime(hz(midi)*2**((this.bend(until)-this.bend(at))/1200),until);
+      }
+    }
     osc.detune.setValueAtTime(cents,at);
     if(instrument==='fiddle'||instrument==='flute'){
       const depth=instrument==='fiddle'?9:4;
@@ -249,7 +289,7 @@ export class Music {
   }
   hit(at,name,peak,rate=1,side=1){
     const c=this.ctx,src=c.createBufferSource(),gain=c.createGain();
-    src.buffer=this.kit[name];src.playbackRate.value=rate;
+    src.buffer=this.kit[name];src.playbackRate.value=rate*2**(this.bend(at)/1200);
     gain.gain.value=peak;
     src.connect(gain);gain.connect(this.kitPan[side]);
     src.start(at);
@@ -258,7 +298,9 @@ export class Music {
   schedule(at){
     if(this.liftTo!==this.lift&&this.beat%this.theme.meter===0)
       this.theme={...this.base,key:this.base.key+(this.lift=this.liftTo)};
-    const theme=this.theme,{meter,groove,key,lead,pattern}=theme;
+    const [tint,along]=this.tint(at);
+    const theme=tint>.3?{...this.theme,scale:BRIGHT}:tint<-.3?{...this.theme,scale:DARK}:this.theme;
+    const {meter,groove,key,lead,pattern}=theme;
     const n=this.beat%(8*meter),step=n%meter,bar=Math.floor(n/meter);
     if(n===0)this.phrase=this.composer.phrase(theme);
     const {degree,notes}=this.phrase[bar];
@@ -266,10 +308,12 @@ export class Music {
     const r=this.rng,e=this.energy;
     const haunted=groove==='haunt',folk=groove==='folk',orbit=groove==='orbit';
     const combat=Math.max(0,(e-.34)/.66);
-    const half=30/(this.tempo+(this.battleTempo()-this.tempo)*e);
+    // a loss drags the tempo down to about 60 % over the two seconds
+    const half=30/(this.tempo+(this.battleTempo()-this.tempo)*e)/(tint<0?1+.4*tint*along:1);
     const down=step===0, off=step===meter/2;
-    this.air.frequency.setTargetAtTime(Math.min(this.filterLimit??20000,theme.brightness+e*2900),at,.16);
-    this.skins.frequency.setTargetAtTime(Math.min(this.filterLimit??20000,16000),at,.1);
+    const dark=tint<0?1+.85*tint*along:1;   // a win opens the filter wide, a loss closes it
+    this.air.frequency.setTargetAtTime(Math.min(this.filterLimit??20000,(theme.brightness+e*2900+4200*Math.max(0,tint))*dark),at,.16);
+    this.skins.frequency.setTargetAtTime(Math.min(this.filterLimit??20000,16000*dark),at,.1);
     if(down){
       this.bars++;
       // calm rooms are wide and wet, a firefight gets drier and closer
@@ -354,6 +398,7 @@ export class Music {
     this.voice(at,root-12,'brass',.152,.035,.92);
     this.voice(at+.054,root+7,'string',.107,.11,.73,0);
     this.voice(at+.1,root+12,'string',.09,.12,.87,2);
+    if(this.tint(at)[0]>0)this.voice(at+.14,root+16,'string',.085,.1,1.1,0);   // a won round: the major third
   }
   update(dt,playing,duck=false){
     const c=this.audio.ctx;

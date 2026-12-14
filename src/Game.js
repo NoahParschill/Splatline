@@ -490,16 +490,15 @@ export class Game {
       this.look.yaw = e.actor.yaw; this.look.pitch = 0;
       this.views[this.meId]?.clearSplats();
     });
+    // No fanfare: the running music gets a two second boost, up after a win, down after a loss.
     ev.on('roundEnd', (e) => {
-      this.fanfareUntil=performance.now()+2300;
       if(this.sim.mode==='undercover'){
         const state=this.sim.caseState || this.sim.caseGame.view(this.me);
-        this.audio.play((state.role==='traitor')===!!e.winner?'victory':'defeat');
+        music.event((state.role==='traitor')===!!e.winner?'roundWon':'roundLost');
         return;
       }
       const mine = this.me.team;
       music.event(e.winner === mine ? 'roundWon' : e.winner === 1 - mine ? 'roundLost' : 'draw');
-      this.audio.play(e.winner === mine ? 'victory' : e.winner === 1-mine ? 'defeat' : 'draw');
       if (e.winner === mine) this.hud.banner('ROUND WON', 2.6, mine === 0 ? 'ALPHA TAKES IT' : 'BRAVO TAKES IT', 'good');
       else if (e.winner === 1 - mine) this.hud.banner('ROUND LOST', 2.6, mine === 1 ? 'ALPHA TAKES IT' : 'BRAVO TAKES IT', 'bad');
       else this.hud.banner('DRAW', 2.6, e.timeout ? 'TIME LIMIT' : 'TRADE', 'gold');
@@ -508,7 +507,6 @@ export class Game {
       const won = isMe(e.winner);
       music.event(won ? 'matchWon' : 'matchLost');
       this.hud.banner(won ? 'YOU WIN' : `${e.winner.name.toUpperCase()} WINS`, 5.5, `${this.sim.points.target} KILLS · NEXT MATCH IN 6 S`, won ? 'good' : 'bad');
-      this.audio.play(won ? 'victory' : 'defeat');
     });
     ev.on('damage', (e) => {
       if(isMe(e.target))this.audio.music.alert(1);
@@ -770,7 +768,8 @@ export class Game {
       music.alert(this.music.scoreLevel());
     }
     const speech=this.caseView?.comms;
-    const duck=!menu && (!me?.alive || performance.now()<this.fanfareUntil ||
+    // out of the fight the score steps back, but a won round is heard in full
+    const duck=!menu && ((!me?.alive && !(this.music.director.boost>0)) ||
       (speech?.source && !speech.speech.hidden));
     music.update(dt,playing,duck);
   }

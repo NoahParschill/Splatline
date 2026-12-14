@@ -80,12 +80,16 @@ Ports 8765 and 8766 are used by the local Flash Next status and OpenCode analyti
      combat, peak) that rises within a second and settles over many. Layers (pad, arpeggio,
      bass, drums, motif, stabs), tempo and filters follow it. A tremolo cluster
      swells under fire. A heartbeat signals low health or a downed player. Stingers mark first
-     contact, kills, hits, downs, revives, round and match ends. Music softens while downed, out,
+     contact, kills, hits, downs and revives. Music softens while downed, out,
      blinded or paused. Each map and the main menu have a dedicated arrangement. A single slider controls music volume.
      The director settles the score within a second or two after a round and once you are out,
      pulls it away for a moment when a hit lands, lifts the key from the next bar on a kill
      streak (2 / 3 / 4+ kills), dulls it at low health, pans the danger layer to the side the
      fire comes from and ticks the clock through the last ten seconds of a round.
+     A round or match end plays no fixed sound: for two seconds the music that is running gets a
+     boost, up after a win (major, more energy, open filter, a swell, heard in full even when you
+     are out) or down after a loss (phrygian, the tempo drags, the pitch sinks about a semitone like
+     a slowing tape, the filter closes, it gets quieter). A draw only settles it.
      Score and director share one master section (core/MusicMaster.js): rumble cut, less
      low-mid boom, presence and air, soft saturation, a gentle bus compressor and a stereo room
      whose size each map picks (long in the manor, close on the folk maps, drier in a firefight;

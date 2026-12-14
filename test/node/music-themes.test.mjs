@@ -98,3 +98,30 @@ test('music: the director settles the score fast and lifts its key only on a bar
   music.select('menu');music.select('yard');
   assert.equal(music.theme.key,key);
 });
+
+test('music: the round-end boost bends the running score: major and bold after a win, phrygian, slow and flat after a loss',()=>{
+  const scales=(sign)=>{
+    const music=new Music({},9);
+    music.select('yard');   // dorian: a minor third
+    const param={setTargetAtTime(){}}, notes=[];
+    music.voice=(at,m)=>notes.push(m);music.drums=()=>{};music.air=music.skins={frequency:param};music.room={gain:param};
+    music.energy=music.pressure=.5;
+    const calm=music.schedule(0);
+    if(sign)music.boost(sign,2);
+    notes.length=0;
+    let half=0;
+    for(let t=.2;t<1.8;t+=half)half=music.schedule(t);
+    return {music,calm,half,pcs:new Set(notes.map(m=>((m-music.theme.key)%12+12)%12))};
+  };
+  const won=scales(1),lost=scales(-1),plain=scales(0);
+  const within=(pcs,scale)=>[...pcs].every(pc=>scale.includes(pc));
+  assert.ok(won.pcs.has(4)&&within(won.pcs,[0,2,4,5,7,9,11]),`major after a win: ${[...won.pcs]}`);
+  assert.ok(lost.pcs.has(3)&&within(lost.pcs,[0,1,3,5,7,8,10]),`phrygian after a loss: ${[...lost.pcs]}`);
+  assert.ok(plain.pcs.has(3)&&!plain.pcs.has(4),`dorian otherwise: ${[...plain.pcs]}`);
+  assert.ok(won.music.pressure>=.7&&won.music.hold>0,'a win lifts the energy');
+  assert.ok(lost.music.pressure<=.1,'a loss lets it fall');
+  assert.ok(lost.half>won.half*1.4,`a loss drags the tempo: ${lost.half} vs ${won.half}`);
+  assert.ok(lost.music.bend(1.6)<-90&&lost.music.bend(2.1)===0&&won.music.bend(1)===0,'only a loss sags in pitch, and only for the boost');
+  const [k]=won.music.tint(.05);
+  assert.ok(k>0&&k<1&&won.music.tint(1)[0]===1&&won.music.tint(2.5)[0]===0,'eases in, holds, ends');
+});
